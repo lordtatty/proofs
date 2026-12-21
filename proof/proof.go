@@ -58,10 +58,21 @@ import (
 // It must not capture variables from the surrounding test.
 //
 // ForAll passes silently when the property is proved (go test -v shows
-// "proved for all inputs"). Otherwise it marks t as failed, with either a
-// counterexample or the reason the property could not be proved.
-func ForAll(t testing.TB, prop any) {
+// "proved for all inputs"). Otherwise it marks t as failed, with one of:
+//
+//   - a counterexample: inputs for which prop returns false;
+//   - a panic: inputs for which prop, or code it calls, panics, such as
+//     dividing by zero;
+//   - "cannot prove", with the reason, such as code that isn't supported
+//     yet, or a loop that may run more times than ForAll unrolls it
+//     (see MaxIterations).
+func ForAll(t testing.TB, prop any, opts ...Option) {
 	t.Helper()
+
+	cfg := config{}
+	for _, o := range opts {
+		o(&cfg)
+	}
 
 	fv := reflect.ValueOf(prop)
 	if err := checkSignature(fv); err != nil {
@@ -80,37 +91,117 @@ func ForAll(t testing.TB, prop any) {
 		t.Errorf("cannot prove: %v", err)
 		return
 	}
-	tr, err := symex.Translate(fn)
+	tr, err := symex.Translate(fn, symex.Options{MaxIterations: cfg.maxIterations})
 	if err != nil {
 		t.Errorf("cannot prove: %v", err)
 		return
 	}
 
-	model, found := solve.Check(tr.Assumptions, term.Not(tr.Result))
-	if !found {
-		// A proof that covers no inputs at all proves nothing, so say so.
-		if _, covered := solve.Check(tr.Assumptions); !covered {
-			t.Errorf("cannot prove: the assumptions can never all be true, so no input is covered")
-			return
-		}
-		t.Logf("proved for all inputs")
+	// First: within the loop limits, is there an input that panics or
+	// makes the property false?
+	panics := anyOf(tr.Panics)
+	tooLong := anyOf(tr.LoopLimits)
+	model, found := solve.Check(tr.Assumptions, term.Not(tooLong), term.Or(panics, term.Not(tr.Result)))
+	if found {
+		reportCounterexample(t, fv, tr, model)
 		return
 	}
 
-	// Double-check the counterexample by running the real property on it.
-	// The solver says it returns false; if Go disagrees, that's our bug.
-	args := make([]reflect.Value, len(tr.Params))
-	shown := make([]string, len(tr.Params))
-	for i, p := range tr.Params {
-		args[i] = goValue(fv.Type().In(i), model[p.Name()])
-		shown[i] = fmt.Sprintf("%s = %v", p.Name(), args[i])
-	}
-	if fv.Call(args)[0].Bool() {
-		t.Errorf("proof: internal error: the solver claims %s breaks the property, but running it returns true",
-			strings.Join(shown, ", "))
+	// Then: is there an input the unrolled loops don't cover?
+	if model, found := solve.Check(tr.Assumptions, tooLong); found {
+		site := firing(tr.LoopLimits, model)
+		t.Errorf("cannot prove: %v: %s, for example with %s; "+
+			"limit the inputs with proof.Assume, or raise the limit with proof.MaxIterations",
+			site.Pos, site.Reason, show(tr, fv, model))
 		return
 	}
-	t.Errorf("counterexample: %s", strings.Join(shown, ", "))
+
+	// A proof that covers no inputs at all proves nothing, so say so.
+	if _, covered := solve.Check(tr.Assumptions); !covered {
+		t.Errorf("cannot prove: the assumptions can never all be true, so no input is covered")
+		return
+	}
+	t.Logf("proved for all inputs")
+}
+
+// Option changes how ForAll works.
+type Option func(*config)
+
+type config struct {
+	maxIterations int
+}
+
+// MaxIterations sets how many times ForAll unrolls each loop, 16 by
+// default. Inputs that would need more iterations aren't covered, and
+// ForAll says so rather than passing. Larger limits cover more inputs but
+// take longer to prove.
+func MaxIterations(n int) Option {
+	return func(c *config) { c.maxIterations = n }
+}
+
+// reportCounterexample fails t with inputs that break the property, after
+// running the real property on them to confirm.
+func reportCounterexample(t testing.TB, fv reflect.Value, tr *symex.Translation, model term.Env) {
+	t.Helper()
+	args := goArgs(tr, fv, model)
+	inputs := show(tr, fv, model)
+	returned, panicked := call(fv, args)
+
+	if site := firing(tr.Panics, model); site != nil {
+		if panicked == nil {
+			t.Errorf("proof: internal error: the solver says %s panics (%s), but running it does not", inputs, site.Reason)
+			return
+		}
+		t.Errorf("panics with %s: %s at %v", inputs, site.Reason, site.Pos)
+		return
+	}
+	if panicked != nil || returned {
+		t.Errorf("proof: internal error: the solver claims %s breaks the property, but running it does not", inputs)
+		return
+	}
+	t.Errorf("counterexample: %s", inputs)
+}
+
+// call runs the property, catching any panic.
+func call(fv reflect.Value, args []reflect.Value) (result bool, panicked any) {
+	defer func() { panicked = recover() }()
+	return fv.Call(args)[0].Bool(), nil
+}
+
+func goArgs(tr *symex.Translation, fv reflect.Value, model term.Env) []reflect.Value {
+	args := make([]reflect.Value, len(tr.Params))
+	for i, p := range tr.Params {
+		args[i] = goValue(fv.Type().In(i), model[p.Name()])
+	}
+	return args
+}
+
+func show(tr *symex.Translation, fv reflect.Value, model term.Env) string {
+	args := goArgs(tr, fv, model)
+	parts := make([]string, len(args))
+	for i, p := range tr.Params {
+		parts[i] = fmt.Sprintf("%s = %v", p.Name(), args[i])
+	}
+	return strings.Join(parts, ", ")
+}
+
+// anyOf is true when any of the sites happens.
+func anyOf(sites []symex.Site) *term.Term {
+	result := term.False()
+	for _, s := range sites {
+		result = term.Or(result, s.When)
+	}
+	return result
+}
+
+// firing returns the first site that happens with the model's inputs.
+func firing(sites []symex.Site, model term.Env) *symex.Site {
+	for i := range sites {
+		if term.Eval(sites[i].When, model) == 1 {
+			return &sites[i]
+		}
+	}
+	return nil
 }
 
 // Assume limits a property to inputs where cond is true. Inputs that make

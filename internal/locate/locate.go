@@ -68,7 +68,7 @@ func Property(file string, line int) (*ssa.Function, error) {
 	if best == nil {
 		return nil, fmt.Errorf("locate: no call to proof.ForAll found at %s:%d", file, line)
 	}
-	if len(best.Call.Args) != 2 {
+	if len(best.Call.Args) < 2 {
 		return nil, fmt.Errorf("locate: unexpected proof.ForAll call at %v", p.fset.Position(best.Pos()))
 	}
 

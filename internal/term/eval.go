@@ -13,6 +13,22 @@ type Env map[string]uint64
 // Eval is the reference meaning of every operation. The solver must agree
 // with it, and its answers are checked against it.
 func Eval(t *Term, env Env) uint64 {
+	// Formulas share sub-terms heavily (an unrolled loop reuses each
+	// iteration's values in the next), so remember each term's value
+	// rather than re-evaluating shared parts again and again.
+	return eval(t, env, map[*Term]uint64{})
+}
+
+func eval(t *Term, env Env, memo map[*Term]uint64) uint64 {
+	if v, ok := memo[t]; ok {
+		return v
+	}
+	v := evalUncached(t, env, memo)
+	memo[t] = v
+	return v
+}
+
+func evalUncached(t *Term, env Env, memo map[*Term]uint64) uint64 {
 	switch t.kind {
 	case KindVar:
 		v, ok := env[t.name]
@@ -26,7 +42,7 @@ func Eval(t *Term, env Env) uint64 {
 
 	a := make([]uint64, len(t.args))
 	for i, arg := range t.args {
-		a[i] = Eval(arg, env)
+		a[i] = eval(arg, env, memo)
 	}
 	m := t.sort.mask()
 

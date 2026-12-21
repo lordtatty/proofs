@@ -36,7 +36,7 @@ func translate(t *testing.T, pkg *ssa.Package, name string) *symex.Translation {
 	t.Helper()
 	fn := pkg.Func(name)
 	require.NotNil(t, fn, "no function %s", name)
-	tr, err := symex.Translate(fn)
+	tr, err := symex.Translate(fn, symex.Options{})
 	require.NoError(t, err)
 	return tr
 }
@@ -86,7 +86,7 @@ func TestClosureProperty(t *testing.T) {
 	pkg := build(t, absSrc)
 	closure := pkg.Func("WithClosure").AnonFuncs[0]
 
-	tr, err := symex.Translate(closure)
+	tr, err := symex.Translate(closure, symex.Options{})
 	require.NoError(t, err)
 	model, found := solve.Check(term.Not(tr.Result))
 	require.True(t, found)
@@ -126,6 +126,54 @@ func Poly(a, b int8) int8 {
 	}
 	return c
 }
+
+func Div(a, b int8) int8 {
+	return a/b + a%b
+}
+
+func UDiv(a, b uint8) uint8 {
+	return a/b ^ a%(b|1)
+}
+
+func Bits(a, b uint8) uint8 {
+	return (a &^ b) | (a^b)<<1>>2
+}
+
+func Shifts(a, b int8) int8 {
+	return a<<b | a>>(b&3)
+}
+
+func Conv(a int8, b uint8) int8 {
+	return int8(int16(a) * int16(b) >> 4)
+}
+
+func SumTo(a, b int8) int8 {
+	s := int8(0)
+	for i := int8(0); i < a && i < 10; i++ {
+		s += b
+		if s > 100 {
+			break
+		}
+	}
+	return s
+}
+
+func Nested(a, b int8) int8 {
+	n := 0
+	for i := int8(0); i < a%4; i++ {
+		for j := int8(0); j < b%4; j++ {
+			n += int(i) + int(j)
+		}
+	}
+	return int8(n)
+}
+
+func Check(a, b int8) int8 {
+	if a == 42 && b == -1 {
+		panic("the answer")
+	}
+	return a
+}
 `
 
 // TestMatchesGo translates small functions and checks the formulas, via
@@ -142,24 +190,84 @@ func TestMatchesGo(t *testing.T) {
 		{"InRange", func(a, b uint8) uint64 { return bit(inRange(int8(a), int8(b))) }},
 		{"UnsignedLess", func(a, b uint8) uint64 { return bit(a < b) }},
 		{"Poly", func(a, b uint8) uint64 { return u(poly(int8(a), int8(b))) }},
+		{"Div", func(a, b uint8) uint64 { return u(int8(a)/int8(b) + int8(a)%int8(b)) }},
+		{"UDiv", func(a, b uint8) uint64 { return uint64(a/b ^ a%(b|1)) }},
+		{"Bits", func(a, b uint8) uint64 { return uint64((a &^ b) | (a^b)<<1>>2) }},
+		{"Shifts", func(a, b uint8) uint64 { x, y := int8(a), int8(b); return u(x<<y | x>>(y&3)) }},
+		{"Conv", func(a, b uint8) uint64 { return u(int8(int16(int8(a)) * int16(b) >> 4)) }},
+		{"SumTo", func(a, b uint8) uint64 { return u(sumTo(int8(a), int8(b))) }},
+		{"Nested", func(a, b uint8) uint64 { return u(nested(int8(a), int8(b))) }},
+		{"Check", func(a, b uint8) uint64 { return u(check(int8(a), int8(b))) }},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			tr := translate(t, pkg, c.name)
-			for a := 0; a < 256; a++ {
-				for b := 0; b < 256; b++ {
+			step := 1
+			if c.name == "Nested" {
+				step = 5 // big unrolled formula: check a spread of inputs, not all
+			}
+			for a := 0; a < 256; a += step {
+				for b := 0; b < 256; b += step {
 					env := term.Env{}
 					for i, p := range tr.Params {
 						env[p.Name()] = uint64([]int{a, b}[i])
 					}
-					got := term.Eval(tr.Result, env)
-					if want := c.goFn(uint8(a), uint8(b)); got != want {
+					want, panicked := run(c.goFn, uint8(a), uint8(b))
+					if fires := anyFires(tr.Panics, env); fires != panicked {
+						t.Fatalf("%s(%d, %d): formula says panics=%v, Go says %v", c.name, int8(a), int8(b), fires, panicked)
+					}
+					if panicked {
+						continue
+					}
+					require.False(t, anyFires(tr.LoopLimits, env), "%s(%d, %d) hit a loop limit", c.name, a, b)
+					if got := term.Eval(tr.Result, env); got != want {
 						t.Fatalf("%s(%d, %d): formula gives %d, Go gives %d", c.name, int8(a), int8(b), got, want)
 					}
 				}
 			}
 		})
 	}
+}
+
+func run(f func(a, b uint8) uint64, a, b uint8) (result uint64, panicked bool) {
+	defer func() { panicked = recover() != nil }()
+	return f(a, b), false
+}
+
+func anyFires(sites []symex.Site, env term.Env) bool {
+	either := term.False()
+	for _, s := range sites {
+		either = term.Or(either, s.When)
+	}
+	return term.Eval(either, env) == 1
+}
+
+func sumTo(a, b int8) int8 {
+	s := int8(0)
+	for i := int8(0); i < a && i < 10; i++ {
+		s += b
+		if s > 100 {
+			break
+		}
+	}
+	return s
+}
+
+func nested(a, b int8) int8 {
+	n := 0
+	for i := int8(0); i < a%4; i++ {
+		for j := int8(0); j < b%4; j++ {
+			n += int(i) + int(j)
+		}
+	}
+	return int8(n)
+}
+
+func check(a, b int8) int8 {
+	if a == 42 && b == -1 {
+		panic("the answer")
+	}
+	return a
 }
 
 func sign(x int8) int8 {
@@ -192,16 +300,8 @@ func bit(b bool) uint64 {
 
 const unsupportedSrc = `package p
 
-func Loop(n int) int {
-	s := 0
-	for i := 0; i < n; i++ {
-		s += i
-	}
-	return s
-}
-
-func Div(a, b int) int {
-	return a / b
+func Float(x float64) bool {
+	return x > 0
 }
 
 func Fact(n int) int {
@@ -229,19 +329,61 @@ func TestUnsupported(t *testing.T) {
 		contains string
 		line     int
 	}{
-		{"Loop", "loop", 5},
-		{"Div", "operator /", 12},
-		{"Fact", "recursive call to Fact", 15},
-		{"Str", "type string", 22},
-		{"Two", "exactly one value", 26},
+		{"Float", "type float64", 3},
+		{"Fact", "recursive call to Fact", 7},
+		{"Str", "type string", 14},
+		{"Two", "exactly one value", 18},
 	}
 	for _, c := range cases {
 		t.Run(c.fn, func(t *testing.T) {
-			_, err := symex.Translate(pkg.Func(c.fn))
+			_, err := symex.Translate(pkg.Func(c.fn), symex.Options{})
 			var u *symex.UnsupportedError
 			require.ErrorAs(t, err, &u)
 			assert.Contains(t, u.What, c.contains)
 			assert.Equal(t, c.line, u.Pos.Line, "reported at %v", u.Pos)
 		})
 	}
+}
+
+const loopSrc = `package p
+
+func Sum(n int) int {
+	s := 0
+	for i := 1; i <= n; i++ {
+		s += i
+	}
+	return s
+}
+`
+
+// TestLoopLimits checks that inputs needing more iterations than were
+// unrolled are reported, and that others are covered.
+func TestLoopLimits(t *testing.T) {
+	pkg := build(t, loopSrc)
+	tr, err := symex.Translate(pkg.Func("Sum"), symex.Options{MaxIterations: 5})
+	require.NoError(t, err)
+	require.Len(t, tr.LoopLimits, 1)
+	assert.Equal(t, 5, tr.LoopLimits[0].Pos.Line)
+	assert.Contains(t, tr.LoopLimits[0].Reason, "more than 5 times")
+
+	for n := -3; n <= 10; n++ {
+		env := term.Env{"n": uint64(n)}
+		tooLong := term.Eval(tr.LoopLimits[0].When, env) == 1
+		assert.Equal(t, n > 4, tooLong, "n = %d", n)
+		if !tooLong {
+			assert.Equal(t, uint64(max(n, 0)*(max(n, 0)+1)/2), term.Eval(tr.Result, env), "n = %d", n)
+		}
+	}
+}
+
+func TestPanicSites(t *testing.T) {
+	pkg := build(t, shapesSrc)
+	tr := translate(t, pkg, "Check")
+	require.Len(t, tr.Panics, 1)
+	assert.Equal(t, "panic: the answer", tr.Panics[0].Reason)
+	assert.Equal(t, 78, tr.Panics[0].Pos.Line)
+
+	tr = translate(t, pkg, "Div")
+	require.Len(t, tr.Panics, 2)
+	assert.Equal(t, "integer divide by zero", tr.Panics[0].Reason)
 }
