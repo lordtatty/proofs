@@ -8,7 +8,7 @@ plain Go function inside a normal `_test.go` file:
 ```go
 func TestAbsNeverNegative(t *testing.T) {
 	proof.ForAll(t, func(x int) bool {
-		return Abs(x) >= 0
+		return abs.Abs(x) >= 0
 	})
 }
 ```
@@ -17,10 +17,29 @@ and `go test` either proves it holds for every possible `int`, or fails with
 the exact input that breaks it:
 
 ```
---- FAIL: TestAbsNeverNegative (0.04s)
-    abs_test.go:10: counterexample: x = -9223372036854775808
+--- FAIL: TestAbsNeverNegative (0.24s)
+    abs_demo_test.go:16: counterexample: x = -9223372036854775808
 ```
 
-Integers follow real Go semantics, overflow included.
+Integers follow real Go semantics, overflow included. There is nothing to
+install: the solver is built in, in pure Go.
 
-Status: early. The building blocks work: an in-house SAT solver (`internal/sat`) and formulas over Go-style integers (`internal/term`, `internal/solve`) and `internal/symex`, which reads Go functions and builds their formulas automatically. Given the real Go source of `Abs`, it finds the counterexample. Running proofs from inside `go test` comes next.
+See [examples](examples/) for more, including how to see failing proofs.
+
+## Status
+
+Early. Proving works for a small part of Go: integer and boolean parameters,
+`+ - *`, comparisons, `if`/`else`, `&&`, `||` and calls between such
+functions. Loops, division, slices, structs and the rest are reported as
+"cannot prove", never passed silently.
+
+## Layout
+
+| Package | Job |
+| --- | --- |
+| `proof` | The public API: `ForAll` |
+| `internal/locate` | Finds the property's source code behind a `ForAll` call |
+| `internal/symex` | Steps through Go code (in SSA form) and builds a formula |
+| `internal/term` | Formulas over booleans and fixed-width integers |
+| `internal/solve` | Turns formulas into logic circuits for the SAT solver |
+| `internal/sat` | An in-house SAT solver |

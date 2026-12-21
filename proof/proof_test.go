@@ -1,0 +1,114 @@
+package proof_test
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+
+	"github.com/lordtatty/go-proof/proof"
+)
+
+// recorder stands in for *testing.T, so these tests can check what
+// ForAll reports without failing themselves.
+type recorder struct {
+	testing.TB
+	errors []string
+	logs   []string
+	fatal  bool
+}
+
+func (r *recorder) Errorf(format string, args ...any) {
+	r.errors = append(r.errors, fmt.Sprintf(format, args...))
+}
+
+func (r *recorder) Fatalf(format string, args ...any) {
+	r.Errorf(format, args...)
+	r.fatal = true
+}
+
+func (r *recorder) Logf(format string, args ...any) {
+	r.logs = append(r.logs, fmt.Sprintf(format, args...))
+}
+
+func newRecorder(t *testing.T) *recorder { return &recorder{TB: t} }
+
+func abs(x int) int {
+	if x < 0 {
+		return -x
+	}
+	return x
+}
+
+func TestProvesTrueProperty(t *testing.T) {
+	r := newRecorder(t)
+	proof.ForAll(r, func(x int) bool {
+		return abs(x) == abs(-x)
+	})
+	assert.Empty(t, r.errors)
+	assert.Equal(t, []string{"proved for all inputs"}, r.logs)
+}
+
+func TestReportsCounterexample(t *testing.T) {
+	r := newRecorder(t)
+	proof.ForAll(r, func(x int) bool {
+		return abs(x) >= 0
+	})
+	assert.Equal(t, []string{"counterexample: x = -9223372036854775808"}, r.errors)
+}
+
+func TestSeveralParameters(t *testing.T) {
+	r := newRecorder(t)
+	proof.ForAll(r, func(a int8, b uint8, flag bool) bool {
+		// Fails only for one exact combination of all three.
+		return !(a == -3 && b == 200 && flag)
+	})
+	assert.Equal(t, []string{"counterexample: a = -3, b = 200, flag = true"}, r.errors)
+}
+
+func nonNegativeSquareish(x int16) bool {
+	return x*x >= 0 || x < 0 || x > 0
+}
+
+func TestNamedFunctionProperty(t *testing.T) {
+	r := newRecorder(t)
+	proof.ForAll(r, nonNegativeSquareish)
+	assert.Empty(t, r.errors)
+}
+
+func TestUnsupportedCodeFailsWithReason(t *testing.T) {
+	r := newRecorder(t)
+	proof.ForAll(r, func(x int) bool {
+		return x/2 <= x
+	})
+	if assert.Len(t, r.errors, 1) {
+		assert.Contains(t, r.errors[0], "cannot prove")
+		assert.Contains(t, r.errors[0], "operator /")
+	}
+}
+
+func TestCapturedVariablesAreRejected(t *testing.T) {
+	r := newRecorder(t)
+	limit := 10
+	proof.ForAll(r, func(x int) bool {
+		return x < limit || x >= limit
+	})
+	if assert.Len(t, r.errors, 1) {
+		assert.Contains(t, r.errors[0], "captures variables")
+	}
+}
+
+func TestBadSignatures(t *testing.T) {
+	cases := map[string]any{
+		"not a function":  42,
+		"returns int":     func(x int) int { return x },
+		"string argument": func(s string) bool { return s == "" },
+	}
+	for name, prop := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newRecorder(t)
+			proof.ForAll(r, prop)
+			assert.True(t, r.fatal)
+		})
+	}
+}
