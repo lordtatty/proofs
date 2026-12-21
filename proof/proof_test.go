@@ -3,8 +3,11 @@ package proof_test
 import (
 	"fmt"
 	"math"
+	"math/bits"
+	"slices"
+	"strings"
 	"testing"
-	"unicode"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 
@@ -958,12 +961,23 @@ func TestPlacesInTheCodeAreShownRelativeToTheTest(t *testing.T) {
 	}
 }
 
-func TestPropertyFromAnotherPackageCannotBeProved(t *testing.T) {
+func TestFollowsCallsIntoTheStandardLibrary(t *testing.T) {
+	// given properties that call it, or are part of it
 	r := newRecorder(t)
-	proof.ForAll(r, unicode.IsUpper)
-	if assert.Len(t, r.errors, 1) {
-		assert.Regexp(t, `^cannot prove: .*unsupported: calling unicode\.IsUpper, as only code in the same module as the test is followed$`, r.errors[0])
-	}
+	proof.ForAll(r, func(x uint16) bool { return bits.Len16(x) <= 16 })
+	proof.ForAll(r, func(s string) bool {
+		proof.Given(len(s) <= 4)
+		return strings.HasPrefix("go"+s, "go") && strings.TrimPrefix("go"+s, "go") == s
+	})
+	proof.ForAll(r, func(xs []int, x int) bool {
+		proof.Given(len(xs) <= 4)
+		i := slices.Index(xs, x)
+		return slices.Contains(xs, x) == (i >= 0) && (i < 0 || xs[i] == x)
+	})
+	proof.ForAll(r, utf8.ValidRune)
+
+	assert.Equal(t, []string{"counterexample: r = -1"}, r.errors)
+	assert.Len(t, r.logs, 3)
 }
 
 func TestFollowsCallsIntoOtherPackagesOfTheModule(t *testing.T) {

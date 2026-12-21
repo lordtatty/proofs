@@ -89,8 +89,11 @@ It never passes without a proof.
 - **Not supported:** floats, maps, interfaces, channels and goroutines,
   recursion, closures, `defer`, package-level variables, and functions that
   return several values.
-- **Not followed:** calls outside your module, including to the standard
-  library.
+- **Calls to other packages** are followed, including into the standard
+  library and other modules, but only work if everything they use is
+  supported. `math/bits`, `cmp` and simple functions in `slices` and
+  `strings` mostly are. `slices.Sort`, `strings.Contains` and `strconv.Atoi`
+  aren't yet. Leaving your module adds about a second to a package's tests.
 - **Can be slow:** rules that mix several multiplications or divisions, and
   long slices. A few never finish.
 

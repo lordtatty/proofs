@@ -124,6 +124,8 @@ const (
 type UnsupportedError struct {
 	Pos  token.Position // where in the source, if known
 	What string         // what was found, such as "operator /"
+
+	NoSource bool // a function is called whose source wasn't loaded
 }
 
 func (e *UnsupportedError) Error() string {
@@ -153,8 +155,8 @@ func Translate(fn *ssa.Function, opts Options) (tr *Translation, err error) {
 		opts.MaxLength = DefaultMaxLength
 	}
 
-	if len(fn.Blocks) == 0 {
-		return nil, &UnsupportedError{What: notFollowed(fn)}
+	if !hasSource(fn) {
+		return nil, noSource(fn, fn, fn.Pos())
 	}
 
 	in := &inputs{fn: fn, maxLength: opts.MaxLength, mem: memory{}, exists: term.True(), assume: term.True()}
@@ -736,11 +738,11 @@ func (ex *exec) call(n *node, in *ssa.Call) {
 	if slices.Contains(ex.t.stack, callee) {
 		unsupported(ex.fn, in.Pos(), "recursion, as "+callee.Name()+" ends up calling itself")
 	}
-	if len(callee.Blocks) == 0 {
-		unsupported(ex.fn, in.Pos(), notFollowed(callee))
+	if !hasSource(callee) {
+		panic(noSource(callee, ex.fn, in.Pos()))
 	}
 	if callee.Signature.Results().Len() > 1 {
-		unsupported(ex.fn, in.Pos(), "calling "+callee.Name()+", which returns several values")
+		unsupported(ex.fn, in.Pos(), "calling "+nameIn(ex.fn, callee)+", which returns several values")
 	}
 
 	ex.t.callers = append(ex.t.callers, frame{n, in})
@@ -757,12 +759,35 @@ func (ex *exec) call(n *node, in *ssa.Call) {
 	ex.out.guesses = append(ex.out.guesses, within(n.reach, sub.guesses)...)
 }
 
-// notFollowed says why fn, whose code wasn't loaded, can't be translated.
-func notFollowed(fn *ssa.Function) string {
+// hasSource reports whether fn's source was loaded, putting its package in
+// SSA form if that hasn't been done yet.
+func hasSource(fn *ssa.Function) bool {
+	if fn.Pkg != nil {
+		fn.Pkg.Build()
+	}
+	return len(fn.Blocks) > 0
+}
+
+// noSource returns the error for using fn, which has no source, at pos in
+// caller.
+func noSource(fn, caller *ssa.Function, pos token.Pos) *UnsupportedError {
+	return &UnsupportedError{
+		Pos:      position(caller, pos),
+		What:     "calling " + nameIn(caller, fn) + ", as its Go source isn't available",
+		NoSource: true,
+	}
+}
+
+// nameIn returns fn's name as code in caller would write it, but with the
+// full import path if it is in another package.
+func nameIn(caller, fn *ssa.Function) string {
 	if generic := fn.Origin(); generic != nil {
 		fn = generic
 	}
-	return "calling " + fn.String() + ", as only code in the same module as the test is followed"
+	if caller.Pkg == nil {
+		return fn.String()
+	}
+	return fn.RelString(caller.Pkg.Pkg)
 }
 
 // within returns a called function's sites as they apply to its caller,

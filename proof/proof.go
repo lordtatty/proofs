@@ -38,9 +38,9 @@
 // thing as Given, if you prefer plain Go.
 //
 // Only part of Go can be proved so far: integers, bools, strings, structs,
-// arrays, slices and pointers, and functions in the same module built from
-// these. Anything else (maps, interfaces, floats, ...) fails the test with
-// "cannot prove" and the reason, rather than passing without a proof.
+// arrays, slices and pointers, and functions built from these, in any package.
+// Anything else (maps, interfaces, floats, ...) fails the test with "cannot
+// prove" and the reason, rather than passing without a proof.
 package proof
 
 import (
@@ -99,19 +99,22 @@ func ForAll(t testing.TB, prop any, opts ...Option) {
 	report(t, v)
 }
 
-// finder is shared by every ForAll in the test run, so that each package's
-// source is loaded once.
-var finder locate.Finder
+// These are shared by every ForAll in the test run, so that each package's
+// source is loaded once. everywhere is slower, so it is only for properties
+// that call code outside the module.
+var (
+	inModule   locate.Finder
+	everywhere = locate.Finder{AllSource: true}
+)
 
 // verdictOn returns what is known about the property prop, which was given
 // to the ForAll call at file:line.
 func verdictOn(prop reflect.Value, file string, line int, cfg config) verdict.Verdict {
-	fn, err := finder.Property(file, line)
-	if err != nil {
-		return verdict.Verdict{Outcome: verdict.CannotProve, Reason: err.Error()}
-	}
-	tr, err := symex.Translate(fn, symex.Options{MaxIterations: cfg.maxIterations, MaxLength: cfg.maxLength})
+	tr, err := translation(&inModule, file, line, cfg)
 	var unsupported *symex.UnsupportedError
+	if errors.As(err, &unsupported) && unsupported.NoSource {
+		tr, err = translation(&everywhere, file, line, cfg)
+	}
 	switch {
 	case errors.As(err, &unsupported):
 		return verdict.Verdict{Outcome: verdict.CannotProve, Pos: unsupported.Pos, Reason: "unsupported: " + unsupported.What}
@@ -119,6 +122,16 @@ func verdictOn(prop reflect.Value, file string, line int, cfg config) verdict.Ve
 		return verdict.Verdict{Outcome: verdict.CannotProve, Reason: err.Error()}
 	}
 	return verdict.Of(prop, tr)
+}
+
+// translation translates the property given to the ForAll call at
+// file:line, using the source f finds.
+func translation(f *locate.Finder, file string, line int, cfg config) (*symex.Translation, error) {
+	fn, err := f.Property(file, line)
+	if err != nil {
+		return nil, err
+	}
+	return symex.Translate(fn, symex.Options{MaxIterations: cfg.maxIterations, MaxLength: cfg.maxLength})
 }
 
 // shortPath returns path relative to dir if that is shorter, as the go

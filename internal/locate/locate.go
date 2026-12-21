@@ -36,6 +36,10 @@ type program struct {
 // Finder finds properties, and remembers the source it has loaded, as
 // loading is slow. The zero value is ready to use, by several goroutines.
 type Finder struct {
+	// AllSource loads the source of packages outside the module too, such
+	// as the standard library. It takes about a second.
+	AllSource bool
+
 	mu     sync.Mutex
 	loaded map[string]*program // by directory
 }
@@ -119,11 +123,11 @@ func (f *Finder) program(dir string) *program {
 	if f.loaded == nil {
 		f.loaded = map[string]*program{}
 	}
-	f.loaded[dir] = load(dir)
+	f.loaded[dir] = load(dir, f.AllSource)
 	return f.loaded[dir]
 }
 
-func load(dir string) *program {
+func load(dir string, allSource bool) *program {
 	cfg := &packages.Config{
 		Mode:       packages.NeedName | packages.NeedImports | packages.NeedDeps | packages.NeedModule,
 		Dir:        dir,
@@ -139,8 +143,7 @@ func load(dir string) *program {
 		isInDir[pkg.ID] = true
 	}
 
-	// Loading source for the standard library too would take a second or
-	// more, so name the module's packages and load only theirs.
+	// Name the module's packages, so as to load only their source.
 	cfg.Mode = packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles |
 		packages.NeedImports | packages.NeedTypes | packages.NeedSyntax |
 		packages.NeedTypesInfo | packages.NeedTypesSizes
@@ -158,29 +161,33 @@ func load(dir string) *program {
 			cfg.Mode |= packages.NeedDeps
 		}
 	})
+	if allSource {
+		cfg.Mode |= packages.NeedDeps
+	}
 	loaded, err := packages.Load(cfg, paths...)
 	if err != nil {
 		return &program{err: fmt.Errorf("locate: loading %s: %w", dir, err)}
 	}
 	var pkgs []*packages.Package
 	packages.Visit(loaded, nil, func(pkg *packages.Package) {
-		if isWanted[pkg.ID] {
+		if isWanted[pkg.ID] || allSource {
 			pkgs = append(pkgs, pkg)
 		}
 	})
 	for _, pkg := range pkgs {
-		if len(pkg.Errors) > 0 {
+		if isWanted[pkg.ID] && len(pkg.Errors) > 0 {
 			return &program{err: fmt.Errorf("locate: loading %s: %v", dir, pkg.Errors[0])}
 		}
 	}
 
+	// Packages outside the module are left for symex to build when something
+	// calls them, as there are many.
 	prog, ssaPkgs := ssautil.Packages(pkgs, ssa.InstantiateGenerics)
-	prog.Build()
-
 	inDir := map[*ssa.Package]bool{}
 	for i, p := range ssaPkgs {
-		if p != nil && isInDir[pkgs[i].ID] {
-			inDir[p] = true
+		if p != nil && isWanted[pkgs[i].ID] {
+			p.Build()
+			inDir[p] = isInDir[pkgs[i].ID]
 		}
 	}
 	p := &program{fset: prog.Fset}
