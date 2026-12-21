@@ -13,25 +13,38 @@ package sat
 
 import "fmt"
 
-// Var is a variable, numbered from 0 in the order NewVar returns them.
+// Var is a true/false unknown the solver picks a value for, such as
+// "bit 3 of x". Variables are numbered 0, 1, 2, ... in the order NewVar
+// returns them.
 type Var int
 
-// Lit is a variable or its negation.
+// Lit (a literal) is a variable or its negation: x, or "not x".
+// Clauses are built from literals.
+//
+// A literal packs both facts into one int: the variable number times two,
+// plus one if it is negated. So variable 3 gives literals 6 (x3) and
+// 7 (¬x3). In binary the lowest bit is the "negated" flag and the rest is
+// the variable number.
+//
+// Why: every literal gets its own small, dense number, so the solver can
+// use it directly as a slice index (for example the per-literal watch
+// lists), and negating it is a single bit flip. This is the encoding
+// MiniSat and most other SAT solvers use.
 type Lit int
 
-// Pos returns the literal that is true when v is true.
+// Pos returns the literal that is true when v is true: v*2.
 func (v Var) Pos() Lit { return Lit(2 * v) }
 
-// Neg returns the literal that is true when v is false.
+// Neg returns the literal that is true when v is false: v*2 + 1.
 func (v Var) Neg() Lit { return Lit(2*v + 1) }
 
-// Var returns the variable underlying l.
+// Var returns the variable underlying l: l / 2, dropping the negated bit.
 func (l Lit) Var() Var { return Var(l >> 1) }
 
-// IsNeg reports whether l is the negation of its variable.
+// IsNeg reports whether l is the negation of its variable: its low bit is 1.
 func (l Lit) IsNeg() bool { return l&1 == 1 }
 
-// Not returns the negation of l.
+// Not returns the negation of l by flipping its low bit: 6 ↔ 7.
 func (l Lit) Not() Lit { return l ^ 1 }
 
 func (l Lit) String() string {
