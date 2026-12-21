@@ -490,6 +490,266 @@ func grid(a, b int8) int8 {
 	return rows[a][b]
 }
 
+func evens(a, b int8) int8 {
+	var kept []int8
+	for i := int8(0); i < 5; i++ {
+		if (a+i*b)%2 == 0 {
+			kept = append(kept, a+i)
+		}
+	}
+	total := int8(len(kept))
+	for _, v := range kept {
+		total = total*3 + v
+	}
+	if kept == nil {
+		return -1
+	}
+	return total
+}
+
+func without(a, b int8) int8 {
+	s := []int8{1, 2, 3, 4, 5}
+	s = append(s[:a], s[b:]...)
+	total := int8(len(s))
+	for _, v := range s {
+		total = total*3 + v
+	}
+	return total
+}
+
+func overwrites(a, b int8) int8 {
+	s := []int8{1, 2, 3, 4}
+	short := append(s[:a%4], b)
+	short[0]++
+	return s[0] + 2*s[1] + 4*s[2] + 8*s[3] + short[len(short)-1]
+}
+
+func appendNothing(a, b int8) int8 {
+	var none []int8
+	if append(none, none...) != nil || append(none, []int8{}...) != nil {
+		return 1
+	}
+	s := append([]int8{a}, none...)
+	s[0] = b
+	return int8(len(append(s, s...))) + append(s, s...)[1]
+}
+
+func stack(a, b int8) int8 {
+	var stack [][]int8
+	stack = append(stack, []int8{a}, []int8{b, a})
+	top := stack[len(stack)-1]
+	stack = stack[:len(stack)-1]
+	stack = append(stack, append(top, 7))
+	return stack[1][2] + stack[0][0] - stack[1][0]
+}
+
+func copies(a, b int8) int8 {
+	s := []int8{1, 2, 3, 4, 5}
+	n := copy(s[a%6:], s[b%6:]) // may overlap, either way round
+	total := int8(n)
+	for _, v := range s {
+		total = total*3 + v
+	}
+	return total + int8(copy(s, []int8(nil)))
+}
+
+func gridRow(a, b int8) int8 {
+	grid := append([][2]int8(nil), [2]int8{a, b})
+	s := append([]int8(nil), a)
+	if b > 0 {
+		s = grid[0][:1] // has room for exactly one more
+	}
+	s = append(s, 5)
+	grid = append(grid, [2]int8{b, a})
+	return grid[0][1] + 3*s[1] + grid[1][0]
+}
+
+func addTo(s []int8, x int8) []int8 { return append(s, x) }
+
+func sharedWithCaller(a, b int8) int8 {
+	s := []int8{a, b, 3}
+	t := addTo(s[:1], 9)
+	return s[1] + 3*t[1]
+}
+
+type box struct{ items []int8 }
+
+func sharedThroughPointer(a, b int8) int8 {
+	h := &box{items: []int8{a, b, 3}}
+	t := append(h.items[:1], 9)
+	return h.items[1] + 3*t[1]
+}
+
+func sharedRoundLoop(a, b int8) int8 {
+	s := []int8{a, b, 3}
+	first, total := s, int8(0)
+	for i := int8(0); i < 3; i++ {
+		total = total*3 + first[1]
+		s = append(s[:1], i)
+	}
+	return total
+}
+
+func sharedElement(a, b int8) int8 {
+	s := []int8{a, b, 3}
+	second := &s[1]
+	s = append(s[:1], 9)
+	return *second + s[0]
+}
+
+const appendSrc = `package p
+
+func addTo(s []int8, x int8) []int8 { return append(s, x) }
+
+func SharedWithCaller(a, b int8) int8 {
+	s := []int8{a, b, 3}
+	t := addTo(s[:1], 9)
+	return s[1] + 3*t[1]
+}
+
+type box struct{ items []int8 }
+
+func SharedThroughPointer(a, b int8) int8 {
+	h := &box{items: []int8{a, b, 3}}
+	t := append(h.items[:1], 9)
+	return h.items[1] + 3*t[1]
+}
+
+func SharedRoundLoop(a, b int8) int8 {
+	s := []int8{a, b, 3}
+	first, total := s, int8(0)
+	for i := int8(0); i < 3; i++ {
+		total = total*3 + first[1]
+		s = append(s[:1], i)
+	}
+	return total
+}
+
+func SharedElement(a, b int8) int8 {
+	s := []int8{a, b, 3}
+	second := &s[1]
+	s = append(s[:1], 9)
+	return *second + s[0]
+}
+
+func GridRow(a, b int8) int8 {
+	grid := append([][2]int8(nil), [2]int8{a, b})
+	s := append([]int8(nil), a)
+	if b > 0 {
+		s = grid[0][:1] // has room for exactly one more
+	}
+	s = append(s, 5)
+	grid = append(grid, [2]int8{b, a})
+	return grid[0][1] + 3*s[1] + grid[1][0]
+}
+
+func Copies(a, b int8) int8 {
+	s := []int8{1, 2, 3, 4, 5}
+	n := copy(s[a%6:], s[b%6:]) // may overlap, either way round
+	total := int8(n)
+	for _, v := range s {
+		total = total*3 + v
+	}
+	return total + int8(copy(s, []int8(nil)))
+}
+
+func Without(a, b int8) int8 {
+	s := []int8{1, 2, 3, 4, 5}
+	s = append(s[:a], s[b:]...)
+	total := int8(len(s))
+	for _, v := range s {
+		total = total*3 + v
+	}
+	return total
+}
+
+func Overwrites(a, b int8) int8 {
+	s := []int8{1, 2, 3, 4}
+	short := append(s[:a%4], b)
+	short[0]++
+	return s[0] + 2*s[1] + 4*s[2] + 8*s[3] + short[len(short)-1]
+}
+
+func AppendNothing(a, b int8) int8 {
+	var none []int8
+	if append(none, none...) != nil || append(none, []int8{}...) != nil {
+		return 1
+	}
+	s := append([]int8{a}, none...)
+	s[0] = b
+	return int8(len(append(s, s...))) + append(s, s...)[1]
+}
+
+func Stack(a, b int8) int8 {
+	var stack [][]int8
+	stack = append(stack, []int8{a}, []int8{b, a})
+	top := stack[len(stack)-1]
+	stack = stack[:len(stack)-1]
+	stack = append(stack, append(top, 7))
+	return stack[1][2] + stack[0][0] - stack[1][0]
+}
+
+func Evens(a, b int8) int8 {
+	var kept []int8
+	for i := int8(0); i < 5; i++ {
+		if (a+i*b)%2 == 0 {
+			kept = append(kept, a+i)
+		}
+	}
+	total := int8(len(kept))
+	for _, v := range kept {
+		total = total*3 + v
+	}
+	if kept == nil {
+		return -1
+	}
+	return total
+}
+`
+
+// TestAppendMatchesGo checks code using append against compiled Go. Every
+// result must be right both when append always finds spare capacity it
+// can't rely on and when it never does.
+func TestAppendMatchesGo(t *testing.T) {
+	pkg := build(t, appendSrc)
+	cases := map[string]func(a, b int8) int8{
+		"SharedWithCaller":     sharedWithCaller,
+		"SharedThroughPointer": sharedThroughPointer,
+		"SharedRoundLoop":      sharedRoundLoop,
+		"SharedElement":        sharedElement,
+		"GridRow":              gridRow,
+		"Copies":               copies,
+		"Evens":                evens,
+		"Without":              without,
+		"Overwrites":           overwrites,
+		"AppendNothing":        appendNothing,
+		"Stack":                stack,
+	}
+	for name, goFn := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tr := translate(t, pkg, name)
+			for a := 0; a < 256; a += 7 {
+				for b := 0; b < 256; b += 7 {
+					want, panicked := run(func(a, b uint8) uint64 { return u(goFn(int8(a), int8(b))) }, uint8(a), uint8(b))
+					for spare := range uint64(2) {
+						env := term.Env{}
+						for _, v := range tr.Vars {
+							env[v.Name()] = spare
+						}
+						env["a"], env["b"] = uint64(a), uint64(b)
+						require.False(t, anyFires(tr.Limits, env), "a = %d, b = %d hit a limit", int8(a), int8(b))
+						require.Equal(t, panicked, anyFires(tr.Panics, env), "panics with a = %d, b = %d, spare = %d", int8(a), int8(b), spare)
+						if !panicked {
+							require.Equal(t, want, term.Eval(tr.Result, env), "a = %d, b = %d, spare = %d", int8(a), int8(b), spare)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
 const unsupportedSrc = `package p
 
 func Float(x float64) bool {

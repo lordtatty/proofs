@@ -179,11 +179,14 @@ func predIndex(b, pred *ssa.BasicBlock) int {
 
 // loopPos picks a source position for a loop whose header block is b: its
 // first real instruction, such as the loop condition, rather than the phi
-// nodes that carry values around the loop.
+// nodes that carry values around the loop. The header of a range loop has
+// no positions of its own, so its body's will do.
 func loopPos(b *ssa.BasicBlock) token.Pos {
-	for _, in := range b.Instrs {
-		if _, isPhi := in.(*ssa.Phi); !isPhi && in.Pos().IsValid() {
-			return in.Pos()
+	for _, block := range append([]*ssa.BasicBlock{b}, b.Succs...) {
+		for _, in := range block.Instrs {
+			if _, isPhi := in.(*ssa.Phi); !isPhi && in.Pos().IsValid() {
+				return in.Pos()
+			}
 		}
 	}
 	return token.NoPos

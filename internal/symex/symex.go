@@ -84,6 +84,10 @@ type Translation struct {
 	// LongInputs lists the slices in Params, each with when it has more
 	// elements than Options.MaxLength.
 	LongInputs []Site
+	// Guesses lists where the code goes on in a way Go doesn't promise,
+	// such as an append finding spare capacity. The formulas cover every
+	// way, so what they say may not be what running the code does.
+	Guesses []Site
 }
 
 // Site is a place in the code where something can happen, and when.
@@ -154,28 +158,40 @@ func Translate(fn *ssa.Function, opts Options) (tr *Translation, err error) {
 	}
 	return &Translation{
 		Params:      names,
-		Vars:        in.vars,
+		Vars:        append(in.vars, t.vars...),
 		Result:      result,
 		Assumptions: term.And(in.assume, out.assume),
 		Panics:      out.panics,
 		Limits:      out.limits,
 		LongInputs:  in.long,
+		Guesses:     out.guesses,
 	}, nil
 }
 
 // translator holds state shared across one Translate, including inlined calls.
 type translator struct {
-	opts  Options
-	stack []*ssa.Function // functions being translated, to spot recursion
+	opts    Options
+	stack   []*ssa.Function // functions being translated, to spot recursion
+	callers []frame         // where each function in stack but the last is waiting
+	vars    []*term.Term    // unknowns that aren't part of the input
+}
+
+// spareCapacity returns a new unknown: whether an append finds room that
+// Go doesn't promise.
+func (t *translator) spareCapacity() *term.Term {
+	v := term.Var(fmt.Sprintf("append#%d", len(t.vars)), term.Bool)
+	t.vars = append(t.vars, v)
+	return v
 }
 
 // outcome is everything a function call can lead to.
 type outcome struct {
-	result value  // nil if the function returns nothing
-	mem    memory // what each variable holds afterwards
-	assume *term.Term
-	panics []Site
-	limits []Site
+	result  value  // nil if the function returns nothing
+	mem     memory // what each variable holds afterwards
+	assume  *term.Term
+	panics  []Site
+	limits  []Site
+	guesses []Site
 }
 
 // call translates fn applied to args, starting with mem. Conditions in the
@@ -215,7 +231,7 @@ func (t *translator) call(fn *ssa.Function, args []value, mem memory) outcome {
 			continue
 		}
 		ex.out.limits = append(ex.out.limits, Site{
-			When:   e.cond(),
+			When:   ex.unlessStopped(e.cond()),
 			Pos:    position(fn, loopPos(e.to)),
 			Reason: fmt.Sprintf("loop runs more than %d times", t.opts.MaxIterations),
 			Remedy: "limit the inputs with proof.Given, or raise the limit with proof.MaxIterations",
@@ -490,14 +506,16 @@ func (ex *exec) panicAt(n *node, cond *term.Term, pos token.Pos, reason string) 
 // arrivesAt is when the code gets as far as the current instruction in n
 // without having panicked or gone past a limit. Values computed after
 // either are made up, so a proof.Given must not rule inputs out by them.
-func (ex *exec) arrivesAt(n *node) *term.Term {
-	arrives := n.reach
+func (ex *exec) arrivesAt(n *node) *term.Term { return ex.unlessStopped(n.reach) }
+
+// unlessStopped is when cond holds and no panic or limit so far has.
+func (ex *exec) unlessStopped(cond *term.Term) *term.Term {
 	for _, stops := range [][]Site{ex.out.panics, ex.out.limits} {
 		for _, s := range stops {
-			arrives = term.And(arrives, term.Not(s.When))
+			cond = term.And(cond, term.Not(s.When))
 		}
 	}
-	return arrives
+	return cond
 }
 
 // limitAt records that the translation says nothing when n is reached and
@@ -506,7 +524,7 @@ func (ex *exec) limitAt(n *node, cond *term.Term, site Site) {
 	if cond.IsFalse() {
 		return
 	}
-	site.When = term.And(n.reach, cond)
+	site.When = ex.unlessStopped(term.And(n.reach, cond))
 	ex.out.limits = append(ex.out.limits, site)
 }
 
@@ -590,11 +608,7 @@ func (ex *exec) shift(n *node, in *ssa.BinOp, x, y *term.Term, unsigned bool) *t
 
 func (ex *exec) unOp(n *node, in *ssa.UnOp) value {
 	if in.Op == token.MUL {
-		p := ex.dereferenced(n, in.X, loadPos(in))
-		if len(p.targets) == 0 { // always panics
-			return zeroValue(ex.fn, in.Type(), in.Pos())
-		}
-		return n.mem.load(p)
+		return ex.loaded(n, ex.dereferenced(n, in.X, loadPos(in)), in.Type(), in.Pos())
 	}
 	x := ex.scalar(n, in.X)
 	switch in.Op {
@@ -643,20 +657,29 @@ func (ex *exec) call(n *node, in *ssa.Call) {
 		return
 	}
 
+	ex.t.callers = append(ex.t.callers, frame{n, in})
 	sub := ex.t.call(callee, args, n.mem)
+	ex.t.callers = ex.t.callers[:len(ex.t.callers)-1]
 	n.mem = sub.mem
 	if sub.result != nil {
 		n.env[in] = sub.result
 	}
-	ex.out.assume = term.And(ex.out.assume, term.Implies(ex.arrivesAt(n), sub.assume))
-	for _, s := range sub.panics {
-		s.When = term.And(n.reach, s.When)
-		ex.out.panics = append(ex.out.panics, s)
+	arrives := ex.arrivesAt(n)
+	ex.out.assume = term.And(ex.out.assume, term.Implies(arrives, sub.assume))
+	ex.out.panics = append(ex.out.panics, within(n.reach, sub.panics)...)
+	ex.out.limits = append(ex.out.limits, within(arrives, sub.limits)...)
+	ex.out.guesses = append(ex.out.guesses, within(n.reach, sub.guesses)...)
+}
+
+// within returns a called function's sites as they apply to its caller,
+// which makes the call when called holds.
+func within(called *term.Term, sites []Site) []Site {
+	var out []Site
+	for _, s := range sites {
+		s.When = term.And(called, s.When)
+		out = append(out, s)
 	}
-	for _, s := range sub.limits {
-		s.When = term.And(n.reach, s.When)
-		ex.out.limits = append(ex.out.limits, s)
-	}
+	return out
 }
 
 // panicReason describes an explicit panic, showing its message when it is

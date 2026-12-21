@@ -39,7 +39,7 @@
 //
 // Only part of Go can be proved so far: integers, bools, structs,
 // arrays, slices and pointers, and functions built from these. Anything else
-// (strings, append, interfaces, ...) fails the test with "cannot prove" and the
+// (strings, maps, interfaces, ...) fails the test with "cannot prove" and the
 // reason, rather than passing without a proof.
 package proof
 
@@ -181,16 +181,21 @@ func reportCounterexample(t testing.TB, fv reflect.Value, tr *symex.Translation,
 	inputs := show(tr, fv, model)
 	returned, panicked := call(fv, args)
 
-	if site := firing(tr.Panics, model); site != nil {
-		if panicked == nil {
-			t.Errorf("proof: internal error: the solver says %s panics (%s), but running it does not", inputs, site.Reason)
-			return
-		}
-		t.Errorf("panics with %s: %s at %v", inputs, site.Reason, site.Pos)
+	site := firing(tr.Panics, model)
+	confirmed := panicked == nil && !returned
+	if site != nil {
+		confirmed = panicked != nil
+	}
+	if guess := firing(tr.Guesses, model); !confirmed && guess != nil {
+		t.Errorf("cannot prove: %v: %s, for example with %s; %s", guess.Pos, guess.Reason, inputs, guess.Remedy)
 		return
 	}
-	if panicked != nil || returned {
+	if !confirmed {
 		t.Errorf("proof: internal error: the solver claims %s breaks the property, but running it does not", inputs)
+		return
+	}
+	if site != nil {
+		t.Errorf("panics with %s: %s at %v", inputs, site.Reason, site.Pos)
 		return
 	}
 	t.Errorf("counterexample: %s", inputs)

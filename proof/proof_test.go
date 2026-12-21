@@ -681,3 +681,96 @@ func TestMakeWithANegativeLengthIsReportedAsPanic(t *testing.T) {
 		assert.Regexp(t, `^panics with n = -\d+: makeslice: len out of range at .*proof_test\.go:\d+:\d+$`, r.errors[0])
 	}
 }
+
+func TestAppendingTwiceToTheSameSliceMayShareMemory(t *testing.T) {
+	// given two results appended to the same slice, a classic Go bug
+	r := newRecorder(t)
+
+	// when the property expects the first to keep its value
+	proof.ForAll(r, func(xs []int8) bool {
+		proof.Given(len(xs) <= 2)
+		a := append(xs, 1)
+		b := append(a, 2)
+		c := append(a, 3)
+		return b[len(xs)+1] == 2 && c[len(xs)+1] == 3
+	})
+
+	// then it isn't proved: whether they share memory depends on the
+	// capacity Go happened to leave
+	assert.Len(t, r.errors, 1)
+	assert.Empty(t, r.logs)
+}
+
+// secondAppendShows reports whether appending twice to the same slice
+// changed the first result.
+func secondAppendShows(x int) bool {
+	a := append([]int(nil), x)
+	b := append(a, 1)
+	_ = append(a, 2)
+	return b[1] == 2
+}
+
+func TestRelyingOnTheCapacityAppendLeavesCannotBeProved(t *testing.T) {
+	// given code whose result depends on the capacity Go chooses
+	r := newRecorder(t)
+
+	// when the property expects Go to choose the same every time
+	proof.ForAll(r, func(x int) bool {
+		once, again := secondAppendShows(x), secondAppendShows(x)
+		return once == again
+	})
+
+	// then ForAll says it depends on append, rather than blaming an input
+	if assert.Len(t, r.errors, 1) {
+		assert.Regexp(t, `^cannot prove: .*proof_test\.go:\d+:\d+: the result depends on how much spare capacity append leaves, `+
+			`which Go doesn't promise, for example with x = -?\d+; copy the slice before appending to it twice$`, r.errors[0])
+	}
+}
+
+func TestPanicIsReportedRatherThanALimitPassedAfterIt(t *testing.T) {
+	// given a slice cut out of range, then a loop as long as the cut
+	r := newRecorder(t)
+
+	// when the loop would go past its limit, had the code got that far
+	proof.ForAll(r, func(n int) bool {
+		proof.Given(n == 100)
+		total := 0
+		for _, x := range []int{1, 2, 3}[:n] {
+			total += x
+		}
+		return total == 6
+	})
+
+	// then ForAll reports the panic
+	if assert.Len(t, r.errors, 1) {
+		assert.Contains(t, r.errors[0], "panics with n = 100: slice bounds out of range")
+	}
+}
+
+func TestAppendToASliceThatIsTooLongDoesNotHideInputs(t *testing.T) {
+	// given a precondition that appends to a slice past the maximum length
+	r := newRecorder(t)
+
+	// when the property is false for those slices only
+	proof.ForAll(r, func(xs []int8) bool {
+		clipped := xs[:len(xs):len(xs)] // no spare capacity
+		proof.Given(len(xs) < 4 || len(xs) == 4 && append(clipped, 1)[4] == 1)
+		return len(xs) < 4
+	}, proof.MaxLength(3))
+
+	// then ForAll says it can't follow them
+	if assert.Len(t, r.errors, 1) {
+		assert.Contains(t, r.errors[0], "slice xs may have more than 3 elements")
+	}
+}
+
+func TestLimitOfARangeLoopIsReportedWithItsPosition(t *testing.T) {
+	r := newRecorder(t)
+	proof.ForAll(r, func(xs []int8) bool {
+		proof.Given(len(xs) <= 5)
+		return contains(xs, 0) || !contains(xs, 0)
+	}, proof.MaxIterations(3))
+	if assert.Len(t, r.errors, 1) {
+		assert.Regexp(t, `^cannot prove: .*proof_test\.go:\d+:\d+: loop runs more than 3 times`, r.errors[0])
+	}
+}

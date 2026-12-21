@@ -1,14 +1,22 @@
 package symex
 
-import "github.com/lordtatty/go-proof/internal/term"
+import (
+	"slices"
+
+	"github.com/lordtatty/go-proof/internal/term"
+)
 
 // object is a variable in memory, identified by its address. It must not be
 // an empty struct, or Go could give two objects the same address.
 type object struct {
 	name string
-	// partial marks an array holding only the first elements of a longer
-	// one, whose length isn't known in advance.
-	partial bool
+	// cutOff, if set, is when the array is longer in reality than the kept
+	// elements it started with here.
+	cutOff *term.Term
+	kept   int
+	// grows marks an array whose real length isn't known, so that append
+	// may find room past the elements tracked so far.
+	grows bool
 }
 
 // memory is what each object holds at one point in the code.
@@ -29,10 +37,33 @@ func (m memory) load(p *pointerVal) value {
 func (m memory) store(p *pointerVal, v value) {
 	for _, tg := range p.targets {
 		stored := v
-		if len(p.targets) > 1 {
+		if !tg.when.IsTrue() {
 			stored = ite(tg.when, v, m.at(tg))
 		}
 		m[tg.obj] = replaced(m[tg.obj], tg.path, stored)
+	}
+}
+
+// slot returns a pointer to element i of s.
+func (m memory) slot(s *sliceVal, i *term.Term) *pointerVal {
+	p := &pointerVal{isNil: term.False()}
+	for _, tg := range s.array.targets {
+		array := &pointerVal{targets: []target{tg}}
+		size := len(m.at(tg).(*compositeVal).parts)
+		p.targets = append(p.targets, array.element(term.Add(s.off, i), size).targets...)
+	}
+	return p
+}
+
+// makeRoom adds more to the end of every array p may point at whose real
+// length isn't known.
+func (m memory) makeRoom(p *pointerVal, more *compositeVal) {
+	for _, tg := range p.targets {
+		if !tg.obj.grows || len(tg.path) > 0 { // a path leads to a fixed-size array inside
+			continue
+		}
+		parts := m[tg.obj].(*compositeVal).parts
+		m[tg.obj] = &compositeVal{parts: slices.Concat(parts, more.parts)}
 	}
 }
 

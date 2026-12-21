@@ -82,6 +82,16 @@ func (tg target) part(i int, also *term.Term) target {
 	return target{when: term.And(tg.when, also), obj: tg.obj, path: append(slices.Clone(tg.path), i)}
 }
 
+// when returns p, pointing at anything only where cond holds.
+func (p *pointerVal) when(cond *term.Term) *pointerVal {
+	q := &pointerVal{isNil: p.isNil}
+	for _, tg := range p.targets {
+		tg.when = term.And(tg.when, cond)
+		q.targets = append(q.targets, tg)
+	}
+	return q
+}
+
 // whenAt is when p points at the same variable as tg.
 func (p *pointerVal) whenAt(tg target) *term.Term {
 	for _, own := range p.targets {
@@ -146,14 +156,15 @@ func (in *inputs) slice(name string, elem types.Type, pos token.Pos) *sliceVal {
 	in.assume = term.And(in.assume, term.Sge(length, term.Int(64, 0)))
 	isNil := in.variable(name+"==nil", term.Bool)
 	in.assume = term.And(in.assume, term.Implies(isNil, term.Eq(length, term.Int(64, 0))))
+	tooLong := term.Sgt(length, term.Int(64, int64(in.maxLength)))
 	in.long = append(in.long, Site{
-		When:   term.And(in.exists, term.Sgt(length, term.Int(64, int64(in.maxLength)))),
+		When:   term.And(in.exists, tooLong),
 		Pos:    position(in.fn, pos),
 		Reason: fmt.Sprintf("slice %s may have more than %d elements", name, in.maxLength),
 		Remedy: maxLengthRemedy,
 	})
 
-	array := &object{name: name, partial: true}
+	array := &object{name: name, grows: true, cutOff: tooLong, kept: in.maxLength}
 	elems := &compositeVal{}
 	exists := in.exists
 	defer func() { in.exists = exists }()
@@ -162,8 +173,7 @@ func (in *inputs) slice(name string, elem types.Type, pos token.Pos) *sliceVal {
 		elems.parts = append(elems.parts, in.value(fmt.Sprintf("%s[%d]", name, i), elem, pos))
 	}
 	in.mem[array] = elems
-	backing := itePointer(isNil, &pointerVal{isNil: term.True()}, pointerTo(array))
-	return &sliceVal{array: backing, off: term.Int(64, 0), len: length, cap: length, capIsMin: term.Not(isNil)}
+	return &sliceVal{array: nilWhen(isNil, array), off: term.Int(64, 0), len: length, cap: length, capIsMin: term.Not(isNil)}
 }
 
 func (in *inputs) variable(name string, s term.Sort) *term.Term {
@@ -215,10 +225,18 @@ func ite(cond *term.Term, a, b value) value {
 	case *term.Term:
 		return term.Ite(cond, a, b.(*term.Term))
 	case *compositeVal:
+		b := b.(*compositeVal)
 		v := &compositeVal{}
-		for i := range a.parts {
-			v.parts = append(v.parts, ite(cond, a.parts[i], b.(*compositeVal).parts[i]))
+		for i := range min(len(a.parts), len(b.parts)) {
+			v.parts = append(v.parts, ite(cond, a.parts[i], b.parts[i]))
 		}
+		// One is longer if append grew it on that path only. Nothing on the
+		// other path reaches the extra elements.
+		longer := a
+		if len(b.parts) > len(a.parts) {
+			longer = b
+		}
+		v.parts = append(v.parts, longer.parts[len(v.parts):]...)
 		return v
 	case *pointerVal:
 		return itePointer(cond, a, b.(*pointerVal))

@@ -28,3 +28,15 @@ func TestBestIsOneOfTheScoresHoweverMany(t *testing.T) {
 		return scores.Contains(all, scores.Best(all))
 	}, proof.MaxLength(4))
 }
+
+// Forgetting that append may reuse memory: adding a second score to the
+// same slice can change the first result.
+func TestEachResultKeepsItsOwnExtraScore(t *testing.T) {
+	proof.ForAll(t, func(all []int) bool {
+		proof.Given(len(all) <= 3)
+
+		first := scores.With(all, 1)
+		scores.With(all, 2)
+		return first[len(all)] == 1
+	})
+}

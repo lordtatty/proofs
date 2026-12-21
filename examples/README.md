@@ -17,7 +17,7 @@ Every property here is proved, so `-v` shows `proved for all inputs` for each.
 | `split` | Division, and the divide-by-zero panic that validation prevents |
 | `digits` | Loops |
 | `bank` | Structs, methods that change them through pointers, and nil pointers |
-| `scores` | Slices and arrays, and the maximum length of a slice |
+| `scores` | Slices and arrays, the maximum length of a slice, and `append` sharing memory |
 
 ## Writing a property
 
@@ -53,8 +53,10 @@ rules.
   `proof.Given`, as in `proof.Given(len(xs) <= 5)`, or the test fails with
   `cannot prove`. For longer slices, pass `proof.MaxLength(n)` to `ForAll`.
   Two slice parameters never share memory.
+- Go doesn't promise how much spare capacity `append` leaves, so a property
+  that relies on it fails with `cannot prove`.
 - Supported so far: integers, bools, structs, pointers, arrays and slices
-  (indexing, slicing, `len`, `cap` and `make`, but not `append`), arithmetic
+  (indexing, slicing, `len`, `cap`, `make`, `append` and `copy`), arithmetic
   including `/` and `%`, bitwise operators and shifts, conversions between
   integer types, comparisons, `if`/`else`, `&&`, `||`, loops, `panic`, and
   calls to other such functions in this module that return at most one
@@ -76,9 +78,11 @@ $ go test -tags demo ./examples/...
 --- FAIL: TestTotalIsPositiveForAnyPositiveOrder
     pricing_demo_test.go:17: counterexample: qty = 2763881315066121247, unitPrice = 7863817856009454045
 --- FAIL: TestBestIsOneOfTheScoresEvenWithNone
-    scores_demo_test.go:16: panics with all = nil: index out of range at scores.go:6:16
+    scores_demo_test.go:16: panics with all = []: index out of range at scores.go:6:16
 --- FAIL: TestBestIsOneOfTheScoresHoweverMany
     scores_demo_test.go:25: cannot prove: scores_demo_test.go:25:23: slice all may have more than 4 elements; limit the length with proof.Given, or raise the limit with proof.MaxLength
+--- FAIL: TestEachResultKeepsItsOwnExtraScore
+    scores_demo_test.go:35: cannot prove: scores.go:39:15: the result depends on how much spare capacity append leaves, which Go doesn't promise, for example with all = [0 0]; copy the slice before appending to it twice
 --- FAIL: TestNobodyPaysMoreThanTheWholeBillWithoutValidation
     split_demo_test.go:17: panics with total = 0, people = 0: integer divide by zero at split.go:12:15
 ```

@@ -22,6 +22,23 @@ func Contains(scores []int, want int) bool {
 	return false
 }
 
+// AtLeast returns the scores of min or more, in order.
+func AtLeast(scores []int, min int) []int {
+	var kept []int
+	for _, s := range scores {
+		if s >= min {
+			kept = append(kept, s)
+		}
+	}
+	return kept
+}
+
+// With returns the scores with one more at the end. The result may share
+// memory with scores, as append's does.
+func With(scores []int, extra int) []int {
+	return append(scores, extra)
+}
+
 // Reverse puts the scores in the opposite order.
 func Reverse(scores []int) {
 	for i, j := 0, len(scores)-1; i < j; i, j = i+1, j-1 {

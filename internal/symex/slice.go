@@ -13,7 +13,7 @@ import (
 // sliceVal is a window onto an array: len elements starting at off, with
 // room for cap. All three are 64 bits wide.
 type sliceVal struct {
-	array         *pointerVal // nil for a nil slice
+	array         *pointerVal // nil for a nil slice; see nilWhen
 	off, len, cap *term.Term
 	// capIsMin is when the real capacity may be larger than cap, by an
 	// amount the code can't rely on.
@@ -23,6 +23,13 @@ type sliceVal struct {
 func nilSlice() *sliceVal {
 	zero := term.Int(64, 0)
 	return &sliceVal{array: &pointerVal{isNil: term.True()}, off: zero, len: zero, cap: zero, capIsMin: term.False()}
+}
+
+// nilWhen returns the array pointer of a slice that is nil when isNil holds
+// and otherwise uses array. It keeps pointing at array even when nil: the
+// slice is then empty, so nothing follows it.
+func nilWhen(isNil *term.Term, array *object) *pointerVal {
+	return &pointerVal{targets: pointerTo(array).targets, isNil: isNil}
 }
 
 func iteSlice(cond *term.Term, a, b *sliceVal) *sliceVal {
@@ -39,22 +46,24 @@ func iteSlice(cond *term.Term, a, b *sliceVal) *sliceVal {
 func (ex *exec) sliceElementAddr(n *node, in *ssa.IndexAddr) *pointerVal {
 	s := ex.value(n, in.X).(*sliceVal)
 	i := ex.index(n, in.Index, s.len, in.Pos())
-	at := term.Add(s.off, i)
+	ex.reachesInto(n, s, term.Ult(i, s.len), term.Add(i, term.Int(64, 1)), in.Pos())
+	return n.mem.slot(s, i)
+}
 
-	e := &pointerVal{isNil: term.False()}
+// reachesInto records that the code uses the first count elements of s when
+// cond holds, which goes past a limit if they weren't all kept.
+func (ex *exec) reachesInto(n *node, s *sliceVal, cond, count *term.Term, pos token.Pos) {
 	for _, tg := range s.array.targets {
-		size := len(n.mem.at(tg).(*compositeVal).parts)
-		one := &pointerVal{targets: []target{tg}}
-		e.targets = append(e.targets, one.element(at, size).targets...)
-		if tg.obj.partial {
-			ex.limitAt(n, all(tg.when, term.Ult(i, s.len), term.Uge(at, term.Int(64, int64(size)))), Site{
-				Pos:    position(ex.fn, in.Pos()),
-				Reason: fmt.Sprintf("slice is used past its first %d elements", size),
-				Remedy: maxLengthRemedy,
-			})
+		if tg.obj.cutOff == nil {
+			continue
 		}
+		past := term.Ugt(term.Add(s.off, count), term.Int(64, int64(tg.obj.kept)))
+		ex.limitAt(n, all(cond, tg.when, tg.obj.cutOff, past), Site{
+			Pos:    position(ex.fn, pos),
+			Reason: fmt.Sprintf("slice is used past its first %d elements", tg.obj.kept),
+			Remedy: maxLengthRemedy,
+		})
 	}
-	return e
 }
 
 // sliceOf handles x[low:high:max], where x is a slice or a pointer to an
@@ -125,6 +134,20 @@ func (ex *exec) madeSlice(n *node, in *ssa.MakeSlice) *sliceVal {
 func (ex *exec) builtin(n *node, in *ssa.Call, name string) value {
 	arg := in.Call.Args[0]
 	switch name {
+	case "append", "copy":
+		s := ex.value(n, arg).(*sliceVal)
+		if len(in.Call.Args) == 1 {
+			return s // append(s) with nothing to add
+		}
+		t, ok := ex.value(n, in.Call.Args[1]).(*sliceVal)
+		if !ok {
+			unsupported(ex.fn, in.Pos(), name+" from type "+in.Call.Args[1].Type().String())
+		}
+		elem := arg.Type().Underlying().(*types.Slice).Elem()
+		if name == "copy" {
+			return ex.copyInto(n, s, t, elem, in.Pos())
+		}
+		return ex.appended(n, in, s, t, elem)
 	case "len", "cap":
 		if s, ok := ex.value(n, arg).(*sliceVal); ok {
 			if name == "len" {

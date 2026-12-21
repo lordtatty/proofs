@@ -1,0 +1,109 @@
+package symex
+
+import (
+	"maps"
+	"slices"
+
+	"golang.org/x/tools/go/ssa"
+)
+
+// frame is a point the code has reached in one function: after instr in n.
+type frame struct {
+	n     *node
+	instr ssa.Instruction
+}
+
+// inUse returns every variable the code may still read or write once each of
+// frames carries on, starting with mem.
+func inUse(frames []frame, mem memory) map[*object]bool {
+	found := map[*object]bool{}
+	var visit func(v value)
+	visit = func(v value) {
+		switch v := v.(type) {
+		case *compositeVal:
+			for _, p := range v.parts {
+				visit(p)
+			}
+		case *sliceVal:
+			visit(v.array)
+		case *pointerVal:
+			for _, tg := range v.targets {
+				if !found[tg.obj] {
+					found[tg.obj] = true
+					visit(mem[tg.obj])
+				}
+			}
+		}
+	}
+	for _, f := range frames {
+		live := liveAfter(f.instr)
+		for v, val := range f.n.env {
+			if live[v] {
+				visit(val)
+			}
+		}
+	}
+	return found
+}
+
+// liveAfter returns the values set by the time instr has run that may still
+// be used later.
+func liveAfter(instr ssa.Instruction) map[ssa.Value]bool {
+	b := instr.Block()
+	live := liveOut(b.Parent())[b]
+	for i := len(b.Instrs) - 1; b.Instrs[i] != instr; i-- {
+		live = liveBefore(b.Instrs[i], live)
+	}
+	return live
+}
+
+// liveOut returns, for each block of fn, the values that may be used after
+// it. It starts from none and works backwards from uses until nothing more
+// is added, which takes several rounds where there are loops.
+func liveOut(fn *ssa.Function) map[*ssa.BasicBlock]map[ssa.Value]bool {
+	out := map[*ssa.BasicBlock]map[ssa.Value]bool{}
+	for changed := true; changed; {
+		changed = false
+		for _, b := range slices.Backward(fn.Blocks) {
+			live := map[ssa.Value]bool{}
+			for _, succ := range b.Succs {
+				in := out[succ]
+				for _, instr := range slices.Backward(succ.Instrs) {
+					in = liveBefore(instr, in)
+				}
+				maps.Copy(live, in)
+				// A phi uses only the value for the edge taken.
+				for _, instr := range succ.Instrs {
+					if phi, ok := instr.(*ssa.Phi); ok {
+						live[phi.Edges[predIndex(succ, b)]] = true
+					}
+				}
+			}
+			if len(live) > len(out[b]) {
+				out[b] = live
+				changed = true
+			}
+		}
+	}
+	return out
+}
+
+// liveBefore returns the live values before instr, given those after it.
+func liveBefore(instr ssa.Instruction, after map[ssa.Value]bool) map[ssa.Value]bool {
+	live := maps.Clone(after)
+	if live == nil {
+		live = map[ssa.Value]bool{}
+	}
+	if v, ok := instr.(ssa.Value); ok {
+		delete(live, v)
+	}
+	if _, isPhi := instr.(*ssa.Phi); isPhi {
+		return live
+	}
+	for _, op := range instr.Operands(nil) {
+		if *op != nil {
+			live[*op] = true
+		}
+	}
+	return live
+}
