@@ -21,15 +21,18 @@ the exact input that breaks it:
     abs_demo_test.go:16: counterexample: x = -9223372036854775808
 ```
 
-To limit which inputs a property covers, use `proof.Assume`:
+Describe which inputs a property covers with `proof.Given`, ideally using
+your own validation functions:
 
 ```go
-proof.ForAll(t, func(qty, unitPrice int) bool {
-	proof.Assume(qty > 0 && qty <= 1_000_000)
-	proof.Assume(unitPrice > 0 && unitPrice <= 1_000_000_000)
+func TestTotalIsPositiveForValidOrders(t *testing.T) {
+	proof.ForAll(t, func(qty, unitPrice int) bool {
+		proof.Given(pricing.ValidQty(qty))
+		proof.Given(pricing.ValidPrice(unitPrice))
 
-	return pricing.Total(qty, unitPrice) > 0
-})
+		return pricing.Total(qty, unitPrice) > 0
+	})
+}
 ```
 
 Integers follow real Go semantics, overflow included. There is nothing to
@@ -39,9 +42,10 @@ See [examples](examples/) for more, including how to see failing proofs.
 
 ## Status
 
-Early. Proving works for a small part of Go: integer and boolean parameters,
-`+ - *`, comparisons, `if`/`else`, `&&`, `||` and calls between such
-functions. Loops, division, slices, structs and the rest are reported as
+Early. Proving works for integers and bools: arithmetic including `/` and
+`%` (with divide-by-zero detection), bitwise operators, shifts, integer
+conversions, `if`/`else`, `&&`, `||`, loops (unrolled up to a limit),
+`panic`, and calls between such functions. Anything else is reported as
 "cannot prove", never passed silently.
 
 ## Layout

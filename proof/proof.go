@@ -20,16 +20,22 @@
 // Integers behave exactly as they do in Go, overflow included, and int is
 // assumed to be 64 bits.
 //
-// To limit which inputs a property covers, call Assume at the top of it:
+// To limit which inputs a property covers, call Given at the top of it.
+// It reads best with the validation your code already has:
 //
-//	proof.ForAll(t, func(qty, unitPrice int) bool {
-//		proof.Assume(qty > 0 && qty <= 1_000_000)
-//		proof.Assume(unitPrice > 0 && unitPrice <= 1_000_000_000)
-//		return pricing.Total(qty, unitPrice) > 0
-//	})
+//	func TestTotalIsPositiveForValidOrders(t *testing.T) {
+//		proof.ForAll(t, func(qty, unitPrice int) bool {
+//			proof.Given(pricing.ValidQty(qty))
+//			proof.Given(pricing.ValidPrice(unitPrice))
 //
-// A guard clause that returns true for out-of-range inputs means the same
-// thing, if you prefer plain Go.
+//			return pricing.Total(qty, unitPrice) > 0
+//		})
+//	}
+//
+// ForAll reads through ValidQty and ValidPrice like any other code, so if
+// someone loosens them later, the proof is checked again against the new
+// rules. A guard clause that returns true for other inputs means the same
+// thing as Given, if you prefer plain Go.
 //
 // Only a small part of Go can be proved so far: integer and boolean
 // parameters, + - * and comparisons, if/else, && and ||, and calls to other
@@ -111,14 +117,14 @@ func ForAll(t testing.TB, prop any, opts ...Option) {
 	if model, found := solve.Check(tr.Assumptions, tooLong); found {
 		site := firing(tr.LoopLimits, model)
 		t.Errorf("cannot prove: %v: %s, for example with %s; "+
-			"limit the inputs with proof.Assume, or raise the limit with proof.MaxIterations",
+			"limit the inputs with proof.Given, or raise the limit with proof.MaxIterations",
 			site.Pos, site.Reason, show(tr, fv, model))
 		return
 	}
 
 	// A proof that covers no inputs at all proves nothing, so say so.
 	if _, covered := solve.Check(tr.Assumptions); !covered {
-		t.Errorf("cannot prove: the assumptions can never all be true, so no input is covered")
+		t.Errorf("cannot prove: the Given conditions can never all be true, so no input is covered")
 		return
 	}
 	t.Logf("proved for all inputs")
@@ -204,13 +210,13 @@ func firing(sites []symex.Site, model term.Env) *symex.Site {
 	return nil
 }
 
-// Assume limits a property to inputs where cond is true. Inputs that make
+// Given limits a property to inputs where cond is true. Inputs that make
 // cond false are left out of the proof rather than counted as failures.
 //
 // Call it inside the function given to ForAll, usually at the top. Outside
 // a proof, and when ForAll re-runs a property to confirm a counterexample,
 // it does nothing.
-func Assume(cond bool) {}
+func Given(cond bool) {}
 
 func checkSignature(fv reflect.Value) error {
 	if fv.Kind() != reflect.Func {

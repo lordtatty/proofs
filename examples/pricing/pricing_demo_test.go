@@ -9,14 +9,14 @@ import (
 	"github.com/lordtatty/go-proof/proof"
 )
 
-// Without limits, a large enough order overflows and the total goes
-// negative. Run it with:
+// Without the validation limits, a big enough order overflows and the
+// total goes negative. Run it with:
 //
 //	go test -tags demo ./examples/pricing
-func TestTotalIsPositive(t *testing.T) {
+func TestTotalIsPositiveForAnyPositiveOrder(t *testing.T) {
 	proof.ForAll(t, func(qty, unitPrice int) bool {
-		proof.Assume(qty > 0)
-		proof.Assume(unitPrice > 0)
+		proof.Given(qty > 0)
+		proof.Given(unitPrice > 0)
 
 		return pricing.Total(qty, unitPrice) > 0
 	})

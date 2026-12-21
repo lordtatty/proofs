@@ -21,7 +21,7 @@
 //
 // Besides the result, symex records when the code would panic (dividing by
 // zero, a negative shift, an explicit panic call), the conditions given to
-// proof.Assume, and, for loops, when the code would need more iterations
+// proof.Given, and, for loops, when the code would need more iterations
 // than it was allowed to unroll.
 //
 // Code outside the supported subset is reported as an *UnsupportedError
@@ -60,7 +60,7 @@ type Translation struct {
 	// meaningless for inputs where the function panics or a loop runs too
 	// long.
 	Result *term.Term
-	// Assumptions holds when every proof.Assume the code reached was
+	// Assumptions holds when every proof.Given the code reached was
 	// given true. Inputs that break an assumption are not counted.
 	Assumptions *term.Term
 	// Panics lists every place the code can panic, each with the formula
@@ -78,11 +78,11 @@ type Site struct {
 	Reason string
 }
 
-// The proof.Assume function, recognised by name so this package needn't
+// The proof.Given function, recognised by name so this package needn't
 // import package proof.
 const (
 	assumePkg  = "github.com/lordtatty/go-proof/proof"
-	assumeName = "Assume"
+	assumeName = "Given"
 )
 
 // UnsupportedError reports Go code that symex can't translate yet.
@@ -444,7 +444,7 @@ func (ex *exec) convert(n *node, in *ssa.Convert) *term.Term {
 // arguments' formulas in place of its parameters, and its panics,
 // assumptions and loop limits count only when this call is reached.
 //
-// A call to proof.Assume adds its condition to the assumptions instead.
+// A call to proof.Given adds its condition to the assumptions instead.
 func (ex *exec) call(n *node, in *ssa.Call) {
 	callee := in.Call.StaticCallee()
 	if callee == nil || in.Call.IsInvoke() {

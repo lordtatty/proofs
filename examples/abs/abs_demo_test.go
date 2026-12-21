@@ -9,10 +9,10 @@ import (
 	"github.com/lordtatty/go-proof/proof"
 )
 
-// This property looks obviously true, and fails. Run it with:
+// This looks obviously true, and fails. Run it with:
 //
 //	go test -tags demo ./examples/abs
-func TestAbsNeverNegative(t *testing.T) {
+func TestAbsIsNeverNegative(t *testing.T) {
 	proof.ForAll(t, func(x int) bool {
 		return abs.Abs(x) >= 0
 	})

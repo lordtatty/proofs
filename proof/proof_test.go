@@ -115,10 +115,10 @@ func TestReportsPanics(t *testing.T) {
 	}
 }
 
-func TestAssumeRulesOutPanics(t *testing.T) {
+func TestGivenRulesOutPanics(t *testing.T) {
 	r := newRecorder(t)
 	proof.ForAll(r, func(total, parts int) bool {
-		proof.Assume(parts > 0 && total >= 0)
+		proof.Given(parts > 0 && total >= 0)
 		return half(total, parts) <= total
 	})
 	assert.Empty(t, r.errors)
@@ -135,7 +135,7 @@ func sumTo(n int) int {
 func TestLoopLimitIsReported(t *testing.T) {
 	r := newRecorder(t)
 	proof.ForAll(r, func(n int) bool {
-		proof.Assume(n >= 0)
+		proof.Given(n >= 0)
 		return sumTo(n) >= 0
 	})
 	if assert.Len(t, r.errors, 1) {
@@ -145,10 +145,10 @@ func TestLoopLimitIsReported(t *testing.T) {
 	}
 }
 
-func TestLoopProvedWithinAssumedRange(t *testing.T) {
+func TestLoopProvedWithinGivenRange(t *testing.T) {
 	r := newRecorder(t)
 	proof.ForAll(r, func(n int) bool {
-		proof.Assume(n >= 0 && n <= 20)
+		proof.Given(n >= 0 && n <= 20)
 		return sumTo(n)*2 == n*(n+1)
 	}, proof.MaxIterations(21))
 	assert.Empty(t, r.errors)
@@ -189,10 +189,10 @@ func TestBadSignatures(t *testing.T) {
 	}
 }
 
-func TestAssumeExcludesInputs(t *testing.T) {
+func TestGivenExcludesInputs(t *testing.T) {
 	r := newRecorder(t)
 	proof.ForAll(r, func(x int) bool {
-		proof.Assume(x != math.MinInt)
+		proof.Given(x != math.MinInt)
 		return abs(x) >= 0
 	})
 	assert.Empty(t, r.errors)
@@ -210,11 +210,11 @@ func TestGuardClauseExcludesInputs(t *testing.T) {
 	assert.Empty(t, r.errors)
 }
 
-func TestAssumeOnlyCountsWhenReached(t *testing.T) {
+func TestGivenOnlyCountsWhenReached(t *testing.T) {
 	r := newRecorder(t)
 	proof.ForAll(r, func(x int8) bool {
 		if x > 0 {
-			proof.Assume(x > 100) // leaves out 1..100
+			proof.Given(x > 100) // leaves out 1..100
 		}
 		return x <= 0 || x > 100
 	})
@@ -223,23 +223,23 @@ func TestAssumeOnlyCountsWhenReached(t *testing.T) {
 	r = newRecorder(t)
 	proof.ForAll(r, func(x int8) bool {
 		if x > 0 {
-			proof.Assume(x > 100)
+			proof.Given(x > 100)
 		}
-		return x >= 0 // still fails for negative x, where Assume isn't reached
+		return x >= 0 // still fails for negative x, where Given isn't reached
 	})
 	if assert.Len(t, r.errors, 1) {
 		assert.Contains(t, r.errors[0], "counterexample: x = -")
 	}
 }
 
-func TestImpossibleAssumptionsAreReported(t *testing.T) {
+func TestImpossibleGivensAreReported(t *testing.T) {
 	r := newRecorder(t)
 	proof.ForAll(r, func(x int) bool {
-		proof.Assume(x > 10)
-		proof.Assume(x < 5)
+		proof.Given(x > 10)
+		proof.Given(x < 5)
 		return false
 	})
 	if assert.Len(t, r.errors, 1) {
-		assert.Contains(t, r.errors[0], "assumptions can never all be true")
+		assert.Contains(t, r.errors[0], "Given conditions can never all be true")
 	}
 }

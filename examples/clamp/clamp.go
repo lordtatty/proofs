@@ -1,5 +1,11 @@
-// Package clamp shows properties with several inputs and a precondition.
+// Package clamp shows properties with several inputs, calls between
+// functions, and a validation function used with proof.Given.
 package clamp
+
+// ValidRange reports whether lo..hi is a usable range.
+func ValidRange(lo, hi int) bool {
+	return lo <= hi
+}
 
 // Max returns the larger of a and b.
 func Max(a, b int) int {
@@ -17,7 +23,7 @@ func Min(a, b int) int {
 	return b
 }
 
-// Clamp limits x to the range lo..hi. It assumes lo <= hi.
+// Clamp limits x to the range lo..hi, which must be valid.
 func Clamp(x, lo, hi int) int {
 	return Min(Max(x, lo), hi)
 }

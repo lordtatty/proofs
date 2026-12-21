@@ -17,19 +17,17 @@ func TestAbsExamples(t *testing.T) {
 	}
 }
 
-// Abs(x) and Abs(-x) agree for every int, even the awkward one.
-func TestAbsIsSymmetric(t *testing.T) {
+func TestAbsIsTheSameForXAndMinusX(t *testing.T) {
 	proof.ForAll(t, func(x int) bool {
 		return abs.Abs(x) == abs.Abs(-x)
 	})
 }
 
-// Abs never returns a negative number, except for math.MinInt, which the
-// property leaves out openly. (See abs_demo_test.go for what happens
-// without that exception.)
-func TestAbsNonNegativeExceptMinInt(t *testing.T) {
+// math.MinInt is left out openly. See abs_demo_test.go for what happens
+// without that.
+func TestAbsIsNeverNegativeExceptForMinInt(t *testing.T) {
 	proof.ForAll(t, func(x int) bool {
-		proof.Assume(x != math.MinInt)
+		proof.Given(x != math.MinInt)
 
 		return abs.Abs(x) >= 0
 	})
