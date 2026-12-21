@@ -9,6 +9,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -74,12 +75,14 @@ func TestAbsEndToEnd(t *testing.T) {
 
 	tr := translate(t, pkg, "AbsNonNegative")
 	assert.Equal(t, []symex.Input{{Name: "x", Var: term.Var("x", term.BV(64))}}, tr.Params)
-	model, found := solve.Check(term.Not(tr.Result))
+	model, found, err := solve.Check(time.Time{}, term.Not(tr.Result))
+	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, int64(math.MinInt64), term.Signed(model["x"], 64))
 
 	tr = translate(t, pkg, "AbsNonNegativeFixed")
-	_, found = solve.Check(term.Not(tr.Result))
+	_, found, err = solve.Check(time.Time{}, term.Not(tr.Result))
+	require.NoError(t, err)
 	assert.False(t, found, "the fixed property should be proved")
 }
 
@@ -89,7 +92,8 @@ func TestClosureProperty(t *testing.T) {
 
 	tr, err := symex.Translate(closure, symex.Options{})
 	require.NoError(t, err)
-	model, found := solve.Check(term.Not(tr.Result))
+	model, found, err := solve.Check(time.Time{}, term.Not(tr.Result))
+	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, int64(math.MinInt64), term.Signed(model["x"], 64))
 }

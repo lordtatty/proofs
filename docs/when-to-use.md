@@ -117,7 +117,8 @@ It never passes without a proof.
   `strings.Contains` and `strconv.Atoi` aren't yet. Leaving your module adds about a second to a package's tests.
 - **Can be slow:** rules that mix several multiplications or divisions, long
   slices, and some recursion. A merge sort, or a greatest common divisor or
-  Collatz function on any `int`, can run for a very long time. Limit the inputs
+  Collatz function on any `int`, usually fails with "cannot prove: gave up
+  after 60 s" (`proof.Timeout` changes how long it tries). Limit the inputs
   tightly with `proof.Given` (numbers below 32, say) or `proof.MaxLength`.
 
 ## What it will never do

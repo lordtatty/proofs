@@ -11,7 +11,10 @@
 // clarity over raw speed.
 package sat
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 // Var is a true/false unknown the solver picks a value for, such as
 // "bit 3 of x". Variables are numbered 0, 1, 2, ... in the order NewVar
@@ -58,7 +61,7 @@ func (l Lit) String() string {
 type Result int
 
 const (
-	// Unknown means Solve has not been called since the last change.
+	// Unknown means that Solve ran out of time.
 	Unknown Result = iota
 	// Satisfiable means an assignment exists; read it with Value.
 	Satisfiable
@@ -104,6 +107,9 @@ type Solver struct {
 	activity []float64
 	varInc   float64
 	order    varHeap
+
+	// Deadline is when to give up, or zero for never.
+	Deadline time.Time
 
 	prefer []Lit // literals to decide on before any others, in order
 
@@ -187,7 +193,8 @@ func (s *Solver) AddClause(lits ...Lit) {
 	}
 }
 
-// Solve searches for an assignment that satisfies every clause.
+// Solve searches for an assignment that satisfies every clause. It returns
+// Unknown if it gets to the Deadline first.
 func (s *Solver) Solve() Result {
 	s.model = nil
 	if s.unsat {
@@ -210,6 +217,9 @@ func (s *Solver) Solve() Result {
 			return Unsatisfiable
 		}
 		s.backtrack(0) // restart
+		if s.Late() {
+			return Unknown
+		}
 	}
 }
 
@@ -252,10 +262,13 @@ func (s *Solver) Value(v Var) bool {
 }
 
 // search runs CDCL until it finds an answer or hits maxConflicts,
-// in which case it returns Unknown so the caller can restart.
+// or the Deadline, in which case it returns Unknown so the caller can restart.
 func (s *Solver) search(maxConflicts int) Result {
 	conflicts := 0
-	for {
+	for steps := 0; ; steps++ {
+		if steps%64 == 0 && s.Late() {
+			return Unknown
+		}
 		confl := s.propagate()
 		if confl != noReason {
 			conflicts++
@@ -286,6 +299,12 @@ func (s *Solver) search(maxConflicts int) Result {
 		s.enqueue(lit, noReason)
 	}
 }
+
+// Late reports whether the Deadline has passed.
+func (s *Solver) Late() bool { return Passed(s.Deadline) }
+
+// Passed reports whether deadline has. A zero deadline never does.
+func Passed(deadline time.Time) bool { return !deadline.IsZero() && time.Now().After(deadline) }
 
 // attach stores a clause of two or more literals and watches its first two.
 func (s *Solver) attach(c []Lit) int {

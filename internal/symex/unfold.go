@@ -71,15 +71,24 @@ func (e *edge) cond() *term.Term {
 	return term.And(e.from.reach, term.Not(c))
 }
 
-// unfold unrolls fn's loops up to max iterations each.
-func unfold(fn *ssa.Function, max int) *unfolded {
+// unfold unrolls fn's loops up to max iterations each. It calls giveUpIfLate
+// at every step, as nested loops can take very many.
+func unfold(fn *ssa.Function, max int, giveUpIfLate func()) *unfolded {
 	loops := findLoops(fn)
 	nodes := map[string]*node{}
 	var made []*node // the same nodes, in an order that doesn't change from run to run
 	u := &unfolded{}
 
-	var visit func(n *node)
-	visit = func(n *node) {
+	entry := &node{block: fn.Blocks[0], iters: map[*ssa.BasicBlock]int{}}
+	if _, isHeader := loops[entry.block]; isHeader {
+		entry.iters[entry.block] = 0
+	}
+	nodes[nodeKey(entry.block, entry.iters)] = entry
+	made = append(made, entry)
+	for unvisited := []*node{entry}; len(unvisited) > 0; {
+		giveUpIfLate()
+		n := unvisited[len(unvisited)-1]
+		unvisited = unvisited[:len(unvisited)-1]
 		for _, succ := range n.block.Succs {
 			iters := map[*ssa.BasicBlock]int{}
 			for h, c := range n.iters {
@@ -105,20 +114,11 @@ func unfold(fn *ssa.Function, max int) *unfolded {
 				next = &node{block: succ, iters: iters}
 				nodes[key] = next
 				made = append(made, next)
+				unvisited = append(unvisited, next)
 			}
 			next.in = append(next.in, e)
-			if !seen {
-				visit(next)
-			}
 		}
 	}
-	entry := &node{block: fn.Blocks[0], iters: map[*ssa.BasicBlock]int{}}
-	if _, isHeader := loops[entry.block]; isHeader {
-		entry.iters[entry.block] = 0
-	}
-	nodes[nodeKey(entry.block, entry.iters)] = entry
-	made = append(made, entry)
-	visit(entry)
 
 	// Order nodes so each comes after all its predecessors.
 	waiting := map[*node]int{}
@@ -131,6 +131,7 @@ func unfold(fn *ssa.Function, max int) *unfolded {
 	}
 	ready := []*node{entry}
 	for len(ready) > 0 {
+		giveUpIfLate()
 		n := ready[0]
 		ready = ready[1:]
 		u.order = append(u.order, n)

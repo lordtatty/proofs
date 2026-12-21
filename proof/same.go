@@ -36,12 +36,11 @@ func Same(t testing.TB, f, g any, opts ...Option) {
 		t.Fatalf("proof.Same: cannot find the calling test")
 		return
 	}
-	report(t, file, verdictOn(agreement(fv, gv), func(finder *locate.Finder) (*symex.Translation, error) {
+	report(t, file, verdictOn(agreement(fv, gv), configured(opts), func(finder *locate.Finder) (translator, error) {
 		first, second, err := finder.Pair(file, line)
-		if err != nil {
-			return nil, err
-		}
-		return symex.TranslateSame(first, second, limits(opts))
+		return func(limits symex.Options) (*symex.Translation, error) {
+			return symex.TranslateSame(first, second, limits)
+		}, err
 	}))
 }
 

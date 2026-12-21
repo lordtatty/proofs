@@ -38,7 +38,10 @@ func (ex *exec) canHappen(n *node) bool {
 	for _, f := range append(slices.Clone(ex.t.callers), frame{ex: ex, n: n}) {
 		conds = append(conds, f.ex.arrivesAt(f.n), f.ex.out.assume)
 	}
-	_, found := solve.Check(conds...)
+	_, found, err := solve.Check(ex.t.opts.Deadline, conds...)
+	if err != nil {
+		panic(err)
+	}
 	return found
 }
 

@@ -47,13 +47,13 @@ func TestLoopIsCopiedOncePerRoundAndCanEndAfterAny(t *testing.T) {
 
 	// then a third round is given up on
 	assert.Equal(t, symex.Unrolled{
-		Steps: []string{"entry", "for.loop 0", "for.body 0", "for.loop 1", "for.body 1", "for.done"},
+		Steps: []string{"entry", "for.loop 0", "for.body 0", "for.loop 1", "for.done", "for.body 1"},
 		Before: map[string][]string{
 			"for.loop 0": {"entry"},
 			"for.body 0": {"for.loop 0"},
 			"for.loop 1": {"for.body 0"},
 			"for.body 1": {"for.loop 1"},
-			"for.done":   {"for.loop 1", "for.loop 0"},
+			"for.done":   {"for.loop 0", "for.loop 1"},
 		},
 		GivenUp: []string{"for.body 1"},
 	}, got)
@@ -64,7 +64,7 @@ func TestInnerLoopStartsAgainInEachRoundOfTheOuter(t *testing.T) {
 
 	assert.Equal(t, []string{"for.body 1"}, got.Before["rangeint.body 1 0"])
 	assert.Equal(t, []string{"rangeint.body 1 0"}, got.Before["rangeint.body 1 1"])
-	assert.Equal(t, []string{"for.loop 1", "for.loop 0"}, got.Before["for.done"])
+	assert.Equal(t, []string{"for.loop 0", "for.loop 1"}, got.Before["for.done"])
 	assert.ElementsMatch(t, []string{"rangeint.body 0 1", "rangeint.body 1 1", "rangeint.done 1"}, got.GivenUp)
 }
 

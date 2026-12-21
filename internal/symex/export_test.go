@@ -23,7 +23,7 @@ type Unrolled struct {
 
 // Unroll unrolls fn's loops up to max rounds each.
 func Unroll(fn *ssa.Function, max int) Unrolled {
-	u := unfold(fn, max)
+	u := unfold(fn, max, func() {})
 	view := Unrolled{Before: map[string][]string{}}
 	for _, n := range u.order {
 		view.Steps = append(view.Steps, n.name())

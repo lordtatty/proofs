@@ -14,20 +14,26 @@
 package solve
 
 import (
+	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/lordtatty/go-proof/internal/sat"
 	"github.com/lordtatty/go-proof/internal/term"
 )
 
+// ErrOutOfTime means that the deadline came before the answer.
+var ErrOutOfTime = errors.New("out of time")
+
 // Check looks for values of the variables that make every assertion true.
 // Each assertion must be a boolean term.
 //
 // If such values exist it returns them and true. If not, it returns false:
-// the assertions contradict each other, for every possible value.
-func Check(assertions ...*term.Term) (term.Env, bool) {
-	return Simplest(nil, assertions...)
+// the assertions contradict each other, for every possible value. The error is
+// ErrOutOfTime or nil. A zero deadline means there is none.
+func Check(deadline time.Time, assertions ...*term.Term) (term.Env, bool, error) {
+	return Simplest(deadline, nil, assertions...)
 }
 
 // maxSimplifyConflicts limits the work Simplest does after finding a first
@@ -37,16 +43,23 @@ const maxSimplifyConflicts = 2000
 // Simplest is Check, but picks values that also make each of prefer in turn
 // true, if the assertions and the earlier ones allow it. It settles for any
 // values where finding the best would take too long.
-func Simplest(prefer []*term.Term, assertions ...*term.Term) (term.Env, bool) {
+func Simplest(deadline time.Time, prefer []*term.Term, assertions ...*term.Term) (term.Env, bool, error) {
 	b := newBlaster()
+	b.s.Deadline = deadline
 	for _, a := range assertions {
 		if !a.Sort().IsBool() {
 			panic(fmt.Sprintf("solve: assertion %v is %v, want bool", a, a.Sort()))
 		}
 		b.s.AddClause(b.blast(a)[0])
 	}
-	if b.s.Solve() != sat.Satisfiable {
-		return nil, false
+	if b.s.Late() { // so the circuits may be incomplete
+		return nil, false, ErrOutOfTime
+	}
+	switch b.s.Solve() {
+	case sat.Unknown:
+		return nil, false, ErrOutOfTime
+	case sat.Unsatisfiable:
+		return nil, false, nil
 	}
 	var lits []sat.Lit
 	for _, p := range prefer {
@@ -69,7 +82,7 @@ func Simplest(prefer []*term.Term, assertions ...*term.Term) (term.Env, bool) {
 			panic(fmt.Sprintf("solve: internal error: model %v does not satisfy %v", model, a))
 		}
 	}
-	return model, true
+	return model, true, nil
 }
 
 // blaster turns terms into circuits of SAT literals. Every term becomes a
@@ -110,10 +123,14 @@ func (b *blaster) low() sat.Lit { return b.high.Not() }
 
 func (b *blaster) litValue(l sat.Lit) bool { return b.s.Value(l.Var()) != l.IsNeg() }
 
-// blast returns the circuit for t, building it the first time.
+// blast returns the circuit for t, building it the first time. After the
+// deadline it returns unknown bits instead.
 func (b *blaster) blast(t *term.Term) []sat.Lit {
 	if bits, ok := b.terms[t]; ok {
 		return bits
+	}
+	if b.s.Late() {
+		return b.unknown(max(1, t.Sort().Width()))
 	}
 	bits := b.build(t)
 	b.terms[t] = bits

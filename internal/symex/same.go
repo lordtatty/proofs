@@ -10,7 +10,7 @@ import (
 // arguments into a formula. They must have the same signature. Each gets its
 // own copy of the arguments, so that neither sees what the other changes.
 func TranslateSame(f, g *ssa.Function, opts Options) (tr *Translation, err error) {
-	defer returnUnsupported(&tr, &err)
+	defer returnGivingUp(&tr, &err)
 	for _, fn := range []*ssa.Function{f, g} {
 		if !hasSource(fn) {
 			return nil, noSource(fn, fn, fn.Pos())

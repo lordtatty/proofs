@@ -53,8 +53,10 @@ import (
 	"reflect"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/lordtatty/go-proof/internal/locate"
+	"github.com/lordtatty/go-proof/internal/solve"
 	"github.com/lordtatty/go-proof/internal/symex"
 	"github.com/lordtatty/go-proof/internal/verdict"
 )
@@ -80,8 +82,8 @@ import (
 //     dividing by zero, following a nil pointer or indexing out of range;
 //   - "cannot prove", with the reason, such as code that isn't supported
 //     yet, a loop that may run more times than ForAll unrolls it (see
-//     MaxIterations), or a slice, string or map that may be too
-//     long (see MaxLength).
+//     MaxIterations), a slice, string or map that may be too
+//     long (see MaxLength), or a proof that takes too long (see Timeout).
 func ForAll(t testing.TB, prop any, opts ...Option) {
 	t.Helper()
 
@@ -95,12 +97,9 @@ func ForAll(t testing.TB, prop any, opts ...Option) {
 		t.Fatalf("proof.ForAll: cannot find the calling test")
 		return
 	}
-	report(t, file, verdictOn(fv, func(f *locate.Finder) (*symex.Translation, error) {
+	report(t, file, verdictOn(fv, configured(opts), func(f *locate.Finder) (translator, error) {
 		fn, err := f.Property(file, line)
-		if err != nil {
-			return nil, err
-		}
-		return symex.Translate(fn, limits(opts))
+		return func(limits symex.Options) (*symex.Translation, error) { return symex.Translate(fn, limits) }, err
 	}))
 }
 
@@ -112,29 +111,60 @@ var (
 	everywhere = locate.Finder{AllSource: true}
 )
 
-// verdictOn returns what is known about the property prop. translate turns
-// it into formulas, using the source a finder finds.
-func verdictOn(prop reflect.Value, translate func(*locate.Finder) (*symex.Translation, error)) verdict.Verdict {
-	tr, err := translate(&inModule)
+// translator turns a property whose source has been found into formulas.
+type translator func(symex.Options) (*symex.Translation, error)
+
+// verdictOn returns what is known about the property prop. find finds its
+// source, which doesn't count towards the timeout.
+func verdictOn(prop reflect.Value, cfg config, find func(*locate.Finder) (translator, error)) verdict.Verdict {
+	v, err := verdictUsing(prop, cfg, &inModule, find)
 	var unsupported *symex.UnsupportedError
 	if errors.As(err, &unsupported) && unsupported.NoSource {
-		tr, err = translate(&everywhere)
+		v, err = verdictUsing(prop, cfg, &everywhere, find)
 	}
 	switch {
+	case errors.Is(err, solve.ErrOutOfTime):
+		return verdict.Verdict{
+			Outcome: verdict.CannotProve,
+			Reason:  fmt.Sprintf("gave up after %v s", cfg.timeout.Seconds()),
+			Remedy:  "limit the inputs with proof.Given, or allow more time with proof.Timeout",
+		}
 	case errors.As(err, &unsupported):
 		return verdict.Verdict{Outcome: verdict.CannotProve, Pos: unsupported.Pos, Reason: "unsupported: " + unsupported.What}
 	case err != nil:
 		return verdict.Verdict{Outcome: verdict.CannotProve, Reason: err.Error()}
 	}
-	return verdict.Of(prop, tr)
+	return v
 }
 
-func limits(opts []Option) symex.Options {
+// verdictUsing is verdictOn with just one finder.
+func verdictUsing(prop reflect.Value, cfg config, finder *locate.Finder, find func(*locate.Finder) (translator, error)) (verdict.Verdict, error) {
+	translate, err := find(finder)
+	if err != nil {
+		return verdict.Verdict{}, err
+	}
+	limits := cfg.limits()
+	tr, err := translate(limits)
+	if err != nil {
+		return verdict.Verdict{}, err
+	}
+	return verdict.Of(prop, tr, limits.Deadline)
+}
+
+func configured(opts []Option) config {
 	cfg := config{}
 	for _, o := range opts {
 		o(&cfg)
 	}
-	return symex.Options{MaxIterations: cfg.maxIterations, MaxLength: cfg.maxLength}
+	if cfg.timeout <= 0 {
+		cfg.timeout = defaultTimeout
+	}
+	return cfg
+}
+
+// limits returns the limits on a proof that starts now.
+func (c config) limits() symex.Options {
+	return symex.Options{MaxIterations: c.maxIterations, MaxLength: c.maxLength, Deadline: time.Now().Add(c.timeout)}
 }
 
 // shortPath returns path relative to dir if that is shorter, as the go
@@ -163,7 +193,10 @@ type Option func(*config)
 type config struct {
 	maxIterations int
 	maxLength     int
+	timeout       time.Duration
 }
+
+const defaultTimeout = time.Minute
 
 // MaxLength limits a property to inputs whose slices and maps have at most n
 // elements, and strings at most n bytes. If that leaves any out, the result says so:
@@ -182,6 +215,12 @@ func MaxLength(n int) Option {
 // inputs but take longer to prove.
 func MaxIterations(n int) Option {
 	return func(c *config) { c.maxIterations = n }
+}
+
+// Timeout sets how long ForAll and Same try for before failing with "cannot
+// prove", a minute by default. Loading the source doesn't count.
+func Timeout(d time.Duration) Option {
+	return func(c *config) { c.timeout = d }
 }
 
 // Given limits a property to inputs where cond is true. Inputs that make

@@ -34,9 +34,12 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
+	"time"
 
 	"golang.org/x/tools/go/ssa"
 
+	"github.com/lordtatty/go-proof/internal/sat"
+	"github.com/lordtatty/go-proof/internal/solve"
 	"github.com/lordtatty/go-proof/internal/term"
 )
 
@@ -56,6 +59,8 @@ type Options struct {
 	// MaxLength is how many elements to keep track of in each slice of
 	// unknown length. Zero means DefaultMaxLength.
 	MaxLength int
+	// Deadline is when to give up, with solve.ErrOutOfTime. Zero means never.
+	Deadline time.Time
 }
 
 // Translation is a function turned into a formula.
@@ -148,9 +153,10 @@ func (e *UnsupportedError) Error() string {
 	return "unsupported: " + e.What
 }
 
-// Translate turns fn into a formula. fn must return exactly one value.
+// Translate turns fn into a formula. fn must return exactly one value. The
+// error is an *UnsupportedError or solve.ErrOutOfTime.
 func Translate(fn *ssa.Function, opts Options) (tr *Translation, err error) {
-	defer returnUnsupported(&tr, &err)
+	defer returnGivingUp(&tr, &err)
 	if !hasSource(fn) {
 		return nil, noSource(fn, fn, fn.Pos())
 	}
@@ -170,16 +176,21 @@ func Translate(fn *ssa.Function, opts Options) (tr *Translation, err error) {
 	return t.translation(params, in, out, result, opts), nil
 }
 
-// returnUnsupported, when deferred, returns an *UnsupportedError panic as
-// err. Unsupported code deep inside an inlined call is easiest to report by
-// unwinding straight out.
-func returnUnsupported(tr **Translation, err *error) {
-	if r := recover(); r != nil {
-		u, ok := r.(*UnsupportedError)
-		if !ok {
+// returnGivingUp, when deferred, returns a panic with an *UnsupportedError or
+// solve.ErrOutOfTime as err. Giving up deep inside an inlined call is easiest
+// by unwinding straight out.
+func returnGivingUp(tr **Translation, err *error) {
+	switch r := recover().(type) {
+	case nil:
+	case *UnsupportedError:
+		*tr, *err = nil, r
+	case error:
+		if r != solve.ErrOutOfTime {
 			panic(r)
 		}
-		*tr, *err = nil, u
+		*tr, *err = nil, r
+	default:
+		panic(r)
 	}
 }
 
@@ -224,6 +235,13 @@ type translator struct {
 	covered *term.Term                    // which inputs a proof has to cover, before any proof.Given
 }
 
+// giveUpIfLate unwinds, for returnGivingUp, if the deadline has passed.
+func (t *translator) giveUpIfLate() {
+	if sat.Passed(t.opts.Deadline) {
+		panic(solve.ErrOutOfTime)
+	}
+}
+
 // unknown returns a new bool that Go doesn't promise either way, such as
 // whether an append finds spare capacity.
 func (t *translator) unknown(name string) *term.Term {
@@ -251,7 +269,7 @@ func (t *translator) call(c closure, args []value, mem memory, stoppable *object
 	t.stack = append(t.stack, fn)
 	defer func() { t.stack = t.stack[:len(t.stack)-1] }()
 
-	g := unfold(fn, t.opts.MaxIterations)
+	g := unfold(fn, t.opts.MaxIterations, t.giveUpIfLate)
 	ex := &exec{t: t, fn: fn, out: outcome{assume: term.True()}, stoppable: stoppable}
 
 	if usesDefer(fn) {
@@ -366,6 +384,7 @@ func (ex *exec) run(n *node, entryEnv env, entryMem memory) {
 		if _, ok := instr.(*ssa.Phi); ok {
 			continue // handled by merge
 		}
+		ex.t.giveUpIfLate()
 		ex.instruction(n, instr)
 		if n.reach.IsFalse() {
 			return

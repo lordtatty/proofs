@@ -4,6 +4,7 @@ import (
 	"go/token"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 
@@ -32,8 +33,12 @@ func is(n int64) *term.Term { return term.Eq(x, term.Int(64, n)) }
 
 func at(line int) token.Position { return token.Position{Filename: "shop.go", Line: line, Column: 1} }
 
-func of(prop func(x int) bool, tr *symex.Translation) verdict.Verdict {
-	return verdict.Of(reflect.ValueOf(prop), tr)
+func of(prop any, tr *symex.Translation) verdict.Verdict {
+	v, err := verdict.Of(reflect.ValueOf(prop), tr, time.Time{})
+	if err != nil {
+		panic(err)
+	}
+	return v
 }
 
 func TestPropertyTrueForEveryInputIsProved(t *testing.T) {
@@ -195,9 +200,9 @@ func TestInputsAreBuiltFromTheirDescriptionWhateverTheVariablesAreCalled(t *test
 	same := term.And(paid, term.And(term.Eq(tags, term.Int(64, 1)), term.Not(noTags)))
 	same = term.And(same, term.And(term.Eq(tag, term.Int(64, 1)), term.Eq(char, term.Int(8, 'a'))))
 	same = term.And(same, term.And(term.Eq(refs, term.Int(64, 0)), noRefs))
-	got := verdict.Of(reflect.ValueOf(func(o order) bool {
+	got := of(func(o order) bool {
 		return !reflect.DeepEqual(o, order{Paid: true, Tags: []string{"a"}})
-	}), &symex.Translation{
+	}, &symex.Translation{
 		Params:      []symex.Input{described},
 		Vars:        []*term.Term{paid, tags, noTags, tag, char, refs, noRefs},
 		Result:      term.Not(same),

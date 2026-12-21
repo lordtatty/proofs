@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"go/token"
 	"reflect"
+	"time"
 
 	"github.com/lordtatty/go-proof/internal/solve"
 	"github.com/lordtatty/go-proof/internal/symex"
@@ -78,40 +79,61 @@ func (v Verdict) String() string {
 }
 
 // Of returns the verdict on the property prop, given its translation. It
-// runs prop to confirm any inputs that seem to break it.
-func Of(prop reflect.Value, tr *symex.Translation) Verdict {
+// runs prop to confirm any inputs that seem to break it. If it can't tell by
+// deadline, the error is solve.ErrOutOfTime.
+func Of(prop reflect.Value, tr *symex.Translation, deadline time.Time) (Verdict, error) {
 	prefer := preferences(prop, tr.Params)
+	q := question{tr: tr, deadline: deadline}
 
 	// First: within the limits, is there an input that panics or makes the
 	// property false?
 	panics := anyOf(tr.Panics)
 	pastLimit := anyOf(tr.Limits)
 	tooLong := anyOf(tr.LongInputs)
-	model, found := solution(tr, prefer, term.Not(tooLong), term.Not(pastLimit), term.Or(panics, term.Not(tr.Result)))
+	model, found, err := q.solution(prefer, term.Not(tooLong), term.Not(pastLimit), term.Or(panics, term.Not(tr.Result)))
+	if err != nil {
+		return Verdict{}, err
+	}
 	if found {
-		return broken(prop, tr, model)
+		return broken(prop, tr, model), nil
 	}
 
 	// Then: is there an input past the limits?
-	if model, found := solution(tr, prefer, term.Not(tooLong), pastLimit); found {
+	model, found, err = q.solution(prefer, term.Not(tooLong), pastLimit)
+	if err != nil {
+		return Verdict{}, err
+	}
+	if found {
 		v := cannotProve(firing(tr.Limits, model))
 		v.Inputs = described(tr.Params, goArgs(tr, prop, model))
-		return v
+		return v, nil
 	}
+
 	proved := Verdict{Outcome: Proved}
-	if model, found := solution(tr, nil, tooLong); found {
-		_, coversAny := solution(tr, nil, term.Not(tooLong))
+	model, found, err = q.solution(nil, tooLong)
+	if err != nil {
+		return Verdict{}, err
+	}
+	if found {
+		_, coversAny, err := q.solution(nil, term.Not(tooLong))
+		if err != nil {
+			return Verdict{}, err
+		}
 		if tr.MaxLength == 0 || !coversAny {
-			return cannotProve(firing(tr.LongInputs, model)) // too long to show an example
+			return cannotProve(firing(tr.LongInputs, model)), nil // too long to show an example
 		}
 		proved.UpTo = tr.MaxLength
 	}
 
 	// A proof that covers no inputs at all proves nothing, so say so.
-	if _, covered := solution(tr, nil); !covered {
-		return Verdict{Outcome: CannotProve, Reason: "the Given conditions can never all be true, so no input is covered"}
+	_, covered, err := q.solution(nil)
+	if err != nil {
+		return Verdict{}, err
 	}
-	return proved
+	if !covered {
+		return Verdict{Outcome: CannotProve, Reason: "the Given conditions can never all be true, so no input is covered"}, nil
+	}
+	return proved, nil
 }
 
 // broken returns the verdict for a model that breaks the property, after
@@ -150,20 +172,26 @@ func call(prop reflect.Value, args []reflect.Value) (result bool, panicked any) 
 	return prop.Call(args)[0].Bool(), nil
 }
 
+// question is what to ask the solver about, and by when.
+type question struct {
+	tr       *symex.Translation
+	deadline time.Time
+}
+
 // solution looks for inputs within the assumptions that make every one of
 // conds true, and as many of prefer as it can. It gives a value to every
 // variable, relevant or not.
-func solution(tr *symex.Translation, prefer []*term.Term, conds ...*term.Term) (term.Env, bool) {
-	model, found := solve.Simplest(prefer, append(conds, tr.Assumptions)...)
+func (q question) solution(prefer []*term.Term, conds ...*term.Term) (term.Env, bool, error) {
+	model, found, err := solve.Simplest(q.deadline, prefer, append(conds, q.tr.Assumptions)...)
 	if !found {
-		return nil, false
+		return nil, false, err
 	}
-	for _, v := range tr.Vars {
+	for _, v := range q.tr.Vars {
 		if _, set := model[v.Name()]; !set {
 			model[v.Name()] = 0
 		}
 	}
-	return model, true
+	return model, true, nil
 }
 
 // anyOf is true when any of the sites happens.

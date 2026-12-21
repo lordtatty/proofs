@@ -5,6 +5,7 @@ import (
 	"math"
 	"math/rand"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -33,7 +34,7 @@ func TestAbsCounterexample(t *testing.T) {
 	x := term.Var("x", term.BV(64))
 	property := term.Sge(abs(x), term.Int(64, 0))
 
-	model, found := solve.Check(term.Not(property))
+	model, found := check(term.Not(property))
 
 	require.True(t, found, "expected a counterexample")
 	assert.Equal(t, int64(math.MinInt64), term.Signed(model["x"], 64))
@@ -49,7 +50,7 @@ func TestAbsFixedPropertyIsProved(t *testing.T) {
 		term.Sge(abs(x), term.Int(64, 0)),
 	)
 
-	_, found := solve.Check(term.Not(property))
+	_, found := check(term.Not(property))
 
 	assert.False(t, found, "expected no counterexample")
 }
@@ -57,7 +58,7 @@ func TestAbsFixedPropertyIsProved(t *testing.T) {
 func TestSimpleEquation(t *testing.T) {
 	// x + 3 == 10 has the single answer 7.
 	x := term.Var("x", term.BV(8))
-	model, found := solve.Check(term.Eq(term.Add(x, term.Int(8, 3)), term.Int(8, 10)))
+	model, found := check(term.Eq(term.Add(x, term.Int(8, 3)), term.Int(8, 10)))
 	require.True(t, found)
 	assert.Equal(t, uint64(7), model["x"])
 }
@@ -65,7 +66,7 @@ func TestSimpleEquation(t *testing.T) {
 func TestMultiplicationWraps(t *testing.T) {
 	// Find a non-zero 8-bit x with x * 2 == 0: only 128 works, by overflow.
 	x := term.Var("x", term.BV(8))
-	model, found := solve.Check(
+	model, found := check(
 		term.Not(term.Eq(x, term.Int(8, 0))),
 		term.Eq(term.Mul(x, term.Int(8, 2)), term.Int(8, 0)),
 	)
@@ -75,7 +76,7 @@ func TestMultiplicationWraps(t *testing.T) {
 
 func TestContradiction(t *testing.T) {
 	x := term.Var("x", term.BV(16))
-	_, found := solve.Check(
+	_, found := check(
 		term.Slt(x, term.Int(16, 0)),
 		term.Sgt(x, term.Int(16, 0)),
 	)
@@ -85,16 +86,16 @@ func TestContradiction(t *testing.T) {
 func TestBooleanVariables(t *testing.T) {
 	p := term.Var("p", term.Bool)
 	q := term.Var("q", term.Bool)
-	model, found := solve.Check(term.Or(p, q), term.Not(p))
+	model, found := check(term.Or(p, q), term.Not(p))
 	require.True(t, found)
 	assert.Equal(t, uint64(0), model["p"])
 	assert.Equal(t, uint64(1), model["q"])
 }
 
 func TestPanicsOnBadInput(t *testing.T) {
-	assert.Panics(t, func() { solve.Check(term.Var("x", term.BV(8))) }, "non-boolean assertion")
+	assert.Panics(t, func() { check(term.Var("x", term.BV(8))) }, "non-boolean assertion")
 	assert.Panics(t, func() {
-		solve.Check(term.Eq(term.Var("x", term.Bool), term.Eq(term.Var("x", term.BV(8)), term.Int(8, 0))))
+		check(term.Eq(term.Var("x", term.Bool), term.Eq(term.Var("x", term.BV(8)), term.Int(8, 0))))
 	}, "same name, different sorts")
 }
 
@@ -118,10 +119,10 @@ func TestAgreesWithEval(t *testing.T) {
 		}
 		want := term.Const(term.BV(width), term.Eval(f, env))
 
-		_, found := solve.Check(append(fixed, term.Eq(f, want))...)
+		_, found := check(append(fixed, term.Eq(f, want))...)
 		require.True(t, found, "iteration %d: %v should be able to equal %v with %v", iter, f, want, env)
 
-		_, found = solve.Check(append(fixed, term.Not(term.Eq(f, want)))...)
+		_, found = check(append(fixed, term.Not(term.Eq(f, want)))...)
 		require.False(t, found, "iteration %d: %v should only equal %v with %v", iter, f, want, env)
 	}
 }
@@ -211,7 +212,7 @@ func TestTheSameCalculationMadeTwiceIsEqual(t *testing.T) {
 	}
 
 	// when looking for values where two of them differ
-	_, found := solve.Check(term.Not(term.Eq(calculation(), calculation())))
+	_, found := check(term.Not(term.Eq(calculation(), calculation())))
 
 	// then there are none
 	assert.False(t, found)
@@ -220,7 +221,7 @@ func TestTheSameCalculationMadeTwiceIsEqual(t *testing.T) {
 func TestMultiplyingInEitherOrderIsEqual(t *testing.T) {
 	a, b := term.Var("a", term.BV(64)), term.Var("b", term.BV(64))
 
-	_, found := solve.Check(term.Not(term.Eq(term.Mul(a, b), term.Mul(b, a))))
+	_, found := check(term.Not(term.Eq(term.Mul(a, b), term.Mul(b, a))))
 
 	assert.False(t, found)
 }
@@ -229,7 +230,7 @@ func TestQuotientAndRemainderMakeUpTheNumberDivided(t *testing.T) {
 	x, y := term.Var("x", term.BV(64)), term.Var("y", term.BV(64))
 	whole := term.Add(term.Mul(term.Udiv(x, y), y), term.Urem(x, y))
 
-	_, found := solve.Check(term.Not(term.Eq(y, term.Int(64, 0))), term.Not(term.Eq(whole, x)))
+	_, found := check(term.Not(term.Eq(y, term.Int(64, 0))), term.Not(term.Eq(whole, x)))
 
 	assert.False(t, found)
 }
@@ -238,7 +239,7 @@ func TestSignedQuotientAndRemainderMakeUpTheNumberDivided(t *testing.T) {
 	x, y := term.Var("x", term.BV(64)), term.Var("y", term.BV(64))
 	whole := term.Add(term.Mul(term.Sdiv(x, y), y), term.Srem(x, y))
 
-	_, found := solve.Check(term.Not(term.Eq(y, term.Int(64, 0))), term.Not(term.Eq(whole, x)))
+	_, found := check(term.Not(term.Eq(y, term.Int(64, 0))), term.Not(term.Eq(whole, x)))
 
 	assert.False(t, found)
 }
@@ -247,7 +248,7 @@ func TestQuotientAndRemainderAreNeverMoreThanTheNumberDivided(t *testing.T) {
 	x, y := term.Var("x", term.BV(64)), term.Var("y", term.BV(64))
 	more := term.Or(term.Ugt(term.Udiv(x, y), x), term.Ugt(term.Urem(x, y), x))
 
-	_, found := solve.Check(term.Not(term.Eq(y, term.Int(64, 0))), more)
+	_, found := check(term.Not(term.Eq(y, term.Int(64, 0))), more)
 
 	assert.False(t, found)
 }
@@ -273,9 +274,9 @@ func TestDivisionHasExactlyOneAnswer(t *testing.T) {
 						given := term.And(term.Eq(x, term.Int(width, a)), term.Eq(y, term.Int(width, b)))
 						right := term.Eq(op(x, y), op(term.Int(width, a), term.Int(width, b)))
 
-						_, found := solve.Check(given, right)
+						_, found := check(given, right)
 						assert.True(t, found, "%d, %d can't have the right answer", a, b)
-						_, found = solve.Check(given, term.Not(right))
+						_, found = check(given, term.Not(right))
 						assert.False(t, found, "%d, %d can have a wrong answer", a, b)
 					}
 				}
@@ -290,7 +291,7 @@ func TestSimplestPrefersEarlierPreferencesToLater(t *testing.T) {
 	sum := term.Eq(term.Add(x, y), term.Int(8, 10))
 
 	// when x would best be 3, and y would best be 1 or 7
-	model, found := solve.Simplest([]*term.Term{
+	model, found := simplest([]*term.Term{
 		term.Eq(x, term.Int(8, 3)),
 		term.Eq(y, term.Int(8, 1)),
 		term.Eq(y, term.Int(8, 7)),
@@ -299,4 +300,31 @@ func TestSimplestPrefersEarlierPreferencesToLater(t *testing.T) {
 	// then x gets its way, and y as far as it still can
 	require.True(t, found)
 	assert.Equal(t, term.Env{"x": 3, "y": 7}, model)
+}
+
+func TestNoAnswerAfterTheDeadline(t *testing.T) {
+	x := term.Var("x", term.BV(8))
+	past := time.Now().Add(-time.Second)
+	for _, f := range []*term.Term{
+		term.Eq(x, term.Int(8, 3)),
+		term.And(term.Eq(x, term.Int(8, 3)), term.Eq(x, term.Int(8, 4))),
+		term.False(),
+	} {
+		model, found, err := solve.Check(past, f)
+		assert.Nil(t, model)
+		assert.False(t, found)
+		assert.Equal(t, solve.ErrOutOfTime, err)
+	}
+}
+
+// check is solve.Check with no deadline.
+func check(assertions ...*term.Term) (term.Env, bool) { return simplest(nil, assertions...) }
+
+// simplest is solve.Simplest with no deadline.
+func simplest(prefer []*term.Term, assertions ...*term.Term) (term.Env, bool) {
+	model, found, err := solve.Simplest(time.Time{}, prefer, assertions...)
+	if err != nil {
+		panic(err)
+	}
+	return model, found
 }
