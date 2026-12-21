@@ -1,0 +1,126 @@
+package symex
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+
+	"golang.org/x/tools/go/ssa"
+
+	"github.com/lordtatty/go-proof/internal/term"
+)
+
+// Unrolled is a readable view of a function's unrolled loops.
+type Unrolled struct {
+	// Steps names each copy of a block, in order: the block, then the round
+	// of each loop around it, outermost first, as in "for.body 0 2".
+	Steps []string
+	// Before lists, for each step, the steps that can lead straight to it.
+	Before map[string][]string
+	// GivenUp lists the steps after which a loop would go round too often.
+	GivenUp []string
+}
+
+// Unroll unrolls fn's loops up to max rounds each.
+func Unroll(fn *ssa.Function, max int) Unrolled {
+	u := unfold(fn, max)
+	view := Unrolled{Before: map[string][]string{}}
+	for _, n := range u.order {
+		view.Steps = append(view.Steps, n.name())
+		for _, e := range n.in {
+			view.Before[n.name()] = append(view.Before[n.name()], e.from.name())
+		}
+	}
+	for _, e := range u.exits {
+		view.GivenUp = append(view.GivenUp, e.from.name())
+	}
+	return view
+}
+
+func (n *node) name() string {
+	name := n.block.Comment
+	headers := slices.SortedFunc(maps.Keys(n.iters), func(a, b *ssa.BasicBlock) int { return a.Index - b.Index })
+	for _, h := range headers {
+		name += fmt.Sprint(" ", n.iters[h])
+	}
+	return name
+}
+
+// The memory model, for tests to use directly. Every variable in it is an
+// array of 8-bit integers.
+type (
+	Memory  = memory
+	Object  = object
+	Pointer = pointerVal
+)
+
+// Put makes obj hold vals.
+func (m memory) Put(obj *object, vals ...*term.Term) { m[obj] = array(vals) }
+
+// Element returns a pointer to element i of obj, which has n elements.
+func Element(obj *object, i *term.Term, n int) *Pointer { return pointerTo(obj).element(i, n) }
+
+// Either returns a where cond holds, and otherwise b.
+func Either(cond *term.Term, a, b *Pointer) *Pointer { return itePointer(cond, a, b) }
+
+// Store makes the element p points at hold v.
+func (m memory) Store(p *Pointer, v *term.Term) { m.store(p, v) }
+
+// Load returns what the element p points at holds.
+func (m memory) Load(p *Pointer) *term.Term { return m.load(p).(*term.Term) }
+
+// Slot returns a pointer to element i of obj[off:].
+func (m memory) Slot(obj *object, off, i *term.Term) *Pointer {
+	return m.slot(&sliceVal{array: pointerTo(obj), off: off}, i)
+}
+
+// Contents returns what every element of obj holds.
+func (m memory) Contents(obj *object) []*term.Term {
+	var vals []*term.Term
+	for _, v := range m[obj].(*compositeVal).parts {
+		vals = append(vals, v.(*term.Term))
+	}
+	return vals
+}
+
+// MakeRoom adds an element holding v to obj, if its length isn't known.
+func (m memory) MakeRoom(obj *object, v *term.Term) {
+	m.makeRoom(pointerTo(obj), array([]*term.Term{v}))
+}
+
+// Merged combines a, where cond holds, with b, where it doesn't.
+func Merged(cond *term.Term, a, b Memory) Memory {
+	return mergedMemory([]*term.Term{cond, term.Not(cond)}, []memory{a, b})
+}
+
+// Growing returns a variable whose real length isn't known.
+func Growing() *Object { return &object{grows: true} }
+
+func array(vals []*term.Term) *compositeVal {
+	v := &compositeVal{}
+	for _, val := range vals {
+		v.parts = append(v.parts, val)
+	}
+	return v
+}
+
+// LiveAfterCall returns which of fn's parameters may still be used after it
+// calls the function called name.
+func LiveAfterCall(fn *ssa.Function, name string) []string {
+	var live []string
+	for _, b := range fn.Blocks {
+		for _, instr := range b.Instrs {
+			call, ok := instr.(*ssa.Call)
+			if !ok || call.Call.StaticCallee().Name() != name {
+				continue
+			}
+			after := liveAfter(call)
+			for _, p := range fn.Params {
+				if after[p] {
+					live = append(live, p.Name())
+				}
+			}
+		}
+	}
+	return live
+}

@@ -62,6 +62,7 @@ func (e *edge) cond() *term.Term {
 func unfold(fn *ssa.Function, max int) *unfolded {
 	loops := findLoops(fn)
 	nodes := map[string]*node{}
+	var made []*node // the same nodes, in an order that doesn't change from run to run
 	u := &unfolded{}
 
 	var visit func(n *node)
@@ -90,6 +91,7 @@ func unfold(fn *ssa.Function, max int) *unfolded {
 			if !seen {
 				next = &node{block: succ, iters: iters}
 				nodes[key] = next
+				made = append(made, next)
 			}
 			next.in = append(next.in, e)
 			if !seen {
@@ -102,12 +104,13 @@ func unfold(fn *ssa.Function, max int) *unfolded {
 		entry.iters[entry.block] = 0
 	}
 	nodes[nodeKey(entry.block, entry.iters)] = entry
+	made = append(made, entry)
 	visit(entry)
 
 	// Order nodes so each comes after all its predecessors.
 	waiting := map[*node]int{}
 	out := map[*node][]*node{}
-	for _, n := range nodes {
+	for _, n := range made {
 		waiting[n] = len(n.in)
 		for _, e := range n.in {
 			out[e.from] = append(out[e.from], n)
