@@ -204,12 +204,12 @@ func newTranslator(opts Options) *translator {
 	if opts.MaxLength <= 0 {
 		opts.MaxLength = DefaultMaxLength
 	}
-	return &translator{opts: opts, shared: map[*ssa.Global]*interfaceVal{}}
+	return &translator{opts: opts, shared: map[*ssa.Global]*object{}, spans: newSpans()}
 }
 
 // inputs returns what makes the unknown values fn is called with.
 func (t *translator) inputs(fn *ssa.Function) *inputs {
-	return &inputs{fn: fn, maxLength: t.opts.MaxLength, mem: memory{}, exists: term.True(), assume: term.True()}
+	return &inputs{fn: fn, maxLength: t.opts.MaxLength, mem: memory{}, exists: term.True(), assume: term.True(), spans: t.spans}
 }
 
 // translation describes result, which out led to when called with in.
@@ -231,12 +231,14 @@ func (t *translator) translation(params []Input, in *inputs, out outcome, result
 // translator holds state shared across one Translate, including inlined calls.
 type translator struct {
 	opts    Options
-	stack   []*ssa.Function               // functions being translated, to spot recursion
-	callers []frame                       // where each function in stack but the last is waiting
-	vars    []*term.Term                  // unknowns that aren't part of the input
-	shared  map[*ssa.Global]*interfaceVal // see sharedError
-	defers  int                           // how many functions in stack use defer
-	covered *term.Term                    // which inputs a proof has to cover, before any provably.Given
+	stack   []*ssa.Function         // functions being translated, to spot recursion
+	callers []frame                 // where each function in stack but the last is waiting
+	vars    []*term.Term            // unknowns that aren't part of the input
+	shared  map[*ssa.Global]*object // see sharedVar
+	setting *ssa.Global             // the package-level variable whose first value this works out, if any
+	spans   *spans                  // which numbers each term can be
+	defers  int                     // how many functions in stack use defer
+	covered *term.Term              // which inputs a proof has to cover, before any provably.Given
 }
 
 // giveUpIfLate unwinds, for returnGivingUp, if the deadline has passed.
@@ -294,11 +296,12 @@ func (t *translator) call(c closure, args []value, mem memory, stoppable *object
 		ex.run(n, entryEnv, mem)
 	}
 	for _, e := range g.exits {
-		if e.cond().IsFalse() {
+		taken := ex.takes(e)
+		if taken.IsFalse() {
 			continue
 		}
 		ex.out.limits = append(ex.out.limits, Site{
-			When:   ex.unlessStopped(e.cond()),
+			When:   ex.unlessStopped(taken),
 			Pos:    position(fn, loopPos(e.to)),
 			Reason: fmt.Sprintf("loop runs more than %d times", t.opts.MaxIterations),
 			Remedy: moreIterationsRemedy,
@@ -396,6 +399,24 @@ func (ex *exec) run(n *node, entryEnv env, entryMem memory) {
 	}
 }
 
+// takes is when control takes e. It is never if only inputs that are too long
+// could do so.
+func (ex *exec) takes(e *edge) *term.Term {
+	if e.from.reach.IsFalse() {
+		return e.from.reach
+	}
+	choice := e.choice()
+	if !choice.IsFalse() && !ex.t.spans.truthOf(choice).canBeTrue {
+		ex.limitAt(e.from, choice, Site{
+			Pos:    position(ex.fn, loopPos(e.to)),
+			Reason: "code runs for longer inputs than are covered",
+			Remedy: maxLengthRemedy,
+		})
+		return term.False()
+	}
+	return term.And(e.from.reach, choice)
+}
+
 // merge combines the values arriving along each incoming edge. Where
 // they differ, the result is an if-then-else on which edge was taken.
 // Phi nodes pick the value for the edge they arrived on.
@@ -404,7 +425,7 @@ func (ex *exec) merge(n *node) {
 	var conds []*term.Term
 	n.reach = term.False()
 	for _, e := range n.in {
-		if c := e.cond(); !c.IsFalse() {
+		if c := ex.takes(e); !c.IsFalse() {
 			in = append(in, e)
 			conds = append(conds, c)
 			n.reach = term.Or(n.reach, c)
@@ -455,11 +476,9 @@ func (ex *exec) merge(n *node) {
 func (ex *exec) instruction(n *node, instr ssa.Instruction) {
 	for _, v := range instr.Operands(nil) {
 		if g, ok := (*v).(*ssa.Global); ok {
-			if load, ok := instr.(*ssa.UnOp); ok {
-				n.env[load] = ex.sharedError(load, g)
-				return
+			if _, known := n.env[g]; !known {
+				ex.sharedVar(g, instrPos(instr)) // so that it can give up here
 			}
-			unsupported(ex.fn, instrPos(instr), "package-level variable "+g.Name())
 		}
 	}
 	switch in := instr.(type) {
@@ -636,6 +655,9 @@ func (ex *exec) valueIn(e env, v ssa.Value) value {
 		return funcOf(fn)
 	}
 	val, ok := e[v]
+	if g, isShared := v.(*ssa.Global); isShared && !ok {
+		return ex.sharedVar(g, g.Pos())
+	}
 	if !ok {
 		unsupported(ex.fn, v.Pos(), fmt.Sprintf("value %s (%T)", v.Name(), v))
 	}

@@ -74,3 +74,39 @@ func TestDifferentPairsHaveDifferentKeys(t *testing.T) {
 			}, provably.MaxLength(3))
 		})
 }
+
+func TestFirstWordHasNoSpaces(t *testing.T) {
+	rule := func(f func(string) string, text string) bool { return !slices.Contains([]byte(f(text)), ' ') }
+	proves(t, `panics with text = "": index out of range`,
+		func(t testing.TB) {
+			provably.ForAll(t, func(text string) bool { return rule(bugs.FirstWord, text) }, provably.MaxLength(3))
+		},
+		func(t testing.TB) {
+			provably.ForAll(t, func(text string) bool { return rule(bugs.FirstWordFixed, text) }, provably.MaxLength(3))
+		})
+}
+
+func TestSpacesAreBlank(t *testing.T) {
+	rule := func(f func(string) bool, text string) bool {
+		hasLetter := slices.ContainsFunc([]byte(text), func(b byte) bool { return 'a' <= b && b <= 'z' })
+		return f("  ") && (!hasLetter || !f(text))
+	}
+	proves(t, "counterexample: text = ",
+		func(t testing.TB) {
+			provably.ForAll(t, func(text string) bool { return rule(bugs.IsBlank, text) }, provably.MaxLength(2))
+		},
+		func(t testing.TB) {
+			provably.ForAll(t, func(text string) bool { return rule(bugs.IsBlankFixed, text) }, provably.MaxLength(2))
+		})
+}
+
+func TestCleanTextIsAlwaysValid(t *testing.T) {
+	rule := func(f func(string) string, text string) bool { return utf8.ValidString(f(text)) }
+	proves(t, "counterexample: ",
+		func(t testing.TB) {
+			provably.ForAll(t, func(text string) bool { return rule(bugs.Clean, text) }, provably.MaxLength(3))
+		},
+		func(t testing.TB) {
+			provably.ForAll(t, func(text string) bool { return rule(bugs.CleanFixed, text) }, provably.MaxLength(3))
+		})
+}

@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 
@@ -19,8 +18,6 @@ import (
 type account struct{ Balance int }
 
 type secret struct{ code int }
-
-var discount = 10
 
 // These have bugs that provably can't see yet, and why. One that starts to
 // fail is ready to move in with the others.
@@ -39,7 +36,7 @@ var gaps = map[string]struct {
 			return int((time.Duration(minutes) * time.Minute).Hours()) == int(minutes)/60+1
 		})
 	}},
-	"formatted keys clash": {"package-level variable ppFree", func(t testing.TB) {
+	"formatted keys clash": {"type unsafe.Pointer", func(t testing.TB) {
 		provably.ForAll(t, func(a, b, c, d string) bool {
 			return a == c || fmt.Sprintf("%s-%s", a, b) != fmt.Sprintf("%s-%s", c, d)
 		}, provably.MaxLength(2))
@@ -56,20 +53,14 @@ var gaps = map[string]struct {
 			return slices.IsSorted(items)
 		}, provably.MaxLength(3))
 	}},
-	"path leaves its folder": {"package-level variable MaxLen", func(t testing.TB) {
+	"path leaves its folder": {"package-level variable MaxLen, which other code may change", func(t testing.TB) {
 		provably.ForAll(t, func(path string) bool { return !strings.Contains(path, "..") }, provably.MaxLength(3))
 	}},
 	"no comma to split at": {"calling internal/bytealg.CountString", func(t testing.TB) {
 		provably.ForAll(t, func(pair string) bool { return len(strings.Split(pair, ",")) == 2 }, provably.MaxLength(3))
 	}},
-	"names in capitals": {"package-level variable", func(t testing.TB) {
+	"names in capitals": {"type *strings.Builder", func(t testing.TB) {
 		provably.ForAll(t, func(name string) bool { return strings.ToLower(name) == name }, provably.MaxLength(3))
-	}},
-	"blank text has no first word": {"package-level variable asciiSpace", func(t testing.TB) {
-		provably.ForAll(t, func(text string) bool { return strings.Fields(text)[0] != "" }, provably.MaxLength(3))
-	}},
-	"spaces around a name": {"package-level variable asciiSpace", func(t testing.TB) {
-		provably.ForAll(t, func(name string) bool { return strings.TrimSpace(name) == name }, provably.MaxLength(3))
 	}},
 	"joined with one comma too many": {"type *strings.Builder", func(t testing.TB) {
 		provably.ForAll(t, func(a, b string) bool {
@@ -80,14 +71,8 @@ var gaps = map[string]struct {
 			return list.String() == a+","+b
 		}, provably.MaxLength(3))
 	}},
-	"text that isn't UTF-8": {"package-level variable first", func(t testing.TB) {
-		provably.ForAll(t, func(text string) bool { return utf8.ValidString(text) }, provably.MaxLength(3))
-	}},
 	"garbled first letter": {"conversion from string to []rune", func(t testing.TB) {
 		provably.ForAll(t, func(text string) bool { return text == "" || string([]rune(text)[0]) == text[:1] }, provably.MaxLength(3))
-	}},
-	"discount is more than the price": {"package-level variable discount", func(t testing.TB) {
-		provably.ForAll(t, func(price uint8) bool { return int(price)-discount >= 0 })
 	}},
 	"nil pointer": {"parameter 1 is *bugs_test.account", func(t testing.TB) {
 		provably.ForAll(t, func(a *account) bool { return a.Balance == a.Balance+0 })

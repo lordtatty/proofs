@@ -127,3 +127,29 @@ func LiveAfterCall(fn *ssa.Function, name string) []string {
 
 // WrappedArgs is wrappedArgs, for tests.
 var WrappedArgs = wrappedArgs
+
+// Known is what symex works out about a term from the span of its inputs.
+type Known struct {
+	Low, High             int64 // for a number
+	CanBeTrue, CanBeFalse bool  // for a condition
+}
+
+// KnownOf returns what is known about each of terms, given the lowest and
+// highest value of some inputs.
+func KnownOf(inputs map[*term.Term][2]int64, terms ...*term.Term) []Known {
+	s := newSpans()
+	for v, ends := range inputs {
+		s.numbers[v] = span{low: ends[0], high: ends[1]}
+	}
+	var known []Known
+	for _, t := range terms {
+		if t.Sort().IsBool() {
+			is := s.truthOf(t)
+			known = append(known, Known{CanBeTrue: is.canBeTrue, CanBeFalse: is.canBeFalse})
+		} else {
+			is := s.of(t)
+			known = append(known, Known{Low: is.low, High: is.high})
+		}
+	}
+	return known
+}

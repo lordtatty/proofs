@@ -160,3 +160,14 @@ func TestLeapYearsRepeatEvery400Years(t *testing.T) {
 			provably.ForAll(t, func(year uint16) bool { return rule(bugs.IsLeapFixed, year) })
 		})
 }
+
+func TestDiscountedPriceIsNeverNegative(t *testing.T) {
+	rule := func(f func(uint8) int, price uint8) bool { return f(price) >= 0 && f(price) <= int(price) }
+	proves(t, "counterexample: ",
+		func(t testing.TB) {
+			provably.ForAll(t, func(price uint8) bool { return rule(bugs.Discounted, price) })
+		},
+		func(t testing.TB) {
+			provably.ForAll(t, func(price uint8) bool { return rule(bugs.DiscountedFixed, price) })
+		})
+}

@@ -1,6 +1,7 @@
 package symex
 
 import (
+	"math/bits"
 	"slices"
 
 	"github.com/lordtatty/provably/internal/term"
@@ -27,6 +28,9 @@ type memory map[*object]value
 
 // load returns what p points at.
 func (m memory) load(p *pointerVal) value {
+	if p.table != nil {
+		return lookedUp(p.table.parts, p.index)
+	}
 	var conds []*term.Term
 	var vals []value
 	for _, tg := range p.targets {
@@ -36,9 +40,25 @@ func (m memory) load(p *pointerVal) value {
 	return firstWhere(conds, vals)
 }
 
+// lookedUp returns the element of table at index, choosing by one bit of the
+// index at a time so that equal neighbours need no choice. It may be any
+// element if index is out of range.
+func lookedUp(table []value, index *term.Term) value {
+	if len(table) == 1 {
+		return table[0]
+	}
+	half := bits.Len(uint(len(table)-1)) - 1
+	low, high := lookedUp(table[:1<<half], index), lookedUp(table[1<<half:], index)
+	bit := term.BvAnd(index, term.Int(index.Sort().Width(), 1<<half))
+	return ite(term.Eq(bit, term.Int(index.Sort().Width(), 0)), low, high)
+}
+
 // store makes what p points at hold v.
 func (m memory) store(p *pointerVal, v value) {
 	for _, tg := range p.targets {
+		if tg.obj.fixed != nil {
+			panic("symex: storing to " + tg.obj.name + ", which never changes")
+		}
 		stored := v
 		if !tg.when.IsTrue() {
 			stored = ite(tg.when, v, m.at(tg))
@@ -53,7 +73,11 @@ func (m memory) slot(s *sliceVal, i *term.Term) *pointerVal {
 	for _, tg := range s.array.targets {
 		array := &pointerVal{targets: []target{tg}}
 		size := len(m.at(tg).(*compositeVal).parts)
-		p.targets = append(p.targets, array.element(term.Add(s.off, i), size).targets...)
+		element := array.element(term.Add(s.off, i), size)
+		if len(s.array.targets) == 1 {
+			return element
+		}
+		p.targets = append(p.targets, element.targets...)
 	}
 	return p
 }

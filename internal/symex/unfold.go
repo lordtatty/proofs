@@ -50,25 +50,22 @@ type edge struct {
 	to   *ssa.BasicBlock
 }
 
-// cond is when control takes this edge: the source is reached, and if it
-// ends in a branch, the branch goes this way.
-func (e *edge) cond() *term.Term {
-	if e.from.reach.IsFalse() {
-		return e.from.reach
-	}
+// choice is when control takes this edge once it is at the source: if that ends
+// in a branch, when the branch goes this way.
+func (e *edge) choice() *term.Term {
 	b := e.from.block
 	ifInstr, isIf := b.Instrs[len(b.Instrs)-1].(*ssa.If)
 	if !isIf || b.Succs[0] == b.Succs[1] {
-		return e.from.reach
+		return term.True()
 	}
 	c, _ := e.from.env[ifInstr.Cond].(*term.Term)
 	if k, ok := ifInstr.Cond.(*ssa.Const); ok {
 		c = term.Const(term.Bool, boolBit(constant.BoolVal(k.Value)))
 	}
 	if b.Succs[0] == e.to {
-		return term.And(e.from.reach, c)
+		return c
 	}
-	return term.And(e.from.reach, term.Not(c))
+	return term.Not(c)
 }
 
 // unfold unrolls fn's loops up to max iterations each. It calls giveUpIfLate

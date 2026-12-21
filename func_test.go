@@ -5,6 +5,8 @@ import (
 	"maps"
 	"slices"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 
@@ -74,6 +76,15 @@ func TestInputsTooLongToFollowAreNotRuledOutByGiven(t *testing.T) {
 		assert.Regexp(t, `^cannot prove: func_test\.go:\d+:\d+: map m may have more than 8 entries; `, r.errors[1])
 		assert.Regexp(t, `^cannot prove: func_test\.go:\d+:\d+: map m may have more than 8 entries; `, r.errors[2])
 	}
+}
+
+func TestCodeForLongerInputsThanAreCoveredTakesNoTime(t *testing.T) {
+	r := newRecorder(t)
+	provably.ForAll(r, func(s string) bool { // follows several loops that need at least 9 bytes
+		return !utf8.ValidString(s) || s == "" || utf8.RuneStart(s[0])
+	}, provably.MaxLength(3), provably.Timeout(3*time.Second))
+	assert.Equal(t, []string{"proved for all inputs up to length 3"}, r.logs)
+	assert.Empty(t, r.errors)
 }
 
 func TestRecursionIsFollowedAsDeepAsLoops(t *testing.T) {

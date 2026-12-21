@@ -1,6 +1,9 @@
 package bugs
 
-import "strings"
+import (
+	"strings"
+	"unicode/utf8"
+)
 
 // Shorten cuts text to max bytes, which may be halfway through a character.
 func Shorten(text string, max int) string {
@@ -55,4 +58,30 @@ func IsVowelFixed(letter byte) bool {
 		return true
 	}
 	return false
+}
+
+// FirstWord forgets that text may have no words.
+func FirstWord(text string) string { return strings.Fields(text)[0] }
+
+func FirstWordFixed(text string) string {
+	words := strings.Fields(text)
+	if len(words) == 0 {
+		return ""
+	}
+	return words[0]
+}
+
+// IsBlank only knows about empty text, not spaces.
+func IsBlank(text string) bool { return text == "" }
+
+func IsBlankFixed(text string) bool { return strings.TrimSpace(text) == "" }
+
+// Clean keeps bytes that aren't valid text.
+func Clean(text string) string { return text }
+
+func CleanFixed(text string) string {
+	if !utf8.ValidString(text) {
+		return ""
+	}
+	return text
 }

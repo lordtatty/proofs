@@ -92,3 +92,10 @@ func SumToFixed(last uint8) (sum int) {
 func IsLeap(year uint16) bool { return year%4 == 0 && year%100 != 0 }
 
 func IsLeapFixed(year uint16) bool { return year%4 == 0 && (year%100 != 0 || year%400 == 0) }
+
+var discount = 10
+
+// Discounted goes below zero for the cheapest prices.
+func Discounted(price uint8) int { return int(price) - discount }
+
+func DiscountedFixed(price uint8) int { return max(int(price)-discount, 0) }

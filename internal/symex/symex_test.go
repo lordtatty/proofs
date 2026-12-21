@@ -1053,6 +1053,8 @@ func Goroutine(x int) bool {
 
 var limit = 10
 
+func raiseLimit() { limit++ }
+
 func Global(x int) bool {
 	return x < limit
 }
@@ -1158,6 +1160,8 @@ var errShown = errors.New("shown")
 
 func shown() *error { return &errShown }
 
+func hideShown() { *shown() = nil }
+
 func AddressTaken(x int) bool {
 	return errShown != nil
 }
@@ -1184,12 +1188,6 @@ var errOuter = fmt.Errorf("outer: %w", errShown)
 
 func NotPlain(x int) bool {
 	return errOuter != nil
-}
-
-var errUnset error
-
-func NeverSet(x int) bool {
-	return errUnset == nil
 }
 
 type ledger struct{ lines *map[string]*counter }
@@ -1301,6 +1299,327 @@ func RuntimeErrorsCompared(x int) (ok bool) {
 	return 10/x > 100
 }
 
+var levels = []int{1, 2}
+
+func setLevel() { levels[0] = 5 }
+
+func ElementSet(x int) bool {
+	return levels[0] == 1 // levels
+}
+
+var ages = map[string]int{"a": 1}
+
+func setAge() { ages["a"]++ }
+
+func EntrySet(x int) bool {
+	return ages["a"] == 1 // ages
+}
+
+var stock = map[string]int{"a": 1}
+
+func sellOut() { delete(stock, "a") }
+
+func EntryDeleted(x int) bool {
+	return len(stock) == 1 // stock
+}
+
+var scores = []int{1, 2}
+
+func reset0(list []int) { list[0] = 0 }
+
+func resetScores() { reset0(scores[1:]) }
+
+func SetByHelper(x int) bool {
+	return scores[1] == 2 // scores
+}
+
+var team = []int{1, 2}
+
+func Team() []int { return team }
+
+func changeTeam() { Team()[0] = 5 }
+
+func HandedOut(x int) bool {
+	return team[1] == 2 // team
+}
+
+var queue = []int{1, 2}
+
+type holder struct{ list []int }
+
+func (h *holder) keep() { h.list = queue }
+
+func KeptElsewhere(x int) bool {
+	return queue[1] == 2 // queue
+}
+
+var base = make([]int, 1, 4)
+
+func longer() int { return len(append(base, 1)) }
+
+func AppendedTo(x int) bool {
+	return base[0] == 0 // base
+}
+
+var first2 = []int{1, 2}
+
+var second2 = first2
+
+func setSecond() { second2[0] = 9 }
+
+func SharedWithAnother(x int) bool {
+	return first2[0] == 1 // first2
+}
+
+type balance struct{ pence int }
+
+func (b *balance) add() { b.pence++ }
+
+var account = &balance{}
+
+func deposit() { account.add() }
+
+func SetThroughPointer(x int) bool {
+	return account.pence == 0 // account
+}
+
+type addable interface{ add() }
+
+var logger addable = &balance{}
+
+func logs() { logger.add() }
+
+func SetInMethodOfInterface(x int) bool {
+	return logger != nil // logger
+}
+
+var rows = [][]int{{1}, {2}}
+
+func clearRows() {
+	for _, row := range rows {
+		row[0] = 0
+	}
+}
+
+func SetInLoop(x int) bool {
+	return rows[0][0] == 1 // rows
+}
+
+var backup [2]int
+
+func setEither(x int) {
+	var own [2]int
+	p := &own
+	if x > 0 {
+		p = &backup
+	}
+	p[0] = x
+}
+
+func SetByPhi(x int) bool {
+	return backup[0] == 0 // backup
+}
+
+var calls int
+
+func WritesItself(x int) bool {
+	calls++ // calls
+	return calls > 0
+}
+
+var odd = firstOf(map[int]int{1: 1, 2: 2})
+
+func firstOf(m map[int]int) int {
+	for k := range m {
+		return k
+	}
+	return 0
+}
+
+func NotCertain(x int) bool { return odd == 1 }
+
+var chosen = len(greetings) > 1 && greetings[1] == "b"
+
+var greetings = [2]string{"a", "b"}
+
+func Decided(x int) bool {
+	return chosen // chosen
+}
+
+var next = counting()
+
+func counting() func() int {
+	n := 0
+	return func() int { n++; return n }
+}
+
+func Counts(x int) bool { return next() == 1 }
+
+type plan struct {
+	days []int
+	name string
+}
+
+var plans = []plan{{days: []int{1}}}
+
+func editPlan() {
+	p := plans[0]
+	p.name = "copy"
+	p.days[0] = 7
+}
+
+func SetThroughCopy(x int) bool {
+	return plans[0].days[0] == 1 // plans
+}
+
+var trips = []plan{{days: []int{1}}}
+
+func change(p *plan) { p.days[0] = 7 }
+
+func editTrip() {
+	p := trips[0]
+	change(&p)
+}
+
+func SetThroughCopyByPointer(x int) bool {
+	return trips[0].days[0] == 1 // trips
+}
+
+type earlier interface{ get() int }
+
+type reader struct{}
+
+func (reader) get() int { return late }
+
+var early = earlier(reader{}).get()
+
+var late = firstOf2(5)
+
+func firstOf2(n int) int { return n }
+
+func ReadBeforeSet(x int) bool {
+	return early == 5
+}
+
+var total int
+
+func addTo[T any](x T) { total++ }
+
+func SetByGeneric(x int) bool {
+	return total == 0 // total
+}
+
+var hidden int
+
+var hide = func() { hidden++ }
+
+func SetByInitializer(x int) bool {
+	return hidden == 0 // hidden
+}
+
+var late2 [2]int
+
+func setFirst(p *[2]int) { p[0]++ }
+
+func deferredSet() {
+	defer setFirst(&late2)
+}
+
+func SetByDeferred(x int) bool {
+	return late2[0] == 0 // late2
+}
+
+var inner = 3
+
+var Inner = &inner
+
+func setInner() { *Inner = 4 }
+
+func SetThroughExported(x int) bool {
+	return inner == 3 // inner
+}
+
+var parcel = []int{1}
+
+func send(c chan []int) { c <- parcel }
+
+func SentAway(x int) bool {
+	return parcel[0] == 1 // parcel
+}
+
+var shelf = []int{1}
+
+func shelving() func() {
+	s := shelf
+	return func() { s[0] = 2 }
+}
+
+func InsideClosure(x int) bool {
+	return shelf[0] == 1 // shelf
+}
+
+var baskets = map[string][]int{"a": {1}}
+
+func editBasket() { baskets["a"][0] = 2 }
+
+func NestedInMap(x int) bool {
+	return baskets["a"][0] == 1 // baskets
+}
+
+var pins = []*plan{{name: "a"}}
+
+func movePins() {
+	all := append([]*plan{}, pins...)
+	all[0].name = "b"
+}
+
+func AppendedElsewhere(x int) bool {
+	return pins[0].name == "a" // pins
+}
+
+type reader2 struct{}
+
+func (reader2) get() int { return late3 }
+
+var early2 = earlier(reader2{}).get()
+
+var between = len(greetings) > 1 && greetings[0] == "a"
+
+var late3 = firstOf2(6)
+
+func ReadMuchBeforeSet(x int) bool { return early2 == 6 }
+
+var seats = []plan{{name: "a"}}
+
+func seat(i int) (*plan, bool) { return &seats[i], true }
+
+func renameSeat() {
+	s, _ := seat(0)
+	s.name = "b"
+}
+
+func ChangedByCaller(x int) bool {
+	return seats[0].name == "a" // seats
+}
+
+var rooms = []plan{{name: "a"}}
+
+func room(i int) *plan { return &rooms[i] }
+
+func finder() func(int) *plan { return room }
+
+func ReturnedByValue(x int) bool {
+	return rooms[0].name == "a" // rooms
+}
+
+var tills = []plan{{name: "a"}}
+
+func (reader) till() *plan { return &tills[0] }
+
+func ReturnedByMethod(x int) bool {
+	return tills[0].name == "a" // tills
+}
+
 // end of unsupported
 `
 
@@ -1318,7 +1637,7 @@ func TestUnsupported(t *testing.T) {
 		{"Elsewhere", "calling math/bits.OnesCount, as its Go source isn't available", "bits.OnesCount(x)"},
 		{"Channels", "channels", "make(chan int"},
 		{"Goroutine", "goroutines", "go Two(x)"},
-		{"Global", "package-level variable limit", "return x < limit"},
+		{"Global", "package-level variable limit, which other code may change", "return x < limit"},
 		{"Sorted", "calling slices.Sort, as its Go source isn't available", "slices.Sort(xs)"},
 		{"NoSource", "calling NoSource, as its Go source isn't available", "NoSource(x int)"},
 		{"Uncomparable", "comparing interfaces that may hold a []int, which panics", "v == v"},
@@ -1334,8 +1653,7 @@ func TestUnsupported(t *testing.T) {
 		{"AddressTaken", "package-level variable errShown, which other code may change", "errShown != nil"},
 		{"InMethod", "package-level variable errMethod, which other code may change", "errMethod != nil"},
 		{"InInit", "package-level variable errInit, which other code may change", "errInit != nil"},
-		{"NotPlain", "package-level variable errOuter, which isn't set by errors.New", "errOuter != nil"},
-		{"NeverSet", "package-level variable errUnset, which isn't set by errors.New", "errUnset == nil"},
+		{"NotPlain", "package-level variable errShown, which other code may change", "errOuter = "},
 		{"PrintsMap", "fmt.Errorf with a p.ledger, which may hold a *p.counter, whose String method may change something", "fmt.Errorf(\"%v\", ledger"},
 		{"PrintsLoudField", "fmt.Errorf with a p.loud, whose Error method may change something", "fmt.Errorf(\"%w\", loud"},
 		{"SwapsCause", "fmt.Errorf with a p.swaps, whose Error method may change something", "fmt.Errorf(\"%v\", swaps"},
@@ -1348,6 +1666,37 @@ func TestUnsupported(t *testing.T) {
 		{"RecoverInLoopBody", "recover inside a range over a function", "recover() // in a loop body"},
 		{"RuntimeErrorText", "the text of a runtime error", "err.Error() != \"\" // of a runtime error"},
 		{"RuntimeErrorsCompared", "comparing runtime errors", "recover() == before"},
+		{"ElementSet", "package-level variable levels, which other code may change", "// levels"},
+		{"EntrySet", "package-level variable ages, which other code may change", "// ages"},
+		{"EntryDeleted", "package-level variable stock, which other code may change", "// stock"},
+		{"SetByHelper", "package-level variable scores, which other code may change", "// scores"},
+		{"HandedOut", "package-level variable team, which other code may change", "// team"},
+		{"KeptElsewhere", "package-level variable queue, which other code may change", "// queue"},
+		{"AppendedTo", "package-level variable base, which other code may change", "// base"},
+		{"SharedWithAnother", "package-level variable first2, which other code may change", "// first2"},
+		{"SetThroughPointer", "package-level variable account, which other code may change", "// account"},
+		{"SetInMethodOfInterface", "package-level variable logger, which other code may change", "// logger"},
+		{"SetInLoop", "package-level variable rows, which other code may change", "// rows"},
+		{"SetByPhi", "package-level variable backup, which other code may change", "// backup"},
+		{"WritesItself", "package-level variable calls, which other code may change", "// calls"},
+		{"NotCertain", "package-level variable odd, whose first value isn't certain", "var odd = "},
+		{"Decided", "package-level variable chosen, whose first value takes a decision to work out", "// chosen"},
+		{"Counts", "package-level variable next, which holds a function with variables of its own", "var next = "},
+		{"SetThroughCopy", "package-level variable plans, which other code may change", "// plans"},
+		{"SetThroughCopyByPointer", "package-level variable trips, which other code may change", "// trips"},
+		{"ReadBeforeSet", "package-level variable early, whose first value reads late before it is set", "return late }"},
+		{"SetByGeneric", "package-level variable total, which other code may change", "// total"},
+		{"SetByInitializer", "package-level variable hidden, which other code may change", "// hidden"},
+		{"SetByDeferred", "package-level variable late2, which other code may change", "// late2"},
+		{"SetThroughExported", "package-level variable inner, which other code may change", "// inner"},
+		{"SentAway", "package-level variable parcel, which other code may change", "// parcel"},
+		{"InsideClosure", "package-level variable shelf, which other code may change", "// shelf"},
+		{"NestedInMap", "package-level variable baskets, which other code may change", "// baskets"},
+		{"AppendedElsewhere", "package-level variable pins, which other code may change", "// pins"},
+		{"ReadMuchBeforeSet", "package-level variable early2, whose first value reads late3 before it is set", "return late3 }"},
+		{"ChangedByCaller", "package-level variable seats, which other code may change", "// seats"},
+		{"ReturnedByValue", "package-level variable rooms, which other code may change", "// rooms"},
+		{"ReturnedByMethod", "package-level variable tills, which other code may change", "// tills"},
 		// more cases
 	}
 	for _, c := range cases {

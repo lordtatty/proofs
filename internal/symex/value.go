@@ -40,6 +40,11 @@ type compositeVal struct {
 type pointerVal struct {
 	targets []target
 	isNil   *term.Term
+
+	// table and index are set if this points at the element at index of an
+	// array that never changes, whichever that is.
+	table *compositeVal
+	index *term.Term
 }
 
 // target is a variable, or a field or element inside it.
@@ -65,6 +70,12 @@ func (p *pointerVal) field(i int) *pointerVal {
 	for _, tg := range p.targets {
 		f.targets = append(f.targets, tg.part(i, term.True()))
 	}
+	if p.table != nil {
+		f.table, f.index = &compositeVal{}, p.index
+		for _, element := range p.table.parts {
+			f.table.parts = append(f.table.parts, element.(*compositeVal).parts[i])
+		}
+	}
 	return f
 }
 
@@ -80,6 +91,9 @@ func (p *pointerVal) element(i *term.Term, n int) *pointerVal {
 		for _, tg := range p.targets {
 			e.targets = append(e.targets, tg.part(k, here))
 		}
+	}
+	if from := p.targets; len(from) == 1 && from[0].when.IsTrue() && from[0].obj.fixed != nil && len(e.targets) > 1 {
+		e.table, e.index = memory{}.at(from[0]).(*compositeVal), i
 	}
 	return e
 }
@@ -132,6 +146,7 @@ type inputs struct {
 	mem    memory       // the arrays behind the slices made so far
 	long   []Site       // when a slice or string is longer than maxLength
 	assume *term.Term   // what holds for every real Go value, such as len >= 0
+	spans  *spans       // where to say how long each slice, string or map can be
 }
 
 // params returns a value for each of fn's parameters, and its description
@@ -228,6 +243,7 @@ func (in *inputs) sequence(array *object, kind, unit string, elem types.Type, po
 func (in *inputs) length(obj *object, kind, unit string, pos token.Pos) *term.Term {
 	length := in.variable("len("+obj.name+")", term.BV(64))
 	in.assume = term.And(in.assume, term.Sge(length, term.Int(64, 0)))
+	in.spans.numbers[length] = span{low: 0, high: int64(in.maxLength)}
 	obj.cutOff, obj.kept = term.Sgt(length, term.Int(64, int64(in.maxLength))), in.maxLength
 	in.long = append(in.long, Site{
 		When:   term.And(in.exists, obj.cutOff),

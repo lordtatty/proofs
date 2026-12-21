@@ -107,14 +107,19 @@ It never passes without a proof.
 - **Up to a limit:** slices, strings and maps (say how long to cover with
   `provably.MaxLength`), and loops and recursion (16 rounds, or 16 calls deep,
   unless you set `provably.MaxIterations`).
-- **Not supported:** floats, channels and goroutines, `defer`
-  or `recover` inside a range over a function, and package-level variables. The exception is an error
-  that is never reassigned, such as `var ErrNotFound = errors.New("not found")`.
+- **Package-level variables** work if nothing changes them once the program has
+  started, like most tables, settings and errors. That includes what they lead
+  to, such as the elements of a slice. If any code might change one, a proof
+  that reads it can't pass. Nor can it if the first value isn't certain, such
+  as one that depends on map order.
+- **Not supported:** floats, channels and goroutines, and `defer` or `recover`
+  inside a range over a function.
 - **Calls to other packages** are followed, including into the standard
   library and other modules, but only work if everything they use is
   supported. `math/bits`, `cmp`, `maps`, `slices` (including sorting short
-  lists) and simple functions in `strings` mostly are. `sort.Slice`,
-  `strings.Contains` and `strconv.Atoi` aren't yet. Leaving your module adds about a second to a package's tests.
+  lists), `unicode`, `unicode/utf8` and simple functions in `strings` mostly
+  are. `sort.Slice`, `strings.Contains`, `strings.ToLower` and `strconv.Atoi`
+  aren't yet. Leaving your module adds about a second to a package's tests.
 - **Can be slow:** rules that mix several multiplications or divisions, long
   slices, and some recursion. A merge sort, or a greatest common divisor or
   Collatz function on any `int`, usually fails with "cannot prove: gave up
