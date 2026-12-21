@@ -71,3 +71,4 @@ and calls between such functions. Anything else is reported as
 | `internal/term` | Formulas over booleans and fixed-width integers |
 | `internal/solve` | Turns formulas into logic circuits for the SAT solver |
 | `internal/sat` | An in-house SAT solver |
+| `internal/prooftest` | Lets tests expect a proof to fail |
