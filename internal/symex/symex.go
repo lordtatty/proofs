@@ -338,6 +338,20 @@ func (ex *exec) panicAt(n *node, cond *term.Term, pos token.Pos, reason string) 
 	})
 }
 
+// arrivesAt is when the code gets as far as the current instruction in n
+// without having panicked or run a loop too long. Values computed after
+// either are made up, so a proof.Given that reads them must not rule the
+// input out.
+func (ex *exec) arrivesAt(n *node) *term.Term {
+	arrives := n.reach
+	for _, stops := range [][]Site{ex.out.panics, ex.out.loopLimits} {
+		for _, s := range stops {
+			arrives = term.And(arrives, term.Not(s.When))
+		}
+	}
+	return arrives
+}
+
 func (ex *exec) binOp(n *node, in *ssa.BinOp) *term.Term {
 	x, y := ex.value(n, in.X), ex.value(n, in.Y)
 	unsigned := isUnsigned(in.X.Type())
@@ -454,13 +468,13 @@ func (ex *exec) call(n *node, in *ssa.Call) {
 	}
 
 	if callee.Pkg != nil && callee.Pkg.Pkg.Path() == assumePkg && callee.Name() == assumeName {
-		ex.out.assume = term.And(ex.out.assume, term.Implies(n.reach, args[0]))
+		ex.out.assume = term.And(ex.out.assume, term.Implies(ex.arrivesAt(n), args[0]))
 		return
 	}
 
 	sub := ex.t.call(callee, args)
 	n.env[in] = sub.result
-	ex.out.assume = term.And(ex.out.assume, term.Implies(n.reach, sub.assume))
+	ex.out.assume = term.And(ex.out.assume, term.Implies(ex.arrivesAt(n), sub.assume))
 	for _, s := range sub.panics {
 		s.When = term.And(n.reach, s.When)
 		ex.out.panics = append(ex.out.panics, s)

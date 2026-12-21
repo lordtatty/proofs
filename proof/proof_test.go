@@ -243,3 +243,31 @@ func TestImpossibleGivensAreReported(t *testing.T) {
 		assert.Contains(t, r.errors[0], "Given conditions can never all be true")
 	}
 }
+
+func TestPanicInsideGivenIsReported(t *testing.T) {
+	// given a precondition that itself panics for x = 0
+	r := newRecorder(t)
+	proof.ForAll(r, func(x int8) bool {
+		proof.Given(10/x > 0)
+		return x > 0
+	})
+
+	// then the panic is reported, not left out along with the input
+	if assert.Len(t, r.errors, 1) {
+		assert.Contains(t, r.errors[0], "panics with x = 0: integer divide by zero")
+	}
+}
+
+func TestLoopLimitInsideGivenIsReported(t *testing.T) {
+	// given a precondition whose loop runs too long for large n
+	r := newRecorder(t)
+	proof.ForAll(r, func(n int8) bool {
+		proof.Given(sumTo(int(n)) == 10)
+		return n == 4
+	}, proof.MaxIterations(5))
+
+	// then the inputs it couldn't follow are reported, not left out
+	if assert.Len(t, r.errors, 1) {
+		assert.Contains(t, r.errors[0], "loop runs more than 5 times")
+	}
+}
