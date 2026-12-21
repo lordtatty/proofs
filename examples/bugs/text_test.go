@@ -110,3 +110,79 @@ func TestCleanTextIsAlwaysValid(t *testing.T) {
 			provably.ForAll(t, func(text string) bool { return rule(bugs.CleanFixed, text) }, provably.MaxLength(3))
 		})
 }
+
+func TestQuantityIsNeverNegative(t *testing.T) {
+	rule := func(f func(string) (int, bool), text string) bool {
+		n, ok := f(text)
+		return n >= 0 || !ok
+	}
+	proves(t, `counterexample: text = "-1"`,
+		func(t testing.TB) {
+			provably.ForAll(t, func(text string) bool { return rule(bugs.Quantity, text) }, provably.MaxLength(4))
+		},
+		func(t testing.TB) {
+			provably.ForAll(t, func(text string) bool { return rule(bugs.QuantityFixed, text) }, provably.MaxLength(4))
+		})
+}
+
+func TestPathStaysInItsFolder(t *testing.T) {
+	rule := func(f func(string) bool, path string) bool {
+		return !f(path) || !slices.Contains(strings.Split(path, "/"), "..")
+	}
+	proves(t, "counterexample: path = ",
+		func(t testing.TB) {
+			provably.ForAll(t, func(path string) bool { return rule(bugs.InFolder, path) }, provably.MaxLength(4))
+		},
+		func(t testing.TB) {
+			provably.ForAll(t, func(path string) bool { return rule(bugs.InFolderFixed, path) }, provably.MaxLength(4))
+		})
+}
+
+func TestValueOfAnyPairCanBeRead(t *testing.T) {
+	rule := func(f func(string) string, pair string) bool { return strings.HasSuffix(pair, f(pair)) }
+	proves(t, "panics with pair = ",
+		func(t testing.TB) {
+			provably.ForAll(t, func(pair string) bool { return rule(bugs.Value, pair) }, provably.MaxLength(4))
+		},
+		func(t testing.TB) {
+			provably.ForAll(t, func(pair string) bool { return rule(bugs.ValueFixed, pair) }, provably.MaxLength(4))
+		})
+}
+
+func TestCapitalsDoNotMatterInAnswers(t *testing.T) {
+	rule := func(f func(string) bool, answer string) bool {
+		return f(answer) == (answer == "y" || answer == "Y")
+	}
+	proves(t, `counterexample: answer = "Y"`,
+		func(t testing.TB) {
+			provably.ForAll(t, func(answer string) bool { return rule(bugs.IsYes, answer) }, provably.MaxLength(1))
+		},
+		func(t testing.TB) {
+			provably.ForAll(t, func(answer string) bool { return rule(bugs.IsYesFixed, answer) }, provably.MaxLength(1))
+		})
+}
+
+func TestListHasCommasOnlyBetweenItems(t *testing.T) {
+	rule := func(f func(...string) string, a, b string) bool { return f(a, b) == a+","+b }
+	proves(t, "counterexample: ",
+		func(t testing.TB) {
+			provably.ForAll(t, func(a, b string) bool { return rule(bugs.List, a, b) }, provably.MaxLength(4))
+		},
+		func(t testing.TB) {
+			provably.ForAll(t, func(a, b string) bool { return rule(bugs.ListFixed, a, b) }, provably.MaxLength(4))
+		})
+}
+
+func TestInitialIsAWholeLetter(t *testing.T) {
+	rule := func(f func(string) string, name string) bool {
+		provably.Given(readable(name))
+		return readable(f(name))
+	}
+	proves(t, "counterexample: name = ",
+		func(t testing.TB) {
+			provably.ForAll(t, func(name string) bool { return rule(bugs.Initial, name) }, provably.MaxLength(4))
+		},
+		func(t testing.TB) {
+			provably.ForAll(t, func(name string) bool { return rule(bugs.InitialFixed, name) }, provably.MaxLength(4))
+		})
+}

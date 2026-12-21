@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"slices"
 	"sort"
-	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -41,38 +39,11 @@ var gaps = map[string]struct {
 			return a == c || fmt.Sprintf("%s-%s", a, b) != fmt.Sprintf("%s-%s", c, d)
 		}, provably.MaxLength(2))
 	}},
-	"negative numbers are numbers too": {"built-in function String", func(t testing.TB) {
-		provably.ForAll(t, func(text string) bool {
-			n, err := strconv.Atoi(text)
-			return err != nil || n >= 0
-		}, provably.MaxLength(3))
-	}},
 	"sorted the wrong way round": {"type *any", func(t testing.TB) {
 		provably.ForAll(t, func(items []int8) bool {
 			sort.Slice(items, func(i, j int) bool { return items[i] > items[j] })
 			return slices.IsSorted(items)
 		}, provably.MaxLength(3))
-	}},
-	"path leaves its folder": {"package-level variable MaxLen, which other code may change", func(t testing.TB) {
-		provably.ForAll(t, func(path string) bool { return !strings.Contains(path, "..") }, provably.MaxLength(3))
-	}},
-	"no comma to split at": {"calling internal/bytealg.CountString", func(t testing.TB) {
-		provably.ForAll(t, func(pair string) bool { return len(strings.Split(pair, ",")) == 2 }, provably.MaxLength(3))
-	}},
-	"names in capitals": {"type *strings.Builder", func(t testing.TB) {
-		provably.ForAll(t, func(name string) bool { return strings.ToLower(name) == name }, provably.MaxLength(3))
-	}},
-	"joined with one comma too many": {"type *strings.Builder", func(t testing.TB) {
-		provably.ForAll(t, func(a, b string) bool {
-			var list strings.Builder
-			for _, item := range []string{a, b} {
-				list.WriteString(item + ",")
-			}
-			return list.String() == a+","+b
-		}, provably.MaxLength(3))
-	}},
-	"garbled first letter": {"conversion from string to []rune", func(t testing.TB) {
-		provably.ForAll(t, func(text string) bool { return text == "" || string([]rune(text)[0]) == text[:1] }, provably.MaxLength(3))
 	}},
 	"nil pointer": {"parameter 1 is *bugs_test.account", func(t testing.TB) {
 		provably.ForAll(t, func(a *account) bool { return a.Balance == a.Balance+0 })

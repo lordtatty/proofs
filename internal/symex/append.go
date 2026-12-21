@@ -88,6 +88,13 @@ func (ex *exec) elementsWhere(n *node, cond *term.Term, s *sliceVal, elem types.
 	}
 	if s.len.Kind() == term.KindConst {
 		most = min(most, int(s.len.Value()))
+	} else if longest := ex.t.spans.of(s.len).high; longest >= 0 && longest < int64(most) {
+		most = int(longest)
+		ex.limitAt(n, term.And(cond, term.Sgt(s.len, term.Int(64, longest))), Site{
+			Pos:    position(ex.fn, pos),
+			Reason: "code reads more of a slice than it does for the inputs covered",
+			Remedy: maxLengthRemedy,
+		})
 	}
 	vals := make([]value, most)
 	for i := range vals {

@@ -112,10 +112,17 @@ func (ex *exec) sliceOf(n *node, in *ssa.Slice) *sliceVal {
 	return s
 }
 
+// mostMade is the most elements that make gets room for when its size isn't a
+// constant but is known never to be more.
+const mostMade = 64
+
 // madeSlice handles make([]T, len, cap) where len or cap isn't a constant.
 func (ex *exec) madeSlice(n *node, in *ssa.MakeSlice) *sliceVal {
-	size := ex.t.opts.MaxLength
 	length, capacity := ex.widened(n, in.Len), ex.widened(n, in.Cap)
+	size := ex.t.opts.MaxLength
+	if most := ex.t.spans.of(capacity).high; most >= 0 && most <= mostMade {
+		size = int(most)
+	}
 	negative := term.Slt(length, term.Int(64, 0))
 	short := term.Slt(capacity, length)
 	ex.panicAt(n, negative, in.Pos(), "makeslice: len out of range")

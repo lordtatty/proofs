@@ -250,8 +250,11 @@ func (t *translator) giveUpIfLate() {
 
 // unknown returns a new bool that Go doesn't promise either way, such as
 // whether an append finds spare capacity.
-func (t *translator) unknown(name string) *term.Term {
-	v := term.Var(fmt.Sprintf("%s#%d", name, len(t.vars)), term.Bool)
+func (t *translator) unknown(name string) *term.Term { return t.unknownOf(name, term.Bool) }
+
+// unknownOf is unknown for a value of another sort.
+func (t *translator) unknownOf(name string, s term.Sort) *term.Term {
+	v := term.Var(fmt.Sprintf("%s#%d", name, len(t.vars)), s)
 	t.vars = append(t.vars, v)
 	return v
 }

@@ -1,0 +1,171 @@
+package symex
+
+import (
+	"fmt"
+	"go/token"
+	"go/types"
+
+	"golang.org/x/tools/go/ssa"
+
+	"github.com/lordtatty/provably/internal/term"
+)
+
+// modelled translates a call to one of the standard library's functions that
+// symex describes by what it does, rather than by following its source. It
+// returns false for any other function.
+func (ex *exec) modelled(n *node, in ssa.CallInstruction, callee *ssa.Function, args []value) (value, bool) {
+	if generic := callee.Origin(); generic != nil {
+		callee = generic
+	}
+	switch callee.String() {
+	case "maps.clone": // behind maps.Clone, and not written in Go
+		return ex.clonedMap(n, args[0].(*interfaceVal), in.Pos()), true
+	case "internal/bytealg.IndexByteString", "internal/bytealg.IndexByte":
+		return ex.indexOf(n, args[0].(*sliceVal), oneByte(args[1]), in.Pos()), true
+	case "internal/stringslite.Index", "bytes.Index": // behind strings.Index and more
+		return ex.indexOf(n, args[0].(*sliceVal), args[1].(*sliceVal), in.Pos()), true
+	case "internal/bytealg.CountString", "internal/bytealg.Count":
+		return ex.countOf(n, args[0].(*sliceVal), args[1].(*term.Term), in.Pos()), true
+	case "internal/stringslite.Clone": // behind strings.Clone
+		return args[0], true // nothing can tell a copy of a string apart
+	case "strings.Repeat":
+		return ex.repeated(n, args[0].(*sliceVal), args[1].(*term.Term), in.Pos()), true
+	case "(*strings.Builder).copyCheck":
+		ex.builderInUse(n, args[0].(*pointerVal), in.Pos())
+		return nil, true
+	case "(*strings.Builder).Grow":
+		ex.builderInUse(n, args[0].(*pointerVal), in.Pos())
+		ex.growBuilder(n, args[0].(*pointerVal), args[1].(*term.Term), in.Pos())
+		return nil, true
+	case "(*strings.Builder).Cap":
+		b := args[0].(*pointerVal)
+		ex.panicAt(n, b.isNil, in.Pos(), "nil pointer dereference")
+		return ex.builderCap(n, n.mem.load(b.field(builderBuf)).(*sliceVal), in.Pos()), true
+	case "(*strings.Builder).String":
+		b := args[0].(*pointerVal)
+		ex.panicAt(n, b.isNil, in.Pos(), "nil pointer dereference")
+		built := n.mem.load(b.field(builderBuf)).(*sliceVal)
+		return newString(ex.elements(n, built, byteType, in.Pos()), built.len), true
+	case "errors.New":
+		return newError(&errorVal{text: args[0].(*sliceVal)}), true
+	case "fmt.Errorf":
+		return ex.errorf(n, in, args[1].(*sliceVal)), true
+	case "errors.Join":
+		return ex.joinedErrors(n, in, args[0].(*sliceVal)), true
+	case "errors.Is":
+		return ex.errorIs(n, in, args[0].(*interfaceVal), args[1].(*interfaceVal)), true
+	case "errors.As":
+		return ex.errorAs(n, in, args[0].(*interfaceVal), args[1].(*interfaceVal)), true
+	case "errors.AsType":
+		results := in.Common().Signature().Results()
+		target := &object{name: "target"}
+		n.mem[target] = zeroValue(ex.fn, results.At(0).Type(), in.Pos())
+		found := ex.assignedTo(n, in, args[0].(*interfaceVal), pointerTo(target), results.At(0).Type())
+		return &compositeVal{parts: []value{n.mem[target], found}}, true
+	}
+	return nil, false
+}
+
+// panicSaying records that code panics with text when cond holds.
+func (ex *exec) panicSaying(n *node, cond *term.Term, pos token.Pos, text string) {
+	ex.panicWith(n, cond, pos, text, holding(types.Typ[types.String], constantString(ex.fn, text, pos)))
+}
+
+func oneByte(b value) *sliceVal { return newString([]value{b}, term.Int(64, 1)) }
+
+// indexOf returns where sub first is in s, or -1. Both are strings or slices
+// of bytes.
+func (ex *exec) indexOf(n *node, s, sub *sliceVal, pos token.Pos) *term.Term {
+	in, want := ex.elements(n, s, byteType, pos), ex.elements(n, sub, byteType, pos)
+	index := term.Int(64, -1)
+	for i := len(in); i >= 0; i-- {
+		at := term.Int(64, int64(i))
+		here := term.Sle(term.Add(at, sub.len), s.len)
+		for j, b := range want {
+			past := term.Uge(term.Int(64, int64(j)), sub.len)
+			if i+j >= len(in) {
+				here = term.And(here, past)
+				break
+			}
+			here = term.And(here, term.Or(past, term.Eq(in[i+j].(*term.Term), b.(*term.Term))))
+		}
+		index = term.Ite(here, at, index)
+	}
+	return index
+}
+
+// countOf returns how many bytes of s are b.
+func (ex *exec) countOf(n *node, s *sliceVal, b *term.Term, pos token.Pos) *term.Term {
+	count := term.Int(64, 0)
+	for i, v := range ex.elements(n, s, byteType, pos) {
+		found := term.And(term.Slt(term.Int(64, int64(i)), s.len), term.Eq(v.(*term.Term), b))
+		count = term.Ite(found, term.Add(count, term.Int(64, 1)), count)
+	}
+	return count
+}
+
+// repeated returns s, count times over.
+func (ex *exec) repeated(n *node, s *sliceVal, count *term.Term, pos token.Pos) *sliceVal {
+	ex.panicSaying(n, term.Slt(count, term.Int(64, 0)), pos, "strings: negative Repeat count")
+	most := int64(ex.t.opts.MaxIterations)
+	if known := ex.t.spans.of(count).high; known >= 0 && known <= mostMade {
+		most = known
+	}
+	ex.limitAt(n, term.Sgt(count, term.Int(64, most)), Site{
+		Pos:    position(ex.fn, pos),
+		Reason: fmt.Sprintf("strings.Repeat repeats more than %d times", most),
+		Remedy: moreIterationsRemedy,
+	})
+	text := newString(nil, term.Int(64, 0))
+	for i := range most {
+		text = iteSlice(term.Slt(term.Int(64, i), count), ex.joined(n, text, s, pos), text)
+	}
+	return text
+}
+
+// The fields of a strings.Builder.
+const builderAddr, builderBuf = 0, 1
+
+// builderInUse handles writing to the strings.Builder b, which panics if it is
+// a copy of one that was written to before.
+func (ex *exec) builderInUse(n *node, b *pointerVal, pos token.Pos) {
+	ex.panicAt(n, b.isNil, pos, "nil pointer dereference")
+	addr := b.field(builderAddr)
+	was := n.mem.load(addr).(*pointerVal)
+	ex.panicSaying(n, term.Not(term.Or(was.isNil, samePointer(was, b))), pos, "strings: illegal use of non-zero Builder copied by value")
+	n.mem.store(addr, b)
+}
+
+// growBuilder handles making room for size more bytes in the strings.Builder b.
+func (ex *exec) growBuilder(n *node, b *pointerVal, size *term.Term, pos token.Pos) {
+	ex.panicSaying(n, term.Slt(size, term.Int(64, 0)), pos, "strings.Builder.Grow: negative count")
+	ex.limitAt(n, term.Sgt(size, term.Int(64, 1<<30)), Site{
+		Pos:    position(ex.fn, pos),
+		Reason: "strings.Builder grows by more than 1 GB",
+		Remedy: "limit the inputs with provably.Given",
+	})
+	grown := *n.mem.load(b.field(builderBuf)).(*sliceVal)
+	short := term.Slt(term.Sub(grown.cap, grown.len), size)
+	room := &object{name: "Builder", grows: true}
+	n.mem[room] = &compositeVal{}
+	grown.array = itePointer(term.And(short, grown.array.isNil), pointerTo(room), grown.array)
+	grown.capIsMin = term.Or(grown.capIsMin, short)
+	n.mem.store(b.field(builderBuf), &grown)
+}
+
+// builderCap returns the capacity of a strings.Builder that holds buf. It is 0
+// only if buf is nil.
+func (ex *exec) builderCap(n *node, buf *sliceVal, pos token.Pos) *term.Term {
+	if buf.capIsMin.IsFalse() {
+		return buf.cap
+	}
+	ex.out.guesses = append(ex.out.guesses, Site{
+		When:   term.And(n.reach, term.And(buf.capIsMin, term.Not(buf.array.isNil))),
+		Pos:    position(ex.fn, pos),
+		Reason: "the result depends on how much spare capacity a strings.Builder has, which Go doesn't promise",
+		Remedy: "use Len instead of Cap",
+	})
+	spare := term.ZeroExt(ex.t.unknownOf("spare", term.BV(32)), 64)
+	least := term.Ite(term.Eq(buf.cap, term.Int(64, 0)), term.Int(64, 1), buf.cap)
+	return term.Ite(buf.array.isNil, term.Int(64, 0), term.Ite(buf.capIsMin, term.Add(least, spare), buf.cap))
+}

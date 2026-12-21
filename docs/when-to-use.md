@@ -117,9 +117,10 @@ It never passes without a proof.
 - **Calls to other packages** are followed, including into the standard
   library and other modules, but only work if everything they use is
   supported. `math/bits`, `cmp`, `maps`, `slices` (including sorting short
-  lists), `unicode`, `unicode/utf8` and simple functions in `strings` mostly
-  are. `sort.Slice`, `strings.Contains`, `strings.ToLower` and `strconv.Atoi`
-  aren't yet. Leaving your module adds about a second to a package's tests.
+  lists), `strings` (including `strings.Builder`), `strconv`'s functions for
+  integers, `unicode` and `unicode/utf8` mostly are. `fmt.Sprintf` and
+  `sort.Slice` aren't yet. Changing the case of text that isn't plain ASCII
+  is slow, so keep `MaxLength` at 1 or 2 there. Leaving your module adds about a second to a package's tests.
 - **Can be slow:** rules that mix several multiplications or divisions, long
   slices, and some recursion. A merge sort, or a greatest common divisor or
   Collatz function on any `int`, usually fails with "cannot prove: gave up

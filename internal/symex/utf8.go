@@ -1,6 +1,8 @@
 package symex
 
 import (
+	"go/token"
+
 	"golang.org/x/tools/go/ssa"
 
 	"github.com/lordtatty/provably/internal/term"
@@ -31,23 +33,83 @@ func (ex *exec) next(n *node, in *ssa.Next) value {
 	at := n.mem[it.at].(*compositeVal).parts
 	s, pos, steps := it.str, at[0].(*term.Term), at[1].(*term.Term)
 
-	var bytes, there [4]*term.Term
-	for i := range bytes {
-		k := term.Add(pos, term.Int(64, int64(i)))
-		there[i] = term.Ult(k, s.len)
-		ex.reachesInto(n, s, there[i], term.Add(k, term.Int(64, 1)), in.Pos())
-		bytes[i] = ex.loaded(n, n.mem.slot(s, k), byteType, in.Pos()).(*term.Term)
-	}
-	r, size := decodedRune(bytes, there)
+	more, r, size := ex.runeAt(n, s, pos, in.Pos())
 	// Each step takes at least a byte, so there are no more steps than
 	// bytes. Saying so lets the loop end after a known number of rounds.
 	most := len(ex.elements(n, s, byteType, in.Pos()))
-	more := term.And(there[0], term.Ult(steps, term.Int(64, int64(most))))
+	more = term.And(more, term.Ult(steps, term.Int(64, int64(most))))
 	n.mem[it.at] = &compositeVal{parts: []value{
 		term.Ite(more, term.Add(pos, size), pos),
 		term.Add(steps, term.Int(64, 1)),
 	}}
 	return &compositeVal{parts: []value{more, pos, r}}
+}
+
+// runeAt returns whether s has a byte at i, and the rune that starts there with
+// its size in bytes.
+func (ex *exec) runeAt(n *node, s *sliceVal, i *term.Term, pos token.Pos) (exists, r, size *term.Term) {
+	var bytes, there [4]*term.Term
+	for j := range bytes {
+		k := term.Add(i, term.Int(64, int64(j)))
+		there[j] = term.Ult(k, s.len)
+		ex.reachesInto(n, s, there[j], term.Add(k, term.Int(64, 1)), pos)
+		bytes[j] = ex.loaded(n, n.mem.slot(s, k), byteType, pos).(*term.Term)
+	}
+	r, size = decodedRune(bytes, there)
+	return there[0], r, size
+}
+
+// runesOf is []rune(s).
+func (ex *exec) runesOf(n *node, s *sliceVal, pos token.Pos) *sliceVal {
+	at, count := term.Int(64, 0), term.Int(64, 0)
+	runes := &compositeVal{}
+	for range ex.elements(n, s, byteType, pos) { // each rune takes at least a byte
+		exists, r, size := ex.runeAt(n, s, at, pos)
+		runes.parts = append(runes.parts, r)
+		at = term.Ite(exists, term.Add(at, size), at)
+		count = term.Ite(exists, term.Add(count, term.Int(64, 1)), count)
+	}
+	array := &object{name: "runes", grows: true}
+	n.mem[array] = runes
+	return &sliceVal{array: pointerTo(array), off: term.Int(64, 0), len: count, cap: count, capIsMin: term.True()}
+}
+
+// encodedText returns the string of the first count of runes, which are integers
+// of any type.
+func (ex *exec) encodedText(runes []value, count *term.Term, signed bool, pos token.Pos) *sliceVal {
+	text, size := zeroArray(ex.fn, byteType, 4*len(runes), pos).parts, term.Int(64, 0)
+	for i, r := range runes {
+		exists := term.Slt(term.Int(64, int64(i)), count)
+		bytes, needs := encodedRune(term.Resize(r.(*term.Term), 64, signed))
+		for k := i; k < len(text); k++ {
+			for j := max(0, k-4*i); j < 4; j++ {
+				here := term.Eq(term.Add(size, term.Int(64, int64(j))), term.Int(64, int64(k)))
+				text[k] = ite(term.And(exists, here), bytes[j], text[k])
+			}
+		}
+		size = term.Ite(exists, term.Add(size, needs), size)
+	}
+	return newString(text, size)
+}
+
+// encodedRune returns r as UTF-8, and its size in bytes. As in Go, a number
+// that is no valid rune counts as U+FFFD.
+func encodedRune(r *term.Term) (b [4]value, size *term.Term) {
+	below := func(limit int64) *term.Term { return term.Ult(r, term.Int(64, limit)) }
+	r = term.Ite(term.And(below(0x110000), term.Or(below(0xD800), term.Not(below(0xE000)))), r, term.Int(64, 0xFFFD))
+	// bits is count bits of r from the one at down, after the given marker.
+	bits := func(marker int64, down, count int) *term.Term {
+		low := term.BvAnd(term.Lshr(r, term.Int(64, int64(down))), term.Int(64, 1<<count-1))
+		return term.Trunc(term.BvOr(term.Int(64, marker), low), 8)
+	}
+	one, two, three := below(0x80), below(0x800), below(0x10000)
+	next := func(down int) *term.Term { return bits(0x80, down, 6) }
+	b[0] = term.Ite(one, bits(0, 0, 7), term.Ite(two, bits(0xC0, 6, 5), term.Ite(three, bits(0xE0, 12, 4), bits(0xF0, 18, 3))))
+	b[1] = term.Ite(two, next(0), term.Ite(three, next(6), next(12)))
+	b[2] = term.Ite(three, next(0), next(6))
+	b[3] = next(0)
+	size = term.Ite(one, term.Int(64, 1), term.Ite(two, term.Int(64, 2), term.Ite(three, term.Int(64, 3), term.Int(64, 4))))
+	return b, size
 }
 
 // decodedRune returns the rune that b starts with, as UTF-8, and its size in

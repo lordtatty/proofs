@@ -13,7 +13,7 @@ import (
 
 // A string is a sliceVal over an array of bytes that nothing can write to.
 
-var byteType = types.Typ[types.Uint8]
+var byteType, runeType = types.Typ[types.Uint8], types.Typ[types.Int32]
 
 func isString(typ types.Type) bool {
 	b, ok := typ.Underlying().(*types.Basic)
@@ -117,8 +117,23 @@ func (ex *exec) convertString(n *node, in *ssa.Convert) value {
 		n.mem[array] = &compositeVal{parts: ex.elements(n, s, byteType, in.Pos())}
 		return &sliceVal{array: pointerTo(array), off: term.Int(64, 0), len: s.len, cap: s.len, capIsMin: term.True()}
 	}
+	if isString(in.X.Type()) && isRunes(in.Type()) {
+		return ex.runesOf(n, ex.value(n, in.X).(*sliceVal), in.Pos())
+	}
+	if isString(in.Type()) && isRunes(in.X.Type()) {
+		s := ex.value(n, in.X).(*sliceVal)
+		return ex.encodedText(ex.elements(n, s, runeType, in.Pos()), s.len, true, in.Pos())
+	}
+	if from, ok := in.X.Type().Underlying().(*types.Basic); ok && from.Info()&types.IsInteger != 0 {
+		return ex.encodedText([]value{ex.scalar(n, in.X)}, term.Int(64, 1), !isUnsigned(from), in.Pos())
+	}
 	unsupported(ex.fn, in.Pos(), fmt.Sprintf("conversion from %v to %v", in.X.Type(), in.Type()))
 	return nil
+}
+
+func isRunes(typ types.Type) bool {
+	s, ok := typ.Underlying().(*types.Slice)
+	return ok && types.Identical(s.Elem().Underlying(), runeType)
 }
 
 func isBytes(typ types.Type) bool {

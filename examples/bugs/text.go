@@ -1,6 +1,7 @@
 package bugs
 
 import (
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -84,4 +85,71 @@ func CleanFixed(text string) string {
 		return ""
 	}
 	return text
+}
+
+// Quantity lets negative numbers through, as they are numbers too.
+func Quantity(text string) (int, bool) {
+	n, err := strconv.Atoi(text)
+	return n, err == nil
+}
+
+func QuantityFixed(text string) (int, bool) {
+	n, err := strconv.Atoi(text)
+	if err != nil || n < 0 {
+		return 0, false
+	}
+	return n, true
+}
+
+// InFolder only looks for ".." at the start of path.
+func InFolder(path string) bool { return !strings.HasPrefix(path, "..") }
+
+func InFolderFixed(path string) bool { return !strings.Contains(path, "..") }
+
+// Value forgets that pair may have no "=" to split at.
+func Value(pair string) string { return strings.Split(pair, "=")[1] }
+
+func ValueFixed(pair string) string {
+	_, value, _ := strings.Cut(pair, "=")
+	return value
+}
+
+// IsYes doesn't expect a capital.
+func IsYes(answer string) bool { return answer == "y" }
+
+func IsYesFixed(answer string) bool { return strings.ToLower(answer) == "y" }
+
+// List puts a comma after the last item too.
+func List(items ...string) string {
+	var list strings.Builder
+	for _, item := range items {
+		list.WriteString(item + ",")
+	}
+	return list.String()
+}
+
+func ListFixed(items ...string) string {
+	var list strings.Builder
+	for i, item := range items {
+		if i > 0 {
+			list.WriteString(",")
+		}
+		list.WriteString(item)
+	}
+	return list.String()
+}
+
+// Initial takes the first byte, which may be only part of a letter.
+func Initial(name string) string {
+	if name == "" {
+		return ""
+	}
+	return name[:1]
+}
+
+func InitialFixed(name string) string {
+	for _, letter := range name {
+		return string(letter)
+	}
+	return ""
 }

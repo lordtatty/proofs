@@ -31,36 +31,6 @@ func newError(e *errorVal) *interfaceVal {
 	return holding(modelledError, pointerTo(&object{name: "error", fixed: e}))
 }
 
-// modelled translates a call to one of the standard library's functions that
-// symex describes by what it does, rather than by following its source. It
-// returns false for any other function.
-func (ex *exec) modelled(n *node, in ssa.CallInstruction, callee *ssa.Function, args []value) (value, bool) {
-	if generic := callee.Origin(); generic != nil {
-		callee = generic
-	}
-	switch callee.String() {
-	case "maps.clone": // behind maps.Clone, and not written in Go
-		return ex.clonedMap(n, args[0].(*interfaceVal), in.Pos()), true
-	case "errors.New":
-		return newError(&errorVal{text: args[0].(*sliceVal)}), true
-	case "fmt.Errorf":
-		return ex.errorf(n, in, args[1].(*sliceVal)), true
-	case "errors.Join":
-		return ex.joinedErrors(n, in, args[0].(*sliceVal)), true
-	case "errors.Is":
-		return ex.errorIs(n, in, args[0].(*interfaceVal), args[1].(*interfaceVal)), true
-	case "errors.As":
-		return ex.errorAs(n, in, args[0].(*interfaceVal), args[1].(*interfaceVal)), true
-	case "errors.AsType":
-		results := in.Common().Signature().Results()
-		target := &object{name: "target"}
-		n.mem[target] = zeroValue(ex.fn, results.At(0).Type(), in.Pos())
-		found := ex.assignedTo(n, in, args[0].(*interfaceVal), pointerTo(target), results.At(0).Type())
-		return &compositeVal{parts: []value{n.mem[target], found}}, true
-	}
-	return nil, false
-}
-
 // errorf handles fmt.Errorf(format, a...).
 func (ex *exec) errorf(n *node, in ssa.CallInstruction, a *sliceVal) value {
 	args := ex.interfacesIn(n, a, in.Pos())
