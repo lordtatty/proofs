@@ -1,4 +1,4 @@
-// Package locate finds the Go function behind a proof.ForAll call.
+// Package locate finds the Go functions behind a proof.ForAll or proof.Same call.
 //
 // When a test calls proof.ForAll(t, func(x int) bool { ... }), the running
 // program only holds the compiled function, not its source. locate goes
@@ -20,11 +20,8 @@ import (
 	"golang.org/x/tools/go/ssa/ssautil"
 )
 
-// ForAllPkg and ForAllName identify the function whose calls are searched for.
-const (
-	ForAllPkg  = "github.com/lordtatty/go-proof/proof"
-	ForAllName = "ForAll"
-)
+// proofPkg is the package whose calls are searched for.
+const proofPkg = "github.com/lordtatty/go-proof/proof"
 
 // program is one loaded directory: its packages, with tests, in SSA form.
 type program struct {
@@ -48,13 +45,33 @@ type Finder struct {
 // proof.ForAll call at file:line. file must be an absolute path, as
 // runtime.Caller reports it.
 func (f *Finder) Property(file string, line int) (*ssa.Function, error) {
+	funcs, err := f.funcsGivenTo("ForAll", 1, file, line)
+	if err != nil {
+		return nil, err
+	}
+	return funcs[0], nil
+}
+
+// Pair returns the two functions passed to the proof.Same call at file:line,
+// as Property does for proof.ForAll.
+func (f *Finder) Pair(file string, line int) (first, second *ssa.Function, err error) {
+	funcs, err := f.funcsGivenTo("Same", 2, file, line)
+	if err != nil {
+		return nil, nil, err
+	}
+	return funcs[0], funcs[1], nil
+}
+
+// funcsGivenTo returns the count functions that follow the testing.TB in the
+// call at file:line of the function called name in package proof.
+func (f *Finder) funcsGivenTo(name string, count int, file string, line int) ([]*ssa.Function, error) {
 	p := f.program(filepath.Dir(file))
 	if p.err != nil {
 		return nil, p.err
 	}
 
 	// A call spanning several lines may be reported at any of them, so
-	// take the last ForAll call that starts at or before line.
+	// take the last such call that starts at or before line.
 	var best *ssa.Call
 	var bestPos token.Position
 	shared := false // whether another call starts on the same line as best
@@ -62,7 +79,7 @@ func (f *Finder) Property(file string, line int) (*ssa.Function, error) {
 		for _, b := range fn.Blocks {
 			for _, instr := range b.Instrs {
 				call, ok := instr.(*ssa.Call)
-				if !ok || !isForAll(call.Call.StaticCallee()) {
+				if !ok || !isProofFunc(call.Call.StaticCallee(), name) {
 					continue
 				}
 				pos := p.fset.Position(call.Pos())
@@ -80,31 +97,35 @@ func (f *Finder) Property(file string, line int) (*ssa.Function, error) {
 		}
 	}
 	if best == nil {
-		return nil, fmt.Errorf("locate: no call to proof.ForAll found at %s:%d", file, line)
+		return nil, fmt.Errorf("locate: no call to proof.%s found at %s:%d", name, file, line)
 	}
 	if shared {
-		return nil, fmt.Errorf("%s:%d: more than one call to proof.ForAll on this line; put each on its own line", file, bestPos.Line)
+		return nil, fmt.Errorf("%s:%d: more than one call to proof.%s on this line; put each on its own line", file, bestPos.Line, name)
 	}
-	if len(best.Call.Args) < 2 {
-		return nil, fmt.Errorf("locate: unexpected proof.ForAll call at %v", p.fset.Position(best.Pos()))
+	if len(best.Call.Args) <= count {
+		return nil, fmt.Errorf("locate: unexpected proof.%s call at %v", name, bestPos)
 	}
 
-	// The property arrives as an `any`, so it is wrapped in a conversion.
-	arg := best.Call.Args[1]
-	if mi, ok := arg.(*ssa.MakeInterface); ok {
-		arg = mi.X
+	var funcs []*ssa.Function
+	for _, arg := range best.Call.Args[1 : 1+count] {
+		// It arrives as an `any`, so it is wrapped in a conversion.
+		if mi, ok := arg.(*ssa.MakeInterface); ok {
+			arg = mi.X
+		}
+		switch fn := arg.(type) {
+		case *ssa.Function:
+			funcs = append(funcs, fn)
+		case *ssa.MakeClosure:
+			return nil, fmt.Errorf("%v: unsupported: property captures variables from the surrounding function", p.fset.Position(fn.Pos()))
+		default:
+			return nil, fmt.Errorf("%v: unsupported: property must be a function literal or a named function", bestPos)
+		}
 	}
-	switch fn := arg.(type) {
-	case *ssa.Function:
-		return fn, nil
-	case *ssa.MakeClosure:
-		return nil, fmt.Errorf("%v: unsupported: property captures variables from the surrounding function", p.fset.Position(fn.Pos()))
-	}
-	return nil, fmt.Errorf("%v: unsupported: property must be a function literal or a named function", p.fset.Position(best.Pos()))
+	return funcs, nil
 }
 
-func isForAll(fn *ssa.Function) bool {
-	return fn != nil && fn.Pkg != nil && fn.Pkg.Pkg.Path() == ForAllPkg && fn.Name() == ForAllName
+func isProofFunc(fn *ssa.Function, name string) bool {
+	return fn != nil && fn.Pkg != nil && fn.Pkg.Pkg.Path() == proofPkg && fn.Name() == name
 }
 
 func sameFile(a, b string) bool {

@@ -129,6 +129,29 @@ type inputs struct {
 	assume *term.Term   // what holds for every real Go value, such as len >= 0
 }
 
+// params returns a value for each of fn's parameters, and its description
+// under the given name.
+func (in *inputs) params(names []string) (params []Input, args []value) {
+	for i, p := range in.fn.Params {
+		arg, param := in.value(names[i], p.Type(), p.Pos())
+		args, params = append(args, arg), append(params, param)
+	}
+	return params, args
+}
+
+// paramNames returns a different name for each of fn's parameters.
+func paramNames(fn *ssa.Function) []string {
+	var names []string
+	for i, p := range fn.Params {
+		name := p.Name()
+		if name == "_" {
+			name = fmt.Sprintf("input %d", i+1)
+		}
+		names = append(names, name)
+	}
+	return names
+}
+
 // value returns a value of type typ in which every integer and bool is an
 // unknown, and the description of those unknowns.
 func (in *inputs) value(name string, typ types.Type, pos token.Pos) (value, Input) {

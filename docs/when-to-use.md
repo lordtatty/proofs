@@ -79,6 +79,17 @@ then says "proved for all inputs up to length 5". Keep
 `proof.Given(len(xs) <= 5)` for when the code really does reject anything
 longer.
 
+## Rewriting a function
+
+When you replace a function with a faster or simpler one, keep the old one in
+your test file and prove that nothing changed:
+
+```go
+proof.Same(t, oldTotal, Total)
+```
+
+It covers every input, including ones the old function got wrong.
+
 ## What it can't do yet
 
 If code isn't supported, the test fails with `cannot prove` and the reason.

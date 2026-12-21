@@ -64,8 +64,8 @@ and calls between such functions. Anything else is reported as
 
 | Package | Job |
 | --- | --- |
-| `proof` | The public API: `ForAll` |
-| `internal/locate` | Finds the property's source code behind a `ForAll` call |
+| `proof` | The public API: `ForAll` and `Same` |
+| `internal/locate` | Finds the property's source code behind a `ForAll` or `Same` call |
 | `internal/verdict` | Decides what the formula says: proved, a counterexample, or why not |
 | `internal/symex` | Steps through Go code (in SSA form) and builds a formula |
 | `internal/term` | Formulas over booleans and fixed-width integers |

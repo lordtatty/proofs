@@ -37,6 +37,8 @@
 // rules. A guard clause that returns true for other inputs means the same
 // thing as Given, if you prefer plain Go.
 //
+// To prove that a rewritten function still does what the old one did, use Same.
+//
 // Only part of Go can be proved so far: integers, bools, strings, structs,
 // arrays, slices and pointers, and functions built from these, in any package.
 // Anything else (maps, floats, closures, ...) fails the test with "cannot
@@ -78,28 +80,26 @@ import (
 func ForAll(t testing.TB, prop any, opts ...Option) {
 	t.Helper()
 
-	cfg := config{}
-	for _, o := range opts {
-		o(&cfg)
-	}
-
 	fv := reflect.ValueOf(prop)
 	if err := checkSignature(fv); err != nil {
 		t.Fatalf("proof.ForAll: %v", err)
 		return
 	}
-
 	_, file, line, ok := runtime.Caller(1)
 	if !ok {
 		t.Fatalf("proof.ForAll: cannot find the calling test")
 		return
 	}
-	v := verdictOn(fv, file, line, cfg)
-	v.Pos.Filename = shortPath(v.Pos.Filename, filepath.Dir(file))
-	report(t, v)
+	report(t, file, verdictOn(fv, func(f *locate.Finder) (*symex.Translation, error) {
+		fn, err := f.Property(file, line)
+		if err != nil {
+			return nil, err
+		}
+		return symex.Translate(fn, limits(opts))
+	}))
 }
 
-// These are shared by every ForAll in the test run, so that each package's
+// These are shared by every proof in the test run, so that each package's
 // source is loaded once. everywhere is slower, so it is only for properties
 // that call code outside the module.
 var (
@@ -107,13 +107,13 @@ var (
 	everywhere = locate.Finder{AllSource: true}
 )
 
-// verdictOn returns what is known about the property prop, which was given
-// to the ForAll call at file:line.
-func verdictOn(prop reflect.Value, file string, line int, cfg config) verdict.Verdict {
-	tr, err := translation(&inModule, file, line, cfg)
+// verdictOn returns what is known about the property prop. translate turns
+// it into formulas, using the source a finder finds.
+func verdictOn(prop reflect.Value, translate func(*locate.Finder) (*symex.Translation, error)) verdict.Verdict {
+	tr, err := translate(&inModule)
 	var unsupported *symex.UnsupportedError
 	if errors.As(err, &unsupported) && unsupported.NoSource {
-		tr, err = translation(&everywhere, file, line, cfg)
+		tr, err = translate(&everywhere)
 	}
 	switch {
 	case errors.As(err, &unsupported):
@@ -124,14 +124,12 @@ func verdictOn(prop reflect.Value, file string, line int, cfg config) verdict.Ve
 	return verdict.Of(prop, tr)
 }
 
-// translation translates the property given to the ForAll call at
-// file:line, using the source f finds.
-func translation(f *locate.Finder, file string, line int, cfg config) (*symex.Translation, error) {
-	fn, err := f.Property(file, line)
-	if err != nil {
-		return nil, err
+func limits(opts []Option) symex.Options {
+	cfg := config{}
+	for _, o := range opts {
+		o(&cfg)
 	}
-	return symex.Translate(fn, symex.Options{MaxIterations: cfg.maxIterations, MaxLength: cfg.maxLength})
+	return symex.Options{MaxIterations: cfg.maxIterations, MaxLength: cfg.maxLength}
 }
 
 // shortPath returns path relative to dir if that is shorter, as the go
@@ -143,9 +141,10 @@ func shortPath(path, dir string) string {
 	return path
 }
 
-// report passes or fails t by v.
-func report(t testing.TB, v verdict.Verdict) {
+// report passes or fails t, a test in file, by v.
+func report(t testing.TB, file string, v verdict.Verdict) {
 	t.Helper()
+	v.Pos.Filename = shortPath(v.Pos.Filename, filepath.Dir(file))
 	if v.Outcome == verdict.Proved {
 		t.Logf("%v", v)
 		return
@@ -153,7 +152,7 @@ func report(t testing.TB, v verdict.Verdict) {
 	t.Errorf("%v", v)
 }
 
-// Option changes how ForAll works.
+// Option changes how ForAll and Same work.
 type Option func(*config)
 
 type config struct {
@@ -196,12 +195,21 @@ func checkSignature(fv reflect.Value) error {
 	if ft.NumOut() != 1 || ft.Out(0).Kind() != reflect.Bool {
 		return fmt.Errorf("property must return a single bool, got %v", ft)
 	}
-	if ft.IsVariadic() {
-		return fmt.Errorf("property must not be variadic, got %v", ft)
+	if err := unsupportedParameter(ft); err != nil {
+		return fmt.Errorf("property %w", err)
 	}
-	for i := 0; i < ft.NumIn(); i++ {
+	return nil
+}
+
+// unsupportedParameter returns why functions of type ft can't be given every
+// input, or nil if they can.
+func unsupportedParameter(ft reflect.Type) error {
+	if ft.IsVariadic() {
+		return fmt.Errorf("must not be variadic, got %v", ft)
+	}
+	for i := range ft.NumIn() {
 		if why := unsupportedInput(ft.In(i)); why != "" {
-			return fmt.Errorf("property parameter %d is %v%s", i+1, ft.In(i), why)
+			return fmt.Errorf("parameter %d is %v%s", i+1, ft.In(i), why)
 		}
 	}
 	return nil

@@ -142,37 +142,14 @@ func (e *UnsupportedError) Error() string {
 
 // Translate turns fn into a formula. fn must return exactly one value.
 func Translate(fn *ssa.Function, opts Options) (tr *Translation, err error) {
-	// Unsupported code deep inside an inlined call is easiest to report by
-	// unwinding straight out; only *UnsupportedError is recovered.
-	defer func() {
-		if r := recover(); r != nil {
-			u, ok := r.(*UnsupportedError)
-			if !ok {
-				panic(r)
-			}
-			tr, err = nil, u
-		}
-	}()
-	if opts.MaxIterations <= 0 {
-		opts.MaxIterations = DefaultMaxIterations
-	}
-	chosen := max(opts.MaxLength, 0)
-	if chosen == 0 {
-		opts.MaxLength = DefaultMaxLength
-	}
-
+	defer returnUnsupported(&tr, &err)
 	if !hasSource(fn) {
 		return nil, noSource(fn, fn, fn.Pos())
 	}
 
-	in := &inputs{fn: fn, maxLength: opts.MaxLength, mem: memory{}, exists: term.True(), assume: term.True()}
-	var params []Input
-	var args []value
-	for _, p := range fn.Params {
-		arg, param := in.value(p.Name(), p.Type(), p.Pos())
-		args, params = append(args, arg), append(params, param)
-	}
-	t := &translator{opts: opts, shared: map[*ssa.Global]*interfaceVal{}}
+	t := newTranslator(opts)
+	in := t.inputs(fn)
+	params, args := in.params(paramNames(fn))
 	if fn.Signature.Results().Len() != 1 {
 		unsupported(fn, fn.Pos(), "function must return exactly one value: "+fn.Name())
 	}
@@ -181,6 +158,39 @@ func Translate(fn *ssa.Function, opts Options) (tr *Translation, err error) {
 	if !ok {
 		unsupported(fn, fn.Pos(), "function must return an integer or bool: "+fn.Name())
 	}
+	return t.translation(params, in, out, result, opts), nil
+}
+
+// returnUnsupported, when deferred, returns an *UnsupportedError panic as
+// err. Unsupported code deep inside an inlined call is easiest to report by
+// unwinding straight out.
+func returnUnsupported(tr **Translation, err *error) {
+	if r := recover(); r != nil {
+		u, ok := r.(*UnsupportedError)
+		if !ok {
+			panic(r)
+		}
+		*tr, *err = nil, u
+	}
+}
+
+func newTranslator(opts Options) *translator {
+	if opts.MaxIterations <= 0 {
+		opts.MaxIterations = DefaultMaxIterations
+	}
+	if opts.MaxLength <= 0 {
+		opts.MaxLength = DefaultMaxLength
+	}
+	return &translator{opts: opts, shared: map[*ssa.Global]*interfaceVal{}}
+}
+
+// inputs returns what makes the unknown values fn is called with.
+func (t *translator) inputs(fn *ssa.Function) *inputs {
+	return &inputs{fn: fn, maxLength: t.opts.MaxLength, mem: memory{}, exists: term.True(), assume: term.True()}
+}
+
+// translation describes result, which out led to when called with in.
+func (t *translator) translation(params []Input, in *inputs, out outcome, result *term.Term, opts Options) *Translation {
 	return &Translation{
 		Params:      params,
 		Vars:        append(in.vars, t.vars...),
@@ -189,9 +199,9 @@ func Translate(fn *ssa.Function, opts Options) (tr *Translation, err error) {
 		Panics:      out.panics,
 		Limits:      out.limits,
 		LongInputs:  in.long,
-		MaxLength:   chosen,
+		MaxLength:   max(opts.MaxLength, 0),
 		Guesses:     out.guesses,
-	}, nil
+	}
 }
 
 // translator holds state shared across one Translate, including inlined calls.
@@ -780,6 +790,11 @@ func (ex *exec) call(n *node, in *ssa.Call) {
 	if sub.result != nil {
 		n.env[in] = sub.result
 	}
+	ex.include(n, sub)
+}
+
+// include adds what a call made at n can lead to.
+func (ex *exec) include(n *node, sub outcome) {
 	arrives := ex.arrivesAt(n)
 	ex.out.assume = term.And(ex.out.assume, term.Implies(arrives, sub.assume))
 	ex.out.panics = append(ex.out.panics, within(n.reach, sub.panics)...)
