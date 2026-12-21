@@ -56,6 +56,7 @@ and calls between such functions. Anything else is reported as
 | --- | --- |
 | `proof` | The public API: `ForAll` |
 | `internal/locate` | Finds the property's source code behind a `ForAll` call |
+| `internal/verdict` | Decides what the formula says: proved, a counterexample, or why not |
 | `internal/symex` | Steps through Go code (in SSA form) and builds a formula |
 | `internal/term` | Formulas over booleans and fixed-width integers |
 | `internal/solve` | Turns formulas into logic circuits for the SAT solver |
