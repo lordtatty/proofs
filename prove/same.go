@@ -2,6 +2,7 @@ package prove
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 	"runtime"
 	"testing"
@@ -16,9 +17,10 @@ import (
 //	prove.Same(t, total, totalFaster)
 //
 // f and g must be functions of the same type. They can take what a property
-// given to ForAll can, and must return integers, bools, strings, or structs
-// or arrays of these. Results are compared with ==. An input that makes
-// either of them panic fails the test.
+// given to ForAll can, and must return integers, floats, bools, strings, or
+// structs or arrays of these. Results are compared with ==, except that two
+// NaNs count as the same. An input that makes either of them panic fails the
+// test.
 //
 // f and g each get their own copy of the input. If they change it, those
 // changes aren't compared. To compare anything else, or to leave some inputs
@@ -71,7 +73,7 @@ func typeName(v reflect.Value) string {
 	return v.Type().String()
 }
 
-// isPlainData reports whether typ holds only integers, bools and strings,
+// isPlainData reports whether typ holds only integers, floats, bools and strings,
 // so that == compares all there is to it.
 func isPlainData(typ reflect.Type) bool {
 	switch typ.Kind() {
@@ -105,10 +107,34 @@ func agreement(f, g reflect.Value) reflect.Value {
 		first, second := f.Call(args), g.Call(copied)
 		same := true
 		for i := range first {
-			same = same && first[i].Interface() == second[i].Interface()
+			same = same && agree(first[i], second[i])
 		}
 		return []reflect.Value{reflect.ValueOf(same)}
 	})
+}
+
+// agree reports whether a == b for two results, except that a NaN agrees with
+// any other.
+func agree(a, b reflect.Value) bool {
+	switch a.Kind() {
+	case reflect.Struct:
+		for i := range a.NumField() {
+			if a.Type().Field(i).Name != "_" && !agree(a.Field(i), b.Field(i)) {
+				return false
+			}
+		}
+		return true
+	case reflect.Array:
+		for i := range a.Len() {
+			if !agree(a.Index(i), b.Index(i)) {
+				return false
+			}
+		}
+		return true
+	case reflect.Float32, reflect.Float64:
+		return a.Float() == b.Float() || math.IsNaN(a.Float()) && math.IsNaN(b.Float())
+	}
+	return a.Equal(b)
 }
 
 // deepCopy returns a copy of v, an input, that shares no memory with it.

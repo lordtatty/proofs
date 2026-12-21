@@ -2,7 +2,10 @@
 // and a right one, named with Fixed at the end.
 package bugs
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 // Midpoint overflows when lo and hi are large.
 func Midpoint(lo, hi int) int { return (lo + hi) / 2 }
@@ -99,3 +102,21 @@ var discount = 10
 func Discounted(price uint8) int { return int(price) - discount }
 
 func DiscountedFixed(price uint8) int { return max(int(price)-discount, 0) }
+
+// Pence drops a penny when pounds*100 comes out just below a whole number, as
+// 0.29*100 does.
+func Pence(pounds float64) int { return int(pounds * 100) }
+
+func PenceFixed(pounds float64) int { return int(math.Round(pounds * 100)) }
+
+// HasChanged is always true for NaN, which isn't equal to itself.
+func HasChanged(before, after float64) bool { return before != after }
+
+func HasChangedFixed(before, after float64) bool {
+	return before != after && !(math.IsNaN(before) && math.IsNaN(after))
+}
+
+// Hours divides whole numbers, which loses the minutes.
+func Hours(minutes uint16) float64 { return float64(minutes / 60) }
+
+func HoursFixed(minutes uint16) float64 { return float64(minutes) / 60 }

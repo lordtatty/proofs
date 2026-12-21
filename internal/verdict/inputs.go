@@ -2,6 +2,7 @@ package verdict
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
 	"strconv"
@@ -95,6 +96,10 @@ func goValue(typ reflect.Type, in symex.Input, model term.Env) reflect.Value {
 		v.SetBool(term.Eval(in.Var, model) == 1)
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		v.SetInt(term.Signed(term.Eval(in.Var, model), typ.Bits()))
+	case reflect.Float32:
+		v.SetFloat(float64(math.Float32frombits(uint32(term.Eval(in.Var, model)))))
+	case reflect.Float64:
+		v.SetFloat(math.Float64frombits(term.Eval(in.Var, model)))
 	default:
 		v.SetUint(term.Eval(in.Var, model))
 	}

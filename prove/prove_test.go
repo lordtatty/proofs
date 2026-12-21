@@ -90,11 +90,11 @@ func TestNamedFunctionProperty(t *testing.T) {
 func TestUnsupportedCodeFailsWithReason(t *testing.T) {
 	r := newRecorder(t)
 	prove.ForAll(r, func(x int) bool {
-		return float64(x) > 0 || x <= 0
+		return cap(make(chan int, 1)) == 1 || x <= 0
 	})
 	if assert.Len(t, r.errors, 1) {
 		assert.Contains(t, r.errors[0], "cannot prove")
-		assert.Contains(t, r.errors[0], "float64")
+		assert.Contains(t, r.errors[0], "channels")
 	}
 }
 
@@ -969,11 +969,11 @@ func TestPlacesInTheCodeAreShownRelativeToTheTest(t *testing.T) {
 	// given one property that panics, and one with code that isn't supported
 	r := newRecorder(t)
 	prove.ForAll(r, func(x int) bool { return 1/x < 2 })
-	prove.ForAll(r, func(x int) bool { return float64(x) < 2 })
+	prove.ForAll(r, func(x int) bool { return cap(make(chan int, 1)) < x })
 
 	if assert.Len(t, r.errors, 2) {
 		assert.Regexp(t, `^panics with x = 0: integer divide by zero at prove_test\.go:\d+:\d+$`, r.errors[0])
-		assert.Regexp(t, `^cannot prove: prove_test\.go:\d+:\d+: unsupported: type float64$`, r.errors[1])
+		assert.Regexp(t, `^cannot prove: prove_test\.go:\d+:\d+: unsupported: channels$`, r.errors[1])
 	}
 }
 

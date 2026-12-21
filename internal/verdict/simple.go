@@ -2,6 +2,7 @@ package verdict
 
 import (
 	"reflect"
+	"slices"
 
 	"github.com/lordtatty/proofs/internal/symex"
 	"github.com/lordtatty/proofs/internal/term"
@@ -11,6 +12,7 @@ import (
 type simplicity struct {
 	lengths []*term.Term // to keep short
 	sizes   []*term.Term // to keep small: how far each number is from a plain one
+	digits  []*term.Term // to be mostly 0 at the end: the fractions of floats
 	flags   []*term.Term // to be false: bools, nils and minus signs
 }
 
@@ -22,6 +24,9 @@ func preferences(prop reflect.Value, params []symex.Input) []*term.Term {
 		s.add(prop.Type().In(i), p)
 	}
 	prefer := append(clearBits(s.lengths), clearBits(s.sizes)...)
+	lastFirst := clearBits(s.digits)
+	slices.Reverse(lastFirst)
+	prefer = append(prefer, lastFirst...)
 	for _, f := range s.flags {
 		prefer = append(prefer, term.Not(f))
 	}
@@ -62,9 +67,30 @@ func (s *simplicity) add(typ reflect.Type, in symex.Input) {
 		negative := term.Ashr(in.Var, term.Int(width, int64(width-1)))
 		s.sizes = append(s.sizes, term.BvXor(in.Var, negative))
 		s.flags = append(s.flags, term.Slt(in.Var, term.Int(width, 0)))
+	case reflect.Float32:
+		s.addFloat(in.Var, 23)
+	case reflect.Float64:
+		s.addFloat(in.Var, 52)
 	default:
 		s.sizes = append(s.sizes, in.Var)
 	}
+}
+
+// addFloat adds a float with the given number of bits after the leading 1. The
+// plainest are 0, then 1, then others by how far their exponent is from 1's.
+func (s *simplicity) addFloat(bits *term.Term, fraction int) {
+	width := bits.Sort().Width()
+	num := func(v uint64) *term.Term { return term.Const(bits.Sort(), v) }
+	infinite := uint64(1)<<(width-1-fraction) - 1
+	exponent := term.BvAnd(term.Lshr(bits, num(uint64(fraction))), num(infinite))
+	above := term.Sub(exponent, num(infinite/2))
+	distance := term.Ite(term.Slt(above, num(0)),
+		term.Neg(term.Add(above, above)),
+		term.Add(term.Add(above, above), num(1)))
+	isZero := term.Eq(term.Shl(bits, num(1)), num(0))
+	s.sizes = append(s.sizes, term.Ite(isZero, num(0), distance))
+	s.digits = append(s.digits, term.BvAnd(bits, num(1<<fraction-1)))
+	s.flags = append(s.flags, term.Slt(bits, num(0)))
 }
 
 // clearBits asks for each bit of nums to be 0. It takes the highest bit of

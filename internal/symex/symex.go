@@ -61,6 +61,9 @@ type Options struct {
 	MaxLength int
 	// Deadline is when to give up, with solve.ErrOutOfTime. Zero means never.
 	Deadline time.Time
+	// MayFuse says that Go may work out x*y + z for floats as if with one
+	// rounding, which depends on the processor.
+	MayFuse bool
 }
 
 // Translation is a function turned into a formula.
@@ -204,7 +207,7 @@ func newTranslator(opts Options) *translator {
 	if opts.MaxLength <= 0 {
 		opts.MaxLength = DefaultMaxLength
 	}
-	return &translator{opts: opts, shared: map[*ssa.Global]*object{}, spans: newSpans()}
+	return &translator{opts: opts, shared: map[*ssa.Global]*object{}, spans: newSpans(), products: map[*term.Term]bool{}}
 }
 
 // inputs returns what makes the unknown values fn is called with.
@@ -230,15 +233,16 @@ func (t *translator) translation(params []Input, in *inputs, out outcome, result
 
 // translator holds state shared across one Translate, including inlined calls.
 type translator struct {
-	opts    Options
-	stack   []*ssa.Function         // functions being translated, to spot recursion
-	callers []frame                 // where each function in stack but the last is waiting
-	vars    []*term.Term            // unknowns that aren't part of the input
-	shared  map[*ssa.Global]*object // see sharedVar
-	setting *ssa.Global             // the package-level variable whose first value this works out, if any
-	spans   *spans                  // which numbers each term can be
-	defers  int                     // how many functions in stack use defer
-	covered *term.Term              // which inputs a proof has to cover, before any prove.Given
+	opts     Options
+	stack    []*ssa.Function         // functions being translated, to spot recursion
+	callers  []frame                 // where each function in stack but the last is waiting
+	vars     []*term.Term            // unknowns that aren't part of the input
+	shared   map[*ssa.Global]*object // see sharedVar
+	setting  *ssa.Global             // the package-level variable whose first value this works out, if any
+	spans    *spans                  // which numbers each term can be
+	defers   int                     // how many functions in stack use defer
+	covered  *term.Term              // which inputs a proof has to cover, before any prove.Given
+	products map[*term.Term]bool     // which floats may be a product, see mayBeProduct
 }
 
 // giveUpIfLate unwinds, for returnGivingUp, if the deadline has passed.
@@ -674,6 +678,9 @@ func (ex *exec) constant(c *ssa.Const) value {
 	if isString(c.Type()) {
 		return constantString(ex.fn, constant.StringVal(c.Value), c.Pos())
 	}
+	if f, ok := formatOf(c.Type()); ok {
+		return floatConstant(f, c.Value)
+	}
 	s := sortOf(ex.fn, c.Type(), c.Pos())
 	if s.IsBool() {
 		return term.Const(term.Bool, boolBit(constant.BoolVal(c.Value)))
@@ -748,6 +755,9 @@ func (ex *exec) binOp(n *node, in *ssa.BinOp) value {
 		return ex.stringOp(n, in)
 	}
 	x, y := ex.scalar(n, in.X), ex.scalar(n, in.Y)
+	if f, ok := formatOf(in.X.Type()); ok {
+		return ex.floatOp(n, in, f, x, y)
+	}
 	unsigned := isUnsigned(in.X.Type())
 	switch in.Op {
 	case token.ADD:
@@ -825,6 +835,9 @@ func (ex *exec) unOp(n *node, in *ssa.UnOp) value {
 	x := ex.scalar(n, in.X)
 	switch in.Op {
 	case token.SUB:
+		if f, ok := formatOf(in.Type()); ok {
+			return f.Neg(x)
+		}
 		return term.Neg(x)
 	case token.NOT:
 		return term.Not(x)
@@ -840,6 +853,9 @@ func (ex *exec) unOp(n *node, in *ssa.UnOp) value {
 func (ex *exec) convert(n *node, in *ssa.Convert) value {
 	if isString(in.X.Type()) || isString(in.Type()) {
 		return ex.convertString(n, in)
+	}
+	if isFloat(in.X.Type()) || isFloat(in.Type()) {
+		return ex.convertFloat(n, in, ex.scalar(n, in.X))
 	}
 	from := sortOf(ex.fn, in.X.Type(), in.Pos())
 	to := sortOf(ex.fn, in.Type(), in.Pos())
@@ -1020,6 +1036,9 @@ func sortOf(fn *ssa.Function, typ types.Type, pos token.Pos) term.Sort {
 		return term.BV(32)
 	case types.Int, types.Uint, types.Int64, types.Uint64, types.Uintptr:
 		return term.BV(64) // int and uint are assumed to be 64 bits
+	}
+	if f, ok := formatOf(typ); ok {
+		return f.Sort()
 	}
 	unsupported(fn, pos, "type "+typ.String())
 	return term.Sort{}

@@ -1,6 +1,8 @@
 package symex
 
 import (
+	"go/types"
+
 	"golang.org/x/tools/go/ssa"
 
 	"github.com/lordtatty/proofs/internal/term"
@@ -38,7 +40,32 @@ func TranslateSame(f, g *ssa.Function, opts Options) (tr *Translation, err error
 		if results.Len() > 1 {
 			a, b = a.(*compositeVal).parts[i], b.(*compositeVal).parts[i]
 		}
-		same = term.And(same, ex.equal(n, g.Pos(), results.At(i).Type(), a, b))
+		same = term.And(same, ex.agree(n, results.At(i).Type(), a, b))
 	}
 	return t.translation(params, in, ex.out, same, opts), nil
+}
+
+// agree is a == b for two results of type typ, except that a NaN agrees with
+// any other.
+func (ex *exec) agree(n *node, typ types.Type, a, b value) *term.Term {
+	same := term.True()
+	switch u := typ.Underlying().(type) {
+	case *types.Struct:
+		for i := range u.NumFields() {
+			if u.Field(i).Name() != "_" {
+				same = term.And(same, ex.agree(n, u.Field(i).Type(), a.(*compositeVal).parts[i], b.(*compositeVal).parts[i]))
+			}
+		}
+		return same
+	case *types.Array:
+		for i := range a.(*compositeVal).parts {
+			same = term.And(same, ex.agree(n, u.Elem(), a.(*compositeVal).parts[i], b.(*compositeVal).parts[i]))
+		}
+		return same
+	}
+	same = ex.equal(n, ex.fn.Pos(), typ, a, b)
+	if f, ok := formatOf(typ); ok {
+		same = term.Or(same, term.And(f.IsNaN(a.(*term.Term)), f.IsNaN(b.(*term.Term))))
+	}
+	return same
 }

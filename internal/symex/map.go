@@ -80,28 +80,36 @@ func mapType(typ types.Type) *types.Map { return typ.Underlying().(*types.Map) }
 // hashableKey returns the key v. It gives up on types that hold interfaces, as
 // using one that holds a slice, for example, panics even with an empty map.
 func (ex *exec) hashableKey(n *node, v ssa.Value, pos token.Pos) value {
-	if holdsInterface(v.Type()) {
+	if compares(v.Type(), types.IsInterface) {
 		unsupported(ex.fn, pos, "maps with a key that may hold any type")
 	}
+	refuseFloatKeys(ex.fn, v.Type(), pos)
 	return ex.value(n, v)
 }
 
-// holdsInterface reports whether comparing values of type typ compares
-// interfaces.
-func holdsInterface(typ types.Type) bool {
+// refuseFloatKeys gives up on maps whose keys hold floats. A NaN key can never
+// be found again, and setting the entry for 0 can turn its key into -0.
+func refuseFloatKeys(fn *ssa.Function, key types.Type, pos token.Pos) {
+	if compares(key, isFloat) {
+		unsupported(fn, pos, "maps with floats in their keys")
+	}
+}
+
+// compares reports whether comparing values of type typ compares any of a type
+// that is wanted.
+func compares(typ types.Type, wanted func(types.Type) bool) bool {
 	switch u := typ.Underlying().(type) {
-	case *types.Interface:
-		return true
 	case *types.Array:
-		return holdsInterface(u.Elem())
+		return compares(u.Elem(), wanted)
 	case *types.Struct:
 		for f := range u.Fields() {
-			if holdsInterface(f.Type()) {
+			if compares(f.Type(), wanted) {
 				return true
 			}
 		}
+		return false
 	}
-	return false
+	return wanted(typ)
 }
 
 // lookup handles m[key], and m[key] with a second result.

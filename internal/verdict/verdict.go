@@ -2,7 +2,7 @@
 // that it is proved, that some inputs break it, or that it can't be proved.
 //
 // It returns plain data, and leaves passing or failing a test to package
-// proof.
+// prove.
 package verdict
 
 import (

@@ -1026,8 +1026,8 @@ import (
 	"strings"
 )
 
-func Float(x float64) bool {
-	return x > 0
+func Complex(x complex128) bool {
+	return x == 0
 }
 
 
@@ -1632,7 +1632,7 @@ func TestUnsupported(t *testing.T) {
 		what string
 		at   string // the source text where it is reported
 	}{
-		{"Float", "type float64", "Float(x float64)"},
+		{"Complex", "type complex128", "Complex(x complex128)"},
 		{"Two", "function must return exactly one value: Two", "Two(x int)"},
 		{"Elsewhere", "calling math/bits.OnesCount, as its Go source isn't available", "bits.OnesCount(x)"},
 		{"Channels", "channels", "make(chan int"},

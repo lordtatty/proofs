@@ -171,3 +171,36 @@ func TestDiscountedPriceIsNeverNegative(t *testing.T) {
 			prove.ForAll(t, func(price uint8) bool { return rule(bugs.DiscountedFixed, price) })
 		})
 }
+
+func TestNoPenniesAreLost(t *testing.T) {
+	rule := func(f func(float64) int, pence uint8) bool { return f(float64(pence)/100) == int(pence) }
+	proves(t, "counterexample: pence = 29",
+		func(t testing.TB) {
+			prove.ForAll(t, func(pence uint8) bool { return rule(bugs.Pence, pence) })
+		},
+		func(t testing.TB) {
+			prove.ForAll(t, func(pence uint8) bool { return rule(bugs.PenceFixed, pence) })
+		})
+}
+
+func TestNothingHasChangedByItself(t *testing.T) {
+	rule := func(f func(before, after float64) bool, x float64) bool { return !f(x, x) }
+	proves(t, "counterexample: x = NaN",
+		func(t testing.TB) {
+			prove.ForAll(t, func(x float64) bool { return rule(bugs.HasChanged, x) })
+		},
+		func(t testing.TB) {
+			prove.ForAll(t, func(x float64) bool { return rule(bugs.HasChangedFixed, x) })
+		})
+}
+
+func TestEveryMinuteCounts(t *testing.T) {
+	rule := func(f func(uint16) float64, minutes uint16) bool { return minutes == 0 || f(minutes) > 0 }
+	proves(t, "counterexample: minutes = 1",
+		func(t testing.TB) {
+			prove.ForAll(t, func(minutes uint16) bool { return rule(bugs.Hours, minutes) })
+		},
+		func(t testing.TB) {
+			prove.ForAll(t, func(minutes uint16) bool { return rule(bugs.HoursFixed, minutes) })
+		})
+}

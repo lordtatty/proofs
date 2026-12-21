@@ -5,7 +5,6 @@ import (
 	"slices"
 	"sort"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 
@@ -23,17 +22,6 @@ var gaps = map[string]struct {
 	why   string
 	prove func(testing.TB)
 }{
-	"prices as floats lose a penny": {"type float64", func(t testing.TB) {
-		prove.ForAll(t, func(pence uint16) bool { return int(float64(pence)/100*100) == int(pence) })
-	}},
-	"not a number isn't equal to itself": {"parameter 1 is float64", func(t testing.TB) {
-		prove.ForAll(t, func(x float64) bool { same := x; return x == same })
-	}},
-	"hours lose minutes": {"type float64", func(t testing.TB) {
-		prove.ForAll(t, func(minutes uint8) bool {
-			return int((time.Duration(minutes) * time.Minute).Hours()) == int(minutes)/60+1
-		})
-	}},
 	"formatted keys clash": {"type unsafe.Pointer", func(t testing.TB) {
 		prove.ForAll(t, func(a, b, c, d string) bool {
 			return a == c || fmt.Sprintf("%s-%s", a, b) != fmt.Sprintf("%s-%s", c, d)

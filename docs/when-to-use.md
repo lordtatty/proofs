@@ -95,9 +95,15 @@ It covers every input, including ones the old function got wrong.
 If code isn't supported, the test fails with `cannot prove` and the reason.
 It never passes without a proof.
 
-- **Supported:** integers, bools, strings, structs, pointers, arrays, slices,
-  maps, methods, generic functions, closures, functions as values, `defer` and `recover`. Go loops over a map in any order, and a
-  proof covers every order.
+- **Supported:** integers, floats, bools, strings, structs, pointers, arrays,
+  slices, maps, methods, generic functions, closures, functions as values,
+  `defer` and `recover`. Go loops over a map in any order, and a proof covers
+  every order.
+- **Floats** round exactly as in Go. They include NaN and the infinities, so
+  most rules need `prove.Given(x >= 0 && x <= 1e6)` or similar to leave those
+  out. Floats can't be in the keys of a map. On processors that can work out
+  `x*y + z` with a single rounding, such as arm64, proofs that do that sum
+  can't pass, as Go may round either way.
 - **Partly supported:** errors and other interfaces. You can compare them, call
   their methods, and use type assertions and type switches. `errors.New`,
   `fmt.Errorf`, `errors.Is`, `errors.As` and `errors.Join` work, but reading
@@ -112,17 +118,22 @@ It never passes without a proof.
   to, such as the elements of a slice. If any code might change one, a proof
   that reads it can't pass. Nor can it if the first value isn't certain, such
   as one that depends on map order.
-- **Not supported:** floats, channels and goroutines, and `defer` or `recover`
+- **Not supported:** complex numbers, channels and goroutines, and `defer` or `recover`
   inside a range over a function.
 - **Calls to other packages** are followed, including into the standard
   library and other modules, but only work if everything they use is
   supported. `math/bits`, `cmp`, `maps`, `slices` (including sorting short
   lists), `strings` (including `strings.Builder`), `strconv`'s functions for
-  integers, `unicode` and `unicode/utf8` mostly are. `fmt.Sprintf` and
-  `sort.Slice` aren't yet. Changing the case of text that isn't plain ASCII
-  is slow, so keep `MaxLength` at 1 or 2 there. Leaving your module adds about a second to a package's tests.
+  integers, `unicode` and `unicode/utf8` mostly are. So are the simpler
+  functions in `math`, such as `Abs`, `Floor`, `Round`, `Sqrt`, `Max` and
+  `IsNaN`. `fmt.Sprintf`, `sort.Slice`, `math.Exp`, `math.Log` and
+  `math.Hypot` aren't yet. Changing the case of text that isn't plain ASCII is
+  slow, so keep `MaxLength` at 1 or 2 there. Leaving your module adds about a
+  second to a package's tests.
 - **Can be slow:** rules that mix several multiplications or divisions, long
-  slices, and some recursion. A merge sort, or a greatest common divisor or
+  slices, and some recursion. With floats, two multiplications of unknown
+  numbers can be too many. Making them from small integers helps, as in
+  `float64(pence) / 100` where `pence` is a `uint8` or `uint16`. A merge sort, or a greatest common divisor or
   Collatz function on any `int`, usually fails with "cannot prove: gave up
   after 60 s" (`prove.Timeout` changes how long it tries). Limit the inputs
   tightly with `prove.Given` (numbers below 32, say) or `prove.MaxLength`.

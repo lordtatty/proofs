@@ -72,6 +72,7 @@ project or Google.
 | `internal/verdict` | Decides what the formula says: proved, a counterexample, or why not |
 | `internal/symex` | Steps through Go code (in SSA form) and builds a formula |
 | `internal/term` | Formulas over booleans and fixed-width integers |
+| `internal/float` | Floating-point arithmetic, built from those formulas |
 | `internal/solve` | Turns formulas into logic circuits for the SAT solver |
 | `internal/sat` | An in-house SAT solver |
 | `internal/prooftest` | Lets tests expect a proof to fail |

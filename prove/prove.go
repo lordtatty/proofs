@@ -39,10 +39,10 @@
 //
 // To prove that a rewritten function still does what the old one did, use Same.
 //
-// Only part of Go can be proved so far: integers, bools, strings, structs,
-// arrays, slices, maps, pointers and interfaces, and functions built from
-// these, in any package.
-// Anything else (floats, channels, goroutines, ...) fails the test with "cannot
+// Only part of Go can be proved so far: integers, floats, bools, strings,
+// structs, arrays, slices, maps, pointers and interfaces, and functions built
+// from these, in any package.
+// Anything else (channels, goroutines, ...) fails the test with "cannot
 // prove" and the reason, rather than passing without a proof.
 package prove
 
@@ -164,7 +164,7 @@ func configured(opts []Option) config {
 
 // limits returns the limits on a proof that starts now.
 func (c config) limits() symex.Options {
-	return symex.Options{MaxIterations: c.maxIterations, MaxLength: c.maxLength, Deadline: time.Now().Add(c.timeout)}
+	return symex.Options{MaxIterations: c.maxIterations, MaxLength: c.maxLength, Deadline: time.Now().Add(c.timeout), MayFuse: mayFuse}
 }
 
 // shortPath returns path relative to dir if that is shorter, as the go
@@ -266,6 +266,7 @@ func unsupportedInput(typ reflect.Type) string {
 	case reflect.Bool,
 		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64,
 		reflect.String:
 		return ""
 	case reflect.Struct:
@@ -293,5 +294,5 @@ func unsupportedInput(typ reflect.Type) string {
 		}
 		return ""
 	}
-	return "; only integers, bools, strings, and structs, arrays, slices and maps of them are supported"
+	return "; only integers, floats, bools, strings, and structs, arrays, slices and maps of them are supported"
 }

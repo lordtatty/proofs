@@ -276,6 +276,7 @@ func (in *inputs) each(length *term.Term, make func(i int)) {
 
 // mapping returns an unknown map.
 func (in *inputs) mapping(name string, typ *types.Map, pos token.Pos) (*pointerVal, Input) {
+	refuseFloatKeys(in.fn, typ.Key(), pos)
 	obj := &object{name: name}
 	desc := Input{Name: name, Len: in.length(obj, "map", "entries", pos)}
 	m := &mapVal{size: desc.Len}
@@ -442,6 +443,9 @@ func (ex *exec) equal(n *node, pos token.Pos, typ types.Type, a, b value) *term.
 	case *types.Basic:
 		if isString(u) {
 			return ex.sameBytes(n, a.(*sliceVal), b.(*sliceVal), pos)
+		}
+		if f, ok := formatOf(u); ok {
+			return f.Eq(a.(*term.Term), b.(*term.Term))
 		}
 	}
 	return term.Eq(a.(*term.Term), b.(*term.Term))

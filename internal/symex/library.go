@@ -7,6 +7,7 @@ import (
 
 	"golang.org/x/tools/go/ssa"
 
+	"github.com/lordtatty/proofs/internal/float"
 	"github.com/lordtatty/proofs/internal/term"
 )
 
@@ -46,6 +47,24 @@ func (ex *exec) modelled(n *node, in ssa.CallInstruction, callee *ssa.Function, 
 		ex.panicAt(n, b.isNil, in.Pos(), "nil pointer dereference")
 		built := n.mem.load(b.field(builderBuf)).(*sliceVal)
 		return newString(ex.elements(n, built, byteType, in.Pos()), built.len), true
+	case "math.Float64bits":
+		return ex.floatBits(n, float.Float64, args[0].(*term.Term), in.Pos()), true
+	case "math.Float32bits":
+		return ex.floatBits(n, float.Float32, args[0].(*term.Term), in.Pos()), true
+	case "math.Float64frombits", "math.Float32frombits":
+		return args[0], true
+	case "math.Abs":
+		return float.Float64.Abs(args[0].(*term.Term)), true
+	case "math.Floor":
+		return float.Float64.Floor(args[0].(*term.Term)), true
+	case "math.Ceil":
+		return float.Float64.Ceil(args[0].(*term.Term)), true
+	case "math.Trunc":
+		return float.Float64.Trunc(args[0].(*term.Term)), true
+	case "math.Sqrt":
+		return float.Float64.Sqrt(args[0].(*term.Term)), true
+	case "math.Max", "math.Min":
+		return extremeOf(callee.Name() == "Min", args[0].(*term.Term), args[1].(*term.Term)), true
 	case "errors.New":
 		return newError(&errorVal{text: args[0].(*sliceVal)}), true
 	case "fmt.Errorf":

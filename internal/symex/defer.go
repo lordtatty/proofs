@@ -109,7 +109,7 @@ func (ex *exec) callDeferred(n *node, d deferredCall, panicking *term.Term, with
 	}
 	switch arg := d.in.Call.Args; b.Name() {
 	case "delete":
-		if !holdsInterface(arg[1].Type()) {
+		if !compares(arg[1].Type(), types.IsInterface) {
 			ex.deleteEntry(n, d.args[0].(*pointerVal), d.args[1], mapType(arg[0].Type()), d.in.Pos())
 			return goesOn
 		}

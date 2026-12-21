@@ -214,8 +214,13 @@ func (ex *exec) clear(n *node, s *sliceVal, elem types.Type, pos token.Pos) {
 // extreme handles min(...), if least holds, and otherwise max(...).
 func (ex *exec) extreme(n *node, in *ssa.Call, least bool) value {
 	best := ex.value(n, in.Call.Args[0])
+	f, float := formatOf(in.Type())
 	for _, arg := range in.Call.Args[1:] {
 		v := ex.value(n, arg)
+		if float {
+			best = pick(least, f.Min, f.Max)(best.(*term.Term), v.(*term.Term))
+			continue
+		}
 		if least {
 			best = ite(ex.less(n, in, v, best), v, best)
 		} else {

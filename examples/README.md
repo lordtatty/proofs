@@ -67,7 +67,7 @@ rules.
   own rules, or to limit one parameter and not the others.
 - Two slice parameters never share memory.
 - `prove.Same(t, f, g)` proves that two functions return the same results for
-  every input. They must have the same type, and return integers, bools,
+  every input. They must have the same type, and return numbers, bools,
   strings, or structs or arrays of these.
 - Go doesn't promise how much spare capacity `append` leaves, so a property
   that relies on it fails with `cannot prove`.
