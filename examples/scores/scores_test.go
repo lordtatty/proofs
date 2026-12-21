@@ -19,7 +19,7 @@ func TestBestIsOneOfTheScoresAndNoneIsHigher(t *testing.T) {
 
 func TestAtLeastKeepsExactlyTheScoresOfMinOrMore(t *testing.T) {
 	proof.ForAll(t, func(all []int, min, score int) bool {
-		proof.Given(len(all) <= 3)
+		proof.Given(len(all) <= 8)
 
 		kept := scores.Contains(scores.AtLeast(all, min), score)
 		return kept == (score >= min && scores.Contains(all, score))
@@ -28,7 +28,7 @@ func TestAtLeastKeepsExactlyTheScoresOfMinOrMore(t *testing.T) {
 
 func TestReverseSwapsEndsAroundTheMiddle(t *testing.T) {
 	proof.ForAll(t, func(all []int, i int) bool {
-		proof.Given(len(all) <= 6)
+		proof.Given(len(all) <= 8)
 		proof.Given(i >= 0 && i < len(all))
 
 		before := all[i]

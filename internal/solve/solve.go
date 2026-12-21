@@ -15,6 +15,7 @@ package solve
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/lordtatty/go-proof/internal/sat"
 	"github.com/lordtatty/go-proof/internal/term"
@@ -63,6 +64,16 @@ type blaster struct {
 	terms map[*term.Term][]sat.Lit // circuits already built, so shared terms are built once
 	vars  map[string][]sat.Lit     // the bits of each named variable
 	sorts map[string]term.Sort
+	gates map[gate]sat.Lit    // the output of each gate already built, so equal gates are built once
+	divs  map[string]division // likewise for divisions, by their inputs
+}
+
+type division struct{ q, r []sat.Lit }
+
+// gate is a logic gate and its inputs. Unused inputs are 0.
+type gate struct {
+	op      string
+	x, y, z sat.Lit
 }
 
 func newBlaster() *blaster {
@@ -71,6 +82,8 @@ func newBlaster() *blaster {
 		terms: map[*term.Term][]sat.Lit{},
 		vars:  map[string][]sat.Lit{},
 		sorts: map[string]term.Sort{},
+		gates: map[gate]sat.Lit{},
+		divs:  map[string]division{},
 	}
 	b.high = b.s.NewVar().Pos()
 	b.s.AddClause(b.high)
@@ -97,6 +110,11 @@ func (b *blaster) build(t *term.Term) []sat.Lit {
 		return b.variable(t)
 	case term.KindConst:
 		return b.constant(t)
+	case term.KindEq, term.KindUlt, term.KindSlt:
+		x, y := t.Args()[0], t.Args()[1]
+		if len(choices(x))*len(choices(y)) <= maxComparisons {
+			return []sat.Lit{b.compared(t.Kind(), x, y, map[[2]*term.Term]sat.Lit{})}
+		}
 	}
 
 	args := make([][]sat.Lit, len(t.Args()))
@@ -164,6 +182,57 @@ func (b *blaster) build(t *term.Term) []sat.Lit {
 	panic(fmt.Sprintf("solve: unsupported term kind %v", t.Kind()))
 }
 
+// maxComparisons limits how many comparisons one is split into.
+const maxComparisons = 256
+
+// choices returns the values t may take: itself, or if it is an ite, those
+// of its branches.
+func choices(t *term.Term) map[*term.Term]bool {
+	found, seen := map[*term.Term]bool{}, map[*term.Term]bool{}
+	var visit func(t *term.Term)
+	visit = func(t *term.Term) {
+		if seen[t] {
+			return
+		}
+		seen[t] = true
+		if t.Kind() != term.KindIte {
+			found[t] = true
+			return
+		}
+		visit(t.Args()[1])
+		visit(t.Args()[2])
+	}
+	visit(t)
+	return found
+}
+
+// compared compares x and y by comparing each value x may take with each
+// that y may. Those the code has compared itself are then the same gates,
+// rather than something for the solver to work out.
+func (b *blaster) compared(k term.Kind, x, y *term.Term, done map[[2]*term.Term]sat.Lit) sat.Lit {
+	key := [2]*term.Term{x, y}
+	if l, ok := done[key]; ok {
+		return l
+	}
+	var l sat.Lit
+	switch {
+	case x.Kind() == term.KindIte:
+		c := b.blast(x.Args()[0])[0]
+		l = b.mux(c, b.compared(k, x.Args()[1], y, done), b.compared(k, x.Args()[2], y, done))
+	case y.Kind() == term.KindIte:
+		c := b.blast(y.Args()[0])[0]
+		l = b.mux(c, b.compared(k, x, y.Args()[1], done), b.compared(k, x, y.Args()[2], done))
+	case k == term.KindEq:
+		l = b.equal(b.blast(x), b.blast(y))
+	case k == term.KindUlt:
+		l = b.ult(b.blast(x), b.blast(y))
+	default:
+		l = b.slt(b.blast(x), b.blast(y))
+	}
+	done[key] = l
+	return l
+}
+
 func (b *blaster) variable(t *term.Term) []sat.Lit {
 	if s, ok := b.sorts[t.Name()]; ok {
 		if s != t.Sort() {
@@ -171,13 +240,18 @@ func (b *blaster) variable(t *term.Term) []sat.Lit {
 		}
 		return b.vars[t.Name()]
 	}
-	n := max(t.Sort().Width(), 1) // a boolean is one bit
+	bits := b.unknown(max(t.Sort().Width(), 1)) // a boolean is one bit
+	b.vars[t.Name()] = bits
+	b.sorts[t.Name()] = t.Sort()
+	return bits
+}
+
+// unknown returns n new bits, for the solver to pick values for.
+func (b *blaster) unknown(n int) []sat.Lit {
 	bits := make([]sat.Lit, n)
 	for i := range bits {
 		bits[i] = b.s.NewVar().Pos()
 	}
-	b.vars[t.Name()] = bits
-	b.sorts[t.Name()] = t.Sort()
 	return bits
 }
 
@@ -258,7 +332,13 @@ func (b *blaster) slt(x, y []sat.Lit) sat.Lit {
 // mul is long multiplication in binary: for each bit of y that is set, add
 // x shifted left by that bit's position. Bits past the width are dropped,
 // which is exactly Go's wrapping multiply.
+//
+// The operands are put in a fixed order, so that x*y and y*x are the same
+// circuit, with the one that has more known bits as y, to leave fewer adds.
 func (b *blaster) mul(x, y []sat.Lit) []sat.Lit {
+	if b.constants(x) > b.constants(y) || b.constants(x) == b.constants(y) && slices.Compare(x, y) > 0 {
+		x, y = y, x
+	}
 	n := len(x)
 	acc := b.zeros(n)
 	for i := 0; i < n; i++ {
@@ -271,22 +351,39 @@ func (b *blaster) mul(x, y []sat.Lit) []sat.Lit {
 	return acc
 }
 
-// udivrem is long division in binary, as done by hand: bring down one bit
-// of x at a time, and whenever the running remainder is at least y,
-// subtract y and write a 1 in the quotient. Dividing by zero gives a
-// quotient of all ones and a remainder of x, matching term.Eval.
-func (b *blaster) udivrem(x, y []sat.Lit) (q, r []sat.Lit) {
-	n := len(x)
-	yWide := append(append([]sat.Lit(nil), y...), b.low()) // one spare bit for the shifted remainder
-	rem := b.zeros(n + 1)
-	q = make([]sat.Lit, n)
-	for i := n - 1; i >= 0; i-- {
-		rem = append([]sat.Lit{x[i]}, rem[:n]...) // rem = rem<<1 | x[i]
-		diff, noBorrow := b.add(rem, invert(yWide), b.high)
-		q[i] = noBorrow // rem >= y
-		rem = b.ite(noBorrow, diff, rem)
+// constants counts the bits of x whose value is known.
+func (b *blaster) constants(x []sat.Lit) int {
+	n := 0
+	for _, l := range x {
+		if l == b.high || l == b.low() {
+			n++
+		}
 	}
-	return q, rem[:n]
+	return n
+}
+
+// udivrem says what the answers must satisfy, rather than working them out:
+// the quotient and remainder are the only q and r with q*y + r == x and
+// r < y. The sum is done at twice the width, where it can't overflow.
+// Dividing by zero gives a quotient of all ones and a remainder of x,
+// matching term.Eval.
+func (b *blaster) udivrem(x, y []sat.Lit) (q, r []sat.Lit) {
+	key := fmt.Sprint(x, y)
+	if d, ok := b.divs[key]; ok {
+		return d.q, d.r
+	}
+	n := len(x)
+	q, r = b.unknown(n), b.unknown(n)
+	b.divs[key] = division{q, r}
+
+	wide := func(bits []sat.Lit) []sat.Lit { return b.extend(bits, 2*n, b.low()) }
+	sum, _ := b.add(b.mul(wide(q), wide(y)), wide(r), b.low())
+	divided := b.and(b.equal(sum, wide(x)), b.ult(r, y))
+	// These already follow, but are slow for the solver to work out.
+	divided = b.and(divided, b.and(b.ult(x, q).Not(), b.ult(x, r).Not()))
+	byZero := b.and(b.equal(q, invert(b.zeros(n))), b.equal(r, x))
+	b.s.AddClause(b.mux(b.equal(y, b.zeros(n)), byZero, divided))
+	return q, r
 }
 
 // sdivrem divides the magnitudes, then fixes the signs as Go does: the
@@ -300,6 +397,9 @@ func (b *blaster) sdivrem(x, y []sat.Lit) (q, r []sat.Lit) {
 	uq, ur := b.udivrem(absX, absY)
 	q = b.ite(b.xor(xNeg, yNeg), b.negate(uq), uq)
 	r = b.ite(xNeg, b.negate(ur), ur)
+	// This already follows, but is slow for the solver to work out.
+	sum, _ := b.add(b.mul(q, y), r, b.low())
+	b.s.AddClause(b.equal(y, b.zeros(len(y))), b.equal(sum, x))
 	return q, r
 }
 
@@ -369,6 +469,17 @@ func invert(x []sat.Lit) []sat.Lit {
 // repeated inputs, where the answer is known without a new variable; that
 // keeps circuits for things like "x < 0" small.
 
+// gate returns the output of a gate, and whether it was built before. If
+// not, the caller must tie the output to the inputs.
+func (b *blaster) gate(op string, x, y, z sat.Lit) (out sat.Lit, built bool) {
+	g := gate{op, x, y, z}
+	if out, built = b.gates[g]; !built {
+		out = b.s.NewVar().Pos()
+		b.gates[g] = out
+	}
+	return out, built
+}
+
 // and returns a literal that is true exactly when x and y are both true.
 func (b *blaster) and(x, y sat.Lit) sat.Lit {
 	switch {
@@ -379,7 +490,10 @@ func (b *blaster) and(x, y sat.Lit) sat.Lit {
 	case y == b.high || x == y:
 		return x
 	}
-	g := b.s.NewVar().Pos()
+	g, built := b.gate("and", min(x, y), max(x, y), 0)
+	if built {
+		return g
+	}
 	b.s.AddClause(g.Not(), x)          // g implies x
 	b.s.AddClause(g.Not(), y)          // g implies y
 	b.s.AddClause(g, x.Not(), y.Not()) // x and y imply g
@@ -406,8 +520,15 @@ func (b *blaster) xor(x, y sat.Lit) sat.Lit {
 		return b.low()
 	case x == y.Not():
 		return b.high
+	case x.IsNeg():
+		return b.xor(x.Not(), y).Not()
+	case y.IsNeg():
+		return b.xor(x, y.Not()).Not()
 	}
-	g := b.s.NewVar().Pos()
+	g, built := b.gate("xor", min(x, y), max(x, y), 0)
+	if built {
+		return g
+	}
 	b.s.AddClause(g.Not(), x, y)
 	b.s.AddClause(g.Not(), x.Not(), y.Not())
 	b.s.AddClause(g, x.Not(), y)
@@ -422,8 +543,21 @@ func (b *blaster) mux(c, x, y sat.Lit) sat.Lit {
 		return x
 	case c == b.low():
 		return y
+	case x == b.high:
+		return b.or(c, y)
+	case x == b.low():
+		return b.and(c.Not(), y)
+	case y == b.high:
+		return b.or(c.Not(), x)
+	case y == b.low():
+		return b.and(c, x)
+	case x == y.Not():
+		return b.xor(c, y)
 	}
-	g := b.s.NewVar().Pos()
+	g, built := b.gate("mux", c, x, y)
+	if built {
+		return g
+	}
 	b.s.AddClause(c.Not(), x.Not(), g)
 	b.s.AddClause(c.Not(), x, g.Not())
 	b.s.AddClause(c, y.Not(), g)

@@ -1,6 +1,7 @@
 package solve_test
 
 import (
+	"fmt"
 	"math"
 	"math/rand"
 	"testing"
@@ -195,5 +196,90 @@ func randomCondition(rng *rand.Rand, s term.Sort, names []string, depth int) *te
 		return term.And(term.Sle(x, y), term.Not(term.Eq(x, y)))
 	default:
 		return term.Or(term.Ule(x, y), term.Sgt(x, y))
+	}
+}
+
+// The tests below ask about 64-bit calculations that are only quick to
+// settle if the circuits are built well. Otherwise they run until the test
+// times out.
+
+func TestTheSameCalculationMadeTwiceIsEqual(t *testing.T) {
+	// given (a+b)*c, built from scratch each time
+	calculation := func() *term.Term {
+		a, b, c := term.Var("a", term.BV(64)), term.Var("b", term.BV(64)), term.Var("c", term.BV(64))
+		return term.Mul(term.Add(a, b), c)
+	}
+
+	// when looking for values where two of them differ
+	_, found := solve.Check(term.Not(term.Eq(calculation(), calculation())))
+
+	// then there are none
+	assert.False(t, found)
+}
+
+func TestMultiplyingInEitherOrderIsEqual(t *testing.T) {
+	a, b := term.Var("a", term.BV(64)), term.Var("b", term.BV(64))
+
+	_, found := solve.Check(term.Not(term.Eq(term.Mul(a, b), term.Mul(b, a))))
+
+	assert.False(t, found)
+}
+
+func TestQuotientAndRemainderMakeUpTheNumberDivided(t *testing.T) {
+	x, y := term.Var("x", term.BV(64)), term.Var("y", term.BV(64))
+	whole := term.Add(term.Mul(term.Udiv(x, y), y), term.Urem(x, y))
+
+	_, found := solve.Check(term.Not(term.Eq(y, term.Int(64, 0))), term.Not(term.Eq(whole, x)))
+
+	assert.False(t, found)
+}
+
+func TestSignedQuotientAndRemainderMakeUpTheNumberDivided(t *testing.T) {
+	x, y := term.Var("x", term.BV(64)), term.Var("y", term.BV(64))
+	whole := term.Add(term.Mul(term.Sdiv(x, y), y), term.Srem(x, y))
+
+	_, found := solve.Check(term.Not(term.Eq(y, term.Int(64, 0))), term.Not(term.Eq(whole, x)))
+
+	assert.False(t, found)
+}
+
+func TestQuotientAndRemainderAreNeverMoreThanTheNumberDivided(t *testing.T) {
+	x, y := term.Var("x", term.BV(64)), term.Var("y", term.BV(64))
+	more := term.Or(term.Ugt(term.Udiv(x, y), x), term.Ugt(term.Urem(x, y), x))
+
+	_, found := solve.Check(term.Not(term.Eq(y, term.Int(64, 0))), more)
+
+	assert.False(t, found)
+}
+
+// TestDivisionHasExactlyOneAnswer covers every pair of 4-bit numbers, and
+// the extremes at 64 bits. Division is described to the solver by a rule
+// about its answers, so the rule must allow the right one and no other.
+func TestDivisionHasExactlyOneAnswer(t *testing.T) {
+	ops := map[string]func(a, b *term.Term) *term.Term{
+		"Udiv": term.Udiv, "Urem": term.Urem, "Sdiv": term.Sdiv, "Srem": term.Srem,
+	}
+	numbers := map[int][]int64{
+		4:  {-8, -7, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7},
+		64: {math.MinInt64, -1, 0, 10},
+	}
+	for width, values := range numbers {
+		x, y := term.Var("x", term.BV(width)), term.Var("y", term.BV(width))
+		for name, op := range ops {
+			t.Run(fmt.Sprintf("%s/%d", name, width), func(t *testing.T) {
+				t.Parallel()
+				for _, a := range values {
+					for _, b := range values {
+						given := term.And(term.Eq(x, term.Int(width, a)), term.Eq(y, term.Int(width, b)))
+						right := term.Eq(op(x, y), op(term.Int(width, a), term.Int(width, b)))
+
+						_, found := solve.Check(given, right)
+						assert.True(t, found, "%d, %d can't have the right answer", a, b)
+						_, found = solve.Check(given, term.Not(right))
+						assert.False(t, found, "%d, %d can have a wrong answer", a, b)
+					}
+				}
+			})
+		}
 	}
 }
