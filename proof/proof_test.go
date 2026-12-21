@@ -888,3 +888,39 @@ func TestLoopThatAppendsIsProvedForEverySliceUpToTheDefaultLength(t *testing.T) 
 	assert.Equal(t, []string{"proved for all inputs"}, r.logs)
 	assert.Empty(t, r.errors)
 }
+
+func TestCounterexampleUsesTheNumbersNearestZero(t *testing.T) {
+	r := newRecorder(t)
+	proof.ForAll(r, func(a, b int, c uint8) bool { return a < 100 || b > -20 || c < 3 })
+	assert.Equal(t, []string{"counterexample: a = 100, b = -20, c = 3"}, r.errors)
+}
+
+func TestCounterexampleUsesTheShortestSlice(t *testing.T) {
+	r := newRecorder(t)
+	// [0 0] breaks this too, with smaller numbers.
+	proof.ForAll(r, func(xs []int) bool { return len(xs) == 0 || len(xs) == 1 && xs[0] < 100 })
+	assert.Equal(t, []string{"counterexample: xs = [100]"}, r.errors)
+}
+
+func TestCounterexampleUsesPlainLetters(t *testing.T) {
+	r := newRecorder(t)
+	proof.ForAll(r, func(s string) bool { return len(s) != 3 || s[1] != '-' })
+	assert.Equal(t, []string{`counterexample: s = "a-a"`}, r.errors)
+}
+
+func TestCounterexampleIsOnlyNegativeOrTrueWhereItMatters(t *testing.T) {
+	r := newRecorder(t)
+	proof.ForAll(r, func(a, b int8, c, d bool) bool { return a >= 0 || !c })
+	assert.Equal(t, []string{"counterexample: a = -1, b = 0, c = true, d = false"}, r.errors)
+}
+
+func TestCounterexampleIsShownEvenWhenSimplifyingItTakesTooLong(t *testing.T) {
+	// given a product that is slow to simplify, and an input nothing uses
+	r := newRecorder(t)
+	proof.ForAll(r, func(a, b, unused int) bool { return a <= 1 || b <= 1 || a*b != 7000021 })
+
+	// then the first counterexample found is reported
+	if assert.Len(t, r.errors, 1) {
+		assert.Regexp(t, `^counterexample: a = \d+, b = \d+, unused = 0$`, r.errors[0])
+	}
+}

@@ -283,3 +283,20 @@ func TestDivisionHasExactlyOneAnswer(t *testing.T) {
 		}
 	}
 }
+
+func TestSimplestPrefersEarlierPreferencesToLater(t *testing.T) {
+	// given x + y == 10
+	x, y := term.Var("x", term.BV(8)), term.Var("y", term.BV(8))
+	sum := term.Eq(term.Add(x, y), term.Int(8, 10))
+
+	// when x would best be 3, and y would best be 1 or 7
+	model, found := solve.Simplest([]*term.Term{
+		term.Eq(x, term.Int(8, 3)),
+		term.Eq(y, term.Int(8, 1)),
+		term.Eq(y, term.Int(8, 7)),
+	}, sum)
+
+	// then x gets its way, and y as far as it still can
+	require.True(t, found)
+	assert.Equal(t, term.Env{"x": 3, "y": 7}, model)
+}

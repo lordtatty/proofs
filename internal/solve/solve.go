@@ -27,6 +27,17 @@ import (
 // If such values exist it returns them and true. If not, it returns false:
 // the assertions contradict each other, for every possible value.
 func Check(assertions ...*term.Term) (term.Env, bool) {
+	return Simplest(nil, assertions...)
+}
+
+// maxSimplifyConflicts limits the work Simplest does after finding a first
+// answer. It is a fraction of a second.
+const maxSimplifyConflicts = 2000
+
+// Simplest is Check, but picks values that also make each of prefer in turn
+// true, if the assertions and the earlier ones allow it. It settles for any
+// values where finding the best would take too long.
+func Simplest(prefer []*term.Term, assertions ...*term.Term) (term.Env, bool) {
 	b := newBlaster()
 	for _, a := range assertions {
 		if !a.Sort().IsBool() {
@@ -37,6 +48,11 @@ func Check(assertions ...*term.Term) (term.Env, bool) {
 	if b.s.Solve() != sat.Satisfiable {
 		return nil, false
 	}
+	var lits []sat.Lit
+	for _, p := range prefer {
+		lits = append(lits, b.blast(p)[0])
+	}
+	b.s.Simplify(lits, maxSimplifyConflicts)
 
 	model := term.Env{}
 	for name, bits := range b.vars {

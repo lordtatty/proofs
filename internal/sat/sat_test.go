@@ -245,3 +245,87 @@ func TestLargerRandomModels(t *testing.T) {
 	}
 	assert.Greater(t, found, 10)
 }
+
+// TestSimplifyMakesEachPreferenceTrueIfEarlierOnesAllow compares with trying
+// every assignment, on random problems.
+func TestSimplifyMakesEachPreferenceTrueIfEarlierOnesAllow(t *testing.T) {
+	rng := rand.New(rand.NewSource(3))
+	const n = 8
+	for iter := range 1000 {
+		// given a problem with an answer, and some preferences
+		clauses := make([][]sat.Lit, 20)
+		for i := range clauses {
+			for range 3 {
+				clauses[i] = append(clauses[i], sat.Lit(rng.Intn(2*n)))
+			}
+		}
+		s := sat.New()
+		newVars(s, n)
+		for _, c := range clauses {
+			s.AddClause(c...)
+		}
+		if s.Solve() != sat.Satisfiable {
+			continue
+		}
+		var prefer []sat.Lit
+		for _, v := range rng.Perm(n)[:5] {
+			prefer = append(prefer, sat.Lit(2*v+rng.Intn(2)))
+		}
+
+		// when simplifying the answer
+		s.Simplify(prefer, 1000)
+
+		// then no other answer suits the preferences better
+		for _, c := range clauses {
+			require.True(t, satisfied(c, s.Value), "iteration %d: model breaks clause %v", iter, c)
+		}
+		require.Equal(t, bestFit(n, clauses, prefer), fit(prefer, s.Value), "iteration %d", iter)
+	}
+}
+
+// fit scores an assignment by which of prefer it makes true, where each
+// counts for more than all those after it.
+func fit(prefer []sat.Lit, value func(sat.Var) bool) int {
+	score := 0
+	for _, l := range prefer {
+		score *= 2
+		if satisfied([]sat.Lit{l}, value) {
+			score++
+		}
+	}
+	return score
+}
+
+func bestFit(n int, clauses [][]sat.Lit, prefer []sat.Lit) int {
+	best := 0
+	for bits := range 1 << n {
+		value := func(v sat.Var) bool { return bits&(1<<v) != 0 }
+		ok := true
+		for _, c := range clauses {
+			ok = ok && satisfied(c, value)
+		}
+		if ok {
+			best = max(best, fit(prefer, value))
+		}
+	}
+	return best
+}
+
+func TestSimplifyThatTakesTooLongKeepsTheAnswer(t *testing.T) {
+	// given an answer, and a preference that can't be met
+	s := sat.New()
+	x, y, a, b := s.NewVar(), s.NewVar(), s.NewVar(), s.NewVar()
+	clauses := [][]sat.Lit{{x.Neg(), y.Pos()}, {x.Neg(), y.Neg()}, {a.Pos(), b.Pos()}}
+	for _, c := range clauses {
+		s.AddClause(c...)
+	}
+	require.Equal(t, sat.Satisfiable, s.Solve())
+
+	// when there is no time to work around it
+	s.Simplify([]sat.Lit{x.Pos()}, 0)
+
+	// then the answer still holds
+	for _, c := range clauses {
+		assert.True(t, satisfied(c, s.Value), "answer breaks clause %v", c)
+	}
+}

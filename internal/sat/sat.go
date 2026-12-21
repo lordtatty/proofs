@@ -105,6 +105,8 @@ type Solver struct {
 	varInc   float64
 	order    varHeap
 
+	prefer []Lit // literals to decide on before any others, in order
+
 	seen []bool // scratch space for analyze
 
 	unsat bool   // a conflict at level 0 was found; no further search needed
@@ -201,11 +203,7 @@ func (s *Solver) Solve() Result {
 		budget := restartUnit * luby(restarts)
 		switch r := s.search(budget); r {
 		case Satisfiable:
-			s.model = make([]bool, len(s.assign))
-			for v, a := range s.assign {
-				s.model[v] = a == lTrue
-			}
-			s.backtrack(0)
+			s.keepModel()
 			return Satisfiable
 		case Unsatisfiable:
 			s.unsat = true
@@ -213,6 +211,31 @@ func (s *Solver) Solve() Result {
 		}
 		s.backtrack(0) // restart
 	}
+}
+
+// Simplify swaps the assignment found by the last Solve for one where each
+// of prefer in turn is true, if that is possible given the earlier ones. It
+// keeps the assignment it has if this takes more than maxConflicts.
+func (s *Solver) Simplify(prefer []Lit, maxConflicts int) {
+	if s.model == nil {
+		panic("sat: Simplify called without a satisfying assignment")
+	}
+	// Deciding on the preferences first, in order, means one is only ever
+	// false because the clauses and the earlier ones force it to be.
+	s.prefer = prefer
+	if s.search(maxConflicts) == Satisfiable {
+		s.keepModel()
+	}
+	s.prefer = nil
+	s.backtrack(0)
+}
+
+func (s *Solver) keepModel() {
+	s.model = make([]bool, len(s.assign))
+	for v, a := range s.assign {
+		s.model[v] = a == lTrue
+	}
+	s.backtrack(0)
 }
 
 // Value returns v's value in the assignment found by the last Solve.
@@ -255,15 +278,11 @@ func (s *Solver) search(maxConflicts int) Result {
 			return Unknown
 		}
 
-		v, ok := s.pickBranchVar()
+		lit, ok := s.nextDecision()
 		if !ok {
 			return Satisfiable
 		}
 		s.trailLim = append(s.trailLim, len(s.trail))
-		lit := v.Neg()
-		if s.phase[v] {
-			lit = v.Pos()
-		}
 		s.enqueue(lit, noReason)
 	}
 }
@@ -432,12 +451,23 @@ func (s *Solver) backtrack(level int) {
 	s.qhead = lim
 }
 
-func (s *Solver) pickBranchVar() (Var, bool) {
+// nextDecision returns a literal to try making true, or false if every
+// variable has a value.
+func (s *Solver) nextDecision() (Lit, bool) {
+	for _, l := range s.prefer {
+		if s.value(l) == lUndef {
+			return l, true
+		}
+	}
 	for !s.order.empty() {
 		v := s.order.removeMax()
-		if s.assign[v] == lUndef {
-			return v, true
+		if s.assign[v] != lUndef {
+			continue
 		}
+		if s.phase[v] {
+			return v.Pos(), true
+		}
+		return v.Neg(), true
 	}
 	return 0, false
 }

@@ -74,22 +74,24 @@ $ go test -tags demo ./examples/...
 --- FAIL: TestAbsIsNeverNegative
     abs_demo_test.go:16: counterexample: x = -9223372036854775808
 --- FAIL: TestPayerCanAlwaysPay
-    bank_demo_test.go:17: panics with main = {Balance:767114999 Overdraft:306758154}, savings = {Balance:688309610 Overdraft:939212288}, amount = 4611686018553217022: nil pointer dereference at bank_demo_test.go:20:52
+    bank_demo_test.go:17: panics with main = {Balance:0 Overdraft:0}, savings = {Balance:0 Overdraft:0}, amount = 1: nil pointer dereference at bank_demo_test.go:20:52
 --- FAIL: TestFourDigitNumbersWithTooFewIterations
-    digits_demo_test.go:18: cannot prove: digits.go:7:8: loop runs more than 3 times, for example with n = 3309; limit the inputs with proof.Given, or raise the limit with proof.MaxIterations
+    digits_demo_test.go:18: cannot prove: digits.go:7:8: loop runs more than 3 times, for example with n = 100; limit the inputs with proof.Given, or raise the limit with proof.MaxIterations
 --- FAIL: TestShorteningKeepsTextReadable
-    names_demo_test.go:17: counterexample: s = "\x00}р"
+    names_demo_test.go:17: counterexample: s = "aaá"
 --- FAIL: TestTotalIsPositiveForAnyPositiveOrder
-    pricing_demo_test.go:17: counterexample: qty = 2763881315066121247, unitPrice = 7863817856009454045
+    pricing_demo_test.go:17: counterexample: qty = 3458764513820540928, unitPrice = 3
 --- FAIL: TestBestIsOneOfTheScoresEvenWithNone
     scores_demo_test.go:16: panics with all = []: index out of range at scores.go:6:16
 --- FAIL: TestBestIsOneOfTheScoresHoweverMany
     scores_demo_test.go:25: cannot prove: scores_demo_test.go:25:23: slice all may have more than 4 elements; limit the length with proof.Given, or raise the limit with proof.MaxLength
 --- FAIL: TestEachResultKeepsItsOwnExtraScore
-    scores_demo_test.go:35: cannot prove: scores.go:39:15: the result depends on how much spare capacity append leaves, which Go doesn't promise, for example with all = [0 0]; copy the slice before appending to it twice
+    scores_demo_test.go:35: cannot prove: scores.go:39:15: the result depends on how much spare capacity append leaves, which Go doesn't promise, for example with all = []; copy the slice before appending to it twice
 --- FAIL: TestNobodyPaysMoreThanTheWholeBillWithoutValidation
     split_demo_test.go:17: panics with total = 0, people = 0: integer divide by zero at split.go:12:15
 ```
 
 Each counterexample is a real input. Before reporting it, `ForAll` runs the
-real property on it to confirm.
+real property on it to confirm. It looks for a simple one: short slices and
+strings, small numbers and plain letters. Where that would take too long, as
+it can with multiplication, it settles for the first one it finds.

@@ -70,28 +70,30 @@ func (v Verdict) String() string {
 // Of returns the verdict on the property prop, given its translation. It
 // runs prop to confirm any inputs that seem to break it.
 func Of(prop reflect.Value, tr *symex.Translation) Verdict {
+	prefer := preferences(prop, tr.Params)
+
 	// First: within the limits, is there an input that panics or makes the
 	// property false?
 	panics := anyOf(tr.Panics)
 	pastLimit := anyOf(tr.Limits)
 	tooLong := anyOf(tr.LongInputs)
-	model, found := solution(tr, term.Not(tooLong), term.Not(pastLimit), term.Or(panics, term.Not(tr.Result)))
+	model, found := solution(tr, prefer, term.Not(tooLong), term.Not(pastLimit), term.Or(panics, term.Not(tr.Result)))
 	if found {
 		return broken(prop, tr, model)
 	}
 
 	// Then: is there an input past the limits?
-	if model, found := solution(tr, term.Not(tooLong), pastLimit); found {
+	if model, found := solution(tr, prefer, term.Not(tooLong), pastLimit); found {
 		v := cannotProve(firing(tr.Limits, model))
 		v.Inputs = described(tr.Params, goArgs(tr, prop, model))
 		return v
 	}
-	if model, found := solution(tr, tooLong); found {
+	if model, found := solution(tr, nil, tooLong); found {
 		return cannotProve(firing(tr.LongInputs, model)) // too long to show an example
 	}
 
 	// A proof that covers no inputs at all proves nothing, so say so.
-	if _, covered := solution(tr); !covered {
+	if _, covered := solution(tr, nil); !covered {
 		return Verdict{Outcome: CannotProve, Reason: "the Given conditions can never all be true, so no input is covered"}
 	}
 	return Verdict{Outcome: Proved}
@@ -134,9 +136,10 @@ func call(prop reflect.Value, args []reflect.Value) (result bool, panicked any) 
 }
 
 // solution looks for inputs within the assumptions that make every one of
-// conds true, giving a value to every variable, relevant or not.
-func solution(tr *symex.Translation, conds ...*term.Term) (term.Env, bool) {
-	model, found := solve.Check(append(conds, tr.Assumptions)...)
+// conds true, and as many of prefer as it can. It gives a value to every
+// variable, relevant or not.
+func solution(tr *symex.Translation, prefer []*term.Term, conds ...*term.Term) (term.Env, bool) {
+	model, found := solve.Simplest(prefer, append(conds, tr.Assumptions)...)
 	if !found {
 		return nil, false
 	}
