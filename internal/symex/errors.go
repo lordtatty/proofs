@@ -18,12 +18,39 @@ import (
 var modelledError = types.NewPointer(types.NewNamed(
 	types.NewTypeName(token.NoPos, nil, "modelledError", nil), types.Typ[types.Int], nil))
 
+// inputError is the type of every error that is an input. Each is a pointer to
+// an errorVal of its own. A real one could be of any type that is an error.
+var inputError = types.NewPointer(types.NewNamed(
+	types.NewTypeName(token.NoPos, nil, "inputError", nil), types.Typ[types.Int], nil))
+
 var errorType = types.Universe.Lookup("error").Type()
 
-// errorVal is what a modelledError points at.
+// errorVal is what a modelledError or inputError points at.
 type errorVal struct {
 	text    *sliceVal       // nil if it isn't known
 	wrapped []*interfaceVal // in order; any may be nil
+
+	// For an input: when its text is too long, and whether that matters
+	// because code has read it.
+	long []Site
+	read bool
+}
+
+// isError reports whether a value of type typ, held in an interface, is an
+// error.
+func isError(typ types.Type) bool {
+	return typ == modelledError || typ == inputError || typ == runtimeError ||
+		types.Implements(typ, errorType.Underlying().(*types.Interface))
+}
+
+// kindMatters records that, where cond holds, the code does something that
+// depends on the type of an error that is an input.
+func (ex *exec) kindMatters(n *node, cond *term.Term, pos token.Pos) {
+	ex.limitAt(n, cond, Site{
+		Pos:    position(ex.fn, pos),
+		Reason: "the result depends on what kind of error an input is",
+		Remedy: "build the errors that matter in the property",
+	})
 }
 
 // newError returns an error unlike any other.
@@ -110,7 +137,7 @@ func wrappedArgs(format string) (indexes []int, ok bool) {
 	}
 }
 
-// textOf returns the text of the modelledError that p points at.
+// textOf returns the text of the modelledError or inputError that p points at.
 func (ex *exec) textOf(p *pointerVal, pos token.Pos) value {
 	var conds []*term.Term
 	var texts []value
@@ -122,6 +149,7 @@ func (ex *exec) textOf(p *pointerVal, pos token.Pos) value {
 		if e.text == nil {
 			unsupported(ex.fn, pos, "the text of an error from fmt.Errorf or errors.Join")
 		}
+		e.read = true
 		conds, texts = append(conds, tg.when), append(texts, e.text)
 	}
 	return firstWhere(conds, texts)
@@ -133,6 +161,13 @@ func (ex *exec) errorIs(n *node, in ssa.CallInstruction, err, target *interfaceV
 	start := n.when(term.Not(target.isNil))
 	found := ex.firstError(start, in, err, 0, func(path *node, h held) *term.Term {
 		same := term.False()
+		if h.typ == inputError {
+			ex.kindMatters(path, term.True(), in.Pos())
+			return same
+		}
+		if input, ok := target.of(inputError); ok {
+			ex.kindMatters(path, input.when, in.Pos())
+		}
 		if _, ok := target.of(runtimeError); ok && h.typ == runtimeError {
 			unsupported(ex.fn, in.Pos(), "comparing runtime errors")
 		}
@@ -172,6 +207,7 @@ func (ex *exec) errorAs(n *node, in ssa.CallInstruction, err, target *interfaceV
 func (ex *exec) assignedTo(n *node, in ssa.CallInstruction, err *interfaceVal, target *pointerVal, typ types.Type) *term.Term {
 	return ex.firstError(n, in, err, 0, func(path *node, h held) *term.Term {
 		ex.refuseRuntimeType(holding(h.typ, h.val), typ, in.Pos())
+		ex.askedFor(path, holding(h.typ, h.val), typ, in.Pos())
 		if types.IsInterface(typ) && ex.implements(h.typ, typ, in.Pos()) {
 			path.mem.store(target, holding(h.typ, h.val))
 			return term.True()
@@ -259,7 +295,7 @@ func (ex *exec) unwrapped(n *node, in ssa.CallInstruction, h held) []*interfaceV
 // methodLike returns typ's method called name if it has these parameters and
 // this result, or nil.
 func (ex *exec) methodLike(typ types.Type, name string, params []types.Type, result types.Type) *ssa.Function {
-	if typ == modelledError {
+	if typ == modelledError || typ == inputError {
 		return nil
 	}
 	sel := ex.fn.Prog.MethodSets.MethodSet(typ).Lookup(nil, name)

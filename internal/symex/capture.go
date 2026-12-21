@@ -2,13 +2,14 @@ package symex
 
 import (
 	"go/token"
+	"slices"
 
 	"golang.org/x/tools/go/ssa"
 )
 
 // captures works out what a property uses from the functions around it. Those
 // aren't followed, so it only accepts variables that are sure to hold the same
-// value whenever the property runs.
+// value, or a row of the same table, whenever the property runs.
 type captures struct {
 	ex   *exec
 	mem  memory
@@ -57,35 +58,83 @@ func (c *captures) closure(fn *ssa.Function) closure {
 // variable returns a pointer to the variable that fn's free variable i is.
 func (c *captures) variable(fn *ssa.Function, i int) value {
 	name := fn.FreeVars[i].Name()
-	made := makerOf(fn)
-	for {
-		outer, ok := made.Bindings[i].(*ssa.FreeVar)
-		if !ok {
-			break
-		}
-		fn = outer.Parent()
-		for k, v := range fn.FreeVars {
-			if v == outer {
-				i = k
-			}
-		}
-		made = makerOf(fn)
-	}
-	addr, ok := made.Bindings[i].(*ssa.Alloc)
-	if !ok {
-		c.giveUp(name)
-	}
+	addr := c.declared(fn.FreeVars[i], name)
 	if obj, ok := c.seen[addr]; ok {
 		return pointerTo(obj)
 	}
-	set := onlyStore(addr)
-	if set == nil || !comesBefore(set, c.made[addr.Parent()]) {
-		c.giveUp(name)
-	}
 	obj := &object{name: name}
 	c.seen[addr] = obj // first, as a function may use the variable it is in
-	c.mem[obj] = c.value(set.Val, name)
+	c.mem[obj] = c.held(addr, c.made[addr.Parent()], name)
 	return pointerTo(obj)
+}
+
+// declared returns where the variable that free is gets declared, in a function
+// around the property.
+func (c *captures) declared(free *ssa.FreeVar, name string) *ssa.Alloc {
+	bound := makerOf(free.Parent()).Bindings[slices.Index(free.Parent().FreeVars, free)]
+	switch bound := bound.(type) {
+	case *ssa.FreeVar:
+		return c.declared(bound, name)
+	case *ssa.Alloc:
+		return bound
+	}
+	c.giveUp(name)
+	return nil
+}
+
+// held returns what the variable at addr, which is only set once, holds when
+// user runs.
+func (c *captures) held(addr *ssa.Alloc, user ssa.Instruction, name string) value {
+	return c.value(c.source(addr, user, name), name)
+}
+
+// source is held, but returns where the value comes from.
+func (c *captures) source(addr *ssa.Alloc, user ssa.Instruction, name string) ssa.Value {
+	set := onlyStore(addr)
+	if set == nil || !comesBefore(set, user) {
+		c.giveUp(name)
+	}
+	if set.Block() != addr.Block() && inLoop(set.Block()) { // it may hold what an earlier round set
+		c.giveUp(name)
+	}
+	return set.Val
+}
+
+// inLoop reports whether b can run more than once in a call.
+func inLoop(b *ssa.BasicBlock) bool {
+	seen := map[*ssa.BasicBlock]bool{}
+	next := slices.Clone(b.Succs)
+	for len(next) > 0 {
+		at := next[len(next)-1]
+		next = next[:len(next)-1]
+		if at == b {
+			return true
+		}
+		if !seen[at] {
+			seen[at] = true
+			next = append(next, at.Succs...)
+		}
+	}
+	return false
+}
+
+// loaded returns what load, a use of a variable in a function around the
+// property, reads from addr.
+func (c *captures) loaded(addr ssa.Value, load ssa.Instruction, name string) value {
+	switch addr := addr.(type) {
+	case *ssa.Alloc:
+		return c.held(addr, load, name)
+	case *ssa.FreeVar:
+		outer := c.declared(addr, name)
+		return c.held(outer, c.made[outer.Parent()], name)
+	case *ssa.FieldAddr:
+		return c.loaded(addr.X, load, name).(*compositeVal).parts[addr.Field]
+	case *ssa.IndexAddr:
+		tb := c.tableAt(place{addr.X, addr.Index}, name)
+		return tb.at(tb.vals)
+	}
+	c.giveUp(name)
+	return nil
 }
 
 func (c *captures) value(v ssa.Value, name string) value {
@@ -99,13 +148,28 @@ func (c *captures) value(v ssa.Value, name string) value {
 	case *ssa.MakeClosure:
 		made := c.closure(v.Fn.(*ssa.Function))
 		return funcOf(made.fn, made.free...)
+	case *ssa.UnOp:
+		if v.Op == token.MUL {
+			return c.loaded(v.X, v, name)
+		}
+	case *ssa.Index:
+		tb := c.tableAt(place{v.X, v.Index}, name)
+		return tb.at(tb.vals)
+	case *ssa.Extract: // from a range loop
+		if next, ok := v.Tuple.(*ssa.Next); ok && !next.IsString {
+			tb := c.tableAt(place{next.Iter.(*ssa.Range).X, next}, name)
+			if v.Index == 1 {
+				return tb.at(tb.keys)
+			}
+			return tb.at(tb.vals)
+		}
 	}
 	c.giveUp(name)
 	return nil
 }
 
 func (c *captures) giveUp(name string) {
-	unsupported(c.ex.fn, c.ex.fn.Pos(), "a property that uses "+name+" from outside it, which isn't set just once, before it, to a constant or function")
+	unsupported(c.ex.fn, c.ex.fn.Pos(), "a property that uses "+name+" from outside it, which isn't set just once, before it, to a constant, a function or a row of a table of them")
 }
 
 // onlyStore returns the only instruction that may change the variable at addr,
@@ -130,6 +194,9 @@ func onlyReads(use ssa.Instruction, addr ssa.Value) bool {
 		return true
 	case *ssa.UnOp:
 		return use.Op == token.MUL
+	case *ssa.FieldAddr, *ssa.IndexAddr:
+		part := use.(ssa.Value)
+		return !slices.ContainsFunc(*part.Referrers(), func(use ssa.Instruction) bool { return !onlyReads(use, part) })
 	case *ssa.MakeClosure:
 		for i, bound := range use.Bindings {
 			if bound != addr {

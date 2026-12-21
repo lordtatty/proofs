@@ -21,7 +21,7 @@ import (
 //   - *funcVal
 //   - *mapVal, which a map points at
 //   - *deferVal, the calls that a function has deferred
-//   - *errorVal, which only a modelledError points at
+//   - *errorVal, which only a modelledError or inputError points at
 //   - *iterator, for a range loop over a string
 //   - *mapIterator, for a range loop over a map
 //
@@ -147,6 +147,16 @@ type inputs struct {
 	long   []Site       // when a slice or string is longer than maxLength
 	assume *term.Term   // what holds for every real Go value, such as len >= 0
 	spans  *spans       // where to say how long each slice, string or map can be
+
+	pointers []inputPointer // every pointer made so far
+	errors   []*errorVal    // every error made so far
+}
+
+type inputPointer struct {
+	name   string
+	typ    types.Type
+	val    *pointerVal
+	exists *term.Term // when it is part of the input
 }
 
 // params returns a value for each of fn's parameters, and its description
@@ -187,6 +197,8 @@ func (in *inputs) value(name string, typ types.Type, pos token.Pos) (value, Inpu
 		return in.slice(name, u.Elem(), pos)
 	case *types.Map:
 		return in.mapping(name, u, pos)
+	case *types.Pointer:
+		return in.pointer(name, typ, u.Elem(), pos)
 	case *types.Array:
 		v, desc := &compositeVal{}, Input{Name: name}
 		for i := range arrayLen(in.fn, u, pos) {
@@ -198,8 +210,54 @@ func (in *inputs) value(name string, typ types.Type, pos token.Pos) (value, Inpu
 	if isString(typ) {
 		return in.text(name, pos)
 	}
+	if types.Identical(typ, errorType) {
+		return in.err(name, pos)
+	}
 	v := in.variable(name, sortOf(in.fn, typ, pos))
 	return v, Input{Name: name, Var: v}
+}
+
+// pointer returns an unknown pointer of type typ. It is nil, equal to an
+// earlier one that may point at the same variable, or the only one to a
+// variable of its own.
+func (in *inputs) pointer(name string, typ, elem types.Type, pos token.Pos) (*pointerVal, Input) {
+	desc := Input{Name: name, IsNil: in.variable(name+"==nil", term.Bool)}
+	exists, same := in.exists, term.False()
+	var others []inputPointer
+	for _, other := range in.pointers {
+		if mayAlias(other.typ, typ) {
+			equal := in.variable(name+"=="+other.name, term.Bool)
+			possible := term.And(term.Not(desc.IsNil), term.And(other.exists, term.Not(other.val.isNil)))
+			in.assume = term.And(in.assume, term.Implies(equal, possible))
+			in.assume = term.And(in.assume, term.Not(term.And(equal, same))) // equal to one at most
+			desc.SameAs, same = append(desc.SameAs, SameAs{When: equal, Name: other.name}), term.Or(same, equal)
+			others = append(others, other)
+		}
+	}
+
+	in.exists = term.And(exists, term.Not(term.Or(desc.IsNil, same)))
+	obj := &object{name: name}
+	inner := name
+	if _, ok := elem.Underlying().(*types.Struct); !ok {
+		inner = "*" + name // whether it is nil is another question
+	}
+	held, heldDesc := in.value(inner, elem, pos)
+	in.mem[obj], desc.Parts = held, []Input{heldDesc}
+	in.exists = exists
+
+	val := nilWhen(desc.IsNil, obj)
+	for i, other := range others {
+		val = itePointer(desc.SameAs[i].When, other.val, val)
+	}
+	in.pointers = append(in.pointers, inputPointer{name: name, typ: typ, val: val, exists: exists})
+	return val, desc
+}
+
+// mayAlias reports whether pointers of types a and b can point at the same
+// variable. Go converts between pointers to types with the same underlying type.
+func mayAlias(a, b types.Type) bool {
+	elemA, elemB := a.Underlying().(*types.Pointer).Elem(), b.Underlying().(*types.Pointer).Elem()
+	return types.IdenticalIgnoreTags(elemA.Underlying(), elemB.Underlying())
 }
 
 // slice returns an unknown slice.
@@ -225,6 +283,21 @@ func (in *inputs) text(name string, pos token.Pos) (*sliceVal, Input) {
 		array: pointerTo(array), off: term.Int(64, 0),
 		len: desc.Len, cap: desc.Len, capIsMin: term.False(),
 	}, desc
+}
+
+// err returns an unknown error, which may be nil.
+func (in *inputs) err(name string, pos token.Pos) (*interfaceVal, Input) {
+	desc := Input{Name: name, IsNil: in.variable(name+"==nil", term.Bool)}
+	exists, before := in.exists, len(in.long)
+	in.exists = term.And(exists, term.Not(desc.IsNil))
+	text, textDesc := in.text(name+".Error()", pos)
+	in.exists = exists
+	e := &errorVal{text: text, long: slices.Clone(in.long[before:])}
+	in.long = in.long[:before]
+	in.errors, desc.Parts = append(in.errors, e), []Input{textDesc}
+
+	v := holding(inputError, pointerTo(&object{name: name, fixed: e}))
+	return iteInterface(desc.IsNil, &interfaceVal{isNil: term.True()}, v), desc
 }
 
 // sequence returns the first maxLength elements of array, and describes it
@@ -259,6 +332,11 @@ func (in *inputs) covered() *term.Term {
 	covered := in.assume
 	for _, s := range in.long {
 		covered = term.And(covered, term.Not(s.When))
+	}
+	for _, e := range in.errors {
+		for _, s := range e.long {
+			covered = term.And(covered, term.Not(s.When))
+		}
 	}
 	return covered
 }

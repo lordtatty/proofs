@@ -121,6 +121,13 @@ func (u *uses) copyReadOnly(at ssa.Value) bool {
 			}
 		case *ssa.UnOp:
 			return holdsReference(in.Type()) && !u.readOnly(in)
+		case *ssa.MakeClosure:
+			for i, bound := range in.Bindings {
+				if bound == at && !u.copyReadOnly(in.Fn.(*ssa.Function).FreeVars[i]) {
+					return true
+				}
+			}
+			return false
 		case *ssa.FieldAddr:
 			return !u.copyReadOnly(in)
 		case *ssa.IndexAddr:

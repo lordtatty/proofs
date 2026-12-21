@@ -64,9 +64,10 @@ func setBefore(a, b *ssa.Global) bool {
 	return slices.Index(last.Block().Instrs, last) < slices.Index(first.Block().Instrs, first)
 }
 
-// settingUp returns the instructions of start, which is what a package does
-// before anything else, that give g its first value.
-func settingUp(start *ssa.Function, g *ssa.Global) []ssa.Instruction {
+// settingUp returns the instructions of start that work out made, or that change
+// it. For a package-level variable, start is what its package does before
+// anything else.
+func settingUp(start *ssa.Function, made ssa.Value) []ssa.Instruction {
 	wanted := map[ssa.Instruction]bool{}
 	var want func(instr ssa.Instruction)
 	want = func(instr ssa.Instruction) {
@@ -80,12 +81,15 @@ func settingUp(start *ssa.Function, g *ssa.Global) []ssa.Instruction {
 			}
 		}
 	}
+	if from, ok := made.(ssa.Instruction); ok {
+		want(from)
+	}
 	for again := true; again; {
 		again = false
 		for _, b := range start.Blocks {
 			for _, instr := range b.Instrs {
 				into := writesTo(instr)
-				if from, ok := into.(ssa.Instruction); !wanted[instr] && (into == g || ok && wanted[from]) {
+				if from, ok := into.(ssa.Instruction); !wanted[instr] && (into == made || ok && wanted[from]) {
 					want(instr)
 					again = true
 				}
@@ -139,36 +143,50 @@ func setElsewhere(g *ssa.Global) bool {
 // always holds the result, and whether that leads to anything else that could
 // be changed, such as the elements of a slice.
 func (t *translator) firstValue(start *ssa.Function, g *ssa.Global, steps []ssa.Instruction, what string) (obj *object, changeable bool) {
-	// This happens before, and whatever, the code that uses g.
-	first := newTranslator(t.opts)
-	first.shared, first.covered, first.setting = t.shared, term.True(), g
-	ex := &exec{t: first, fn: start, out: outcome{assume: term.True()}}
-
 	obj = &object{name: g.Name()}
 	n := &node{
 		reach: term.True(),
 		env:   env{g: pointerTo(obj)},
 		mem:   memory{obj: zeroValue(start, g.Type().(*types.Pointer).Elem(), g.Pos())},
 	}
+	t.carryOut(steps, n, g, what)
+	return obj, settled(start, g.Pos(), n.mem, n.mem[obj], what)
+}
+
+// carryOut runs steps, which work out what, in n. It gives up if they could go
+// more than one way. This happens before, and whatever, the code that uses
+// what. If that is the first value of a package-level variable, it is setting.
+func (t *translator) carryOut(steps []ssa.Instruction, n *node, setting *ssa.Global, what string) {
+	if len(steps) == 0 {
+		return
+	}
+	first := newTranslator(t.opts)
+	first.shared, first.covered, first.setting = t.shared, term.True(), setting
+	ex := &exec{t: first, fn: steps[0].Parent(), out: outcome{assume: term.True()}}
 	for _, instr := range steps {
 		n.block = instr.Block()
 		ex.instruction(n, instr)
 	}
 	if len(ex.out.panics)+len(ex.out.limits)+len(ex.out.guesses)+len(first.vars) > 0 {
-		unsupported(start, g.Pos(), what+", whose first value isn't certain")
+		unsupported(ex.fn, instrPos(steps[0]), what+", whose first value isn't certain")
 	}
-	reachableFrom(n.mem, func(v value) {
+}
+
+// settled marks every variable in mem as one that never changes. It returns
+// whether made, which fn worked out, leads to any of them.
+func settled(fn *ssa.Function, pos token.Pos, mem memory, made value, what string) (leadsToMore bool) {
+	reachableFrom(mem, func(v value) {
 		switch v := v.(type) {
 		case *pointerVal:
-			changeable = changeable || slices.ContainsFunc(v.targets, func(tg target) bool { return tg.obj.fixed == nil })
+			leadsToMore = leadsToMore || slices.ContainsFunc(v.targets, func(tg target) bool { return tg.obj.fixed == nil })
 		case *funcVal:
 			if slices.ContainsFunc(v.funcs, func(c closure) bool { return len(c.free) > 0 }) {
-				unsupported(start, g.Pos(), what+", which holds a function with variables of its own")
+				unsupported(fn, pos, what+", which holds a function with variables of its own")
 			}
 		}
-	}, n.mem[obj])
-	for o, v := range n.mem {
+	}, made)
+	for o, v := range mem {
 		o.fixed = v
 	}
-	return obj, changeable
+	return leadsToMore
 }

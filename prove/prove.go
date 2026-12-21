@@ -49,9 +49,12 @@ package prove
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,14 +68,19 @@ import (
 //
 // prop must be a function returning a bool, written as a function literal or
 // a named function. It can take any number of parameters, each an integer, a
-// bool, a string, or a struct, array, slice or map of these. Struct fields must
-// all be exported. Slices, strings and maps are covered up to a maximum length
-// (see MaxLength), and two parameters never share memory.
+// float, a bool, a string, an error, or a struct, array, slice, map or pointer
+// of these. Any unexported struct fields must be of the test's own package.
+//
+// Slices, strings and maps are covered up to a maximum length (see MaxLength),
+// and two parameters never share memory, except that two pointers may be
+// equal. An error is nil or has any text; a property that depends on more than
+// that can't be proved.
 //
 // Go visits the entries of a map in any order. A proof covers every order.
 //
 // It can use a variable of the surrounding test that is set just once, before
-// it, to a constant or a function literal.
+// it, to a constant, a function literal or a row of a table. A proof covers
+// every row of the table.
 //
 // ForAll passes silently when the property is proved (go test -v shows
 // "proved for all inputs", and any MaxLength). Otherwise it marks t as failed, with one of:
@@ -88,13 +96,13 @@ func ForAll(t testing.TB, prop any, opts ...Option) {
 	t.Helper()
 
 	fv := reflect.ValueOf(prop)
-	if err := checkSignature(fv); err != nil {
-		t.Fatalf("prove.ForAll: %v", err)
-		return
-	}
-	_, file, line, ok := runtime.Caller(1)
+	pc, file, line, ok := runtime.Caller(1)
 	if !ok {
 		t.Fatalf("prove.ForAll: cannot find the calling test")
+		return
+	}
+	if err := checkSignature(fv, packageOf(pc)); err != nil {
+		t.Fatalf("prove.ForAll: %v", err)
 		return
 	}
 	report(t, file, verdictOn(fv, configured(opts), func(f *locate.Finder) (translator, error) {
@@ -231,7 +239,21 @@ func Timeout(d time.Duration) Option {
 // it does nothing.
 func Given(cond bool) {}
 
-func checkSignature(fv reflect.Value) error {
+// packageOf returns the path of the package that has the code at pc.
+func packageOf(pc uintptr) string {
+	name := runtime.FuncForPC(pc).Name()
+	last := strings.LastIndex(name, "/") + 1
+	inLast, _, _ := strings.Cut(name[last:], ".")
+	path, err := url.PathUnescape(name[:last] + inLast) // any dots in the last part are escaped
+	if err != nil {
+		return ""
+	}
+	return path
+}
+
+// checkSignature returns why ForAll can't take fv, called from package pkg, or
+// nil if it can.
+func checkSignature(fv reflect.Value, pkg string) error {
 	if fv.Kind() != reflect.Func {
 		return fmt.Errorf("property must be a function, got %T", fv.Interface())
 	}
@@ -239,29 +261,34 @@ func checkSignature(fv reflect.Value) error {
 	if ft.NumOut() != 1 || ft.Out(0).Kind() != reflect.Bool {
 		return fmt.Errorf("property must return a single bool, got %v", ft)
 	}
-	if err := unsupportedParameter(ft); err != nil {
+	if err := unsupportedParameter(ft, pkg); err != nil {
 		return fmt.Errorf("property %w", err)
 	}
 	return nil
 }
 
 // unsupportedParameter returns why functions of type ft can't be given every
-// input, or nil if they can.
-func unsupportedParameter(ft reflect.Type) error {
+// input by a test in package pkg, or nil if they can.
+func unsupportedParameter(ft reflect.Type, pkg string) error {
 	if ft.IsVariadic() {
 		return fmt.Errorf("must not be variadic, got %v", ft)
 	}
 	for i := range ft.NumIn() {
-		if why := unsupportedInput(ft.In(i)); why != "" {
+		if why := unsupportedInput(ft.In(i), pkg); why != "" {
 			return fmt.Errorf("parameter %d is %v%s", i+1, ft.In(i), why)
 		}
 	}
 	return nil
 }
 
-// unsupportedInput says why a property can't take a parameter of type typ,
-// worded to follow the type's name, or returns "" if it can.
-func unsupportedInput(typ reflect.Type) string {
+// unsupportedInput says why a property in package pkg can't take a parameter of
+// type typ, worded to follow the type's name, or returns "" if it can. within
+// has the types that typ is a part of.
+func unsupportedInput(typ reflect.Type, pkg string, within ...reflect.Type) string {
+	if slices.Contains(within, typ) {
+		return ", which leads back to itself; take simpler parameters and build it in the property"
+	}
+	within = append(slices.Clone(within), typ)
 	switch typ.Kind() {
 	case reflect.Bool,
 		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
@@ -272,27 +299,57 @@ func unsupportedInput(typ reflect.Type) string {
 	case reflect.Struct:
 		for i := 0; i < typ.NumField(); i++ {
 			f := typ.Field(i)
-			if !f.IsExported() {
-				return fmt.Sprintf(", whose field %s is unexported; take its fields as parameters and build it in the property", f.Name)
+			if !f.IsExported() && f.PkgPath != pkg { // Given couldn't rule out values the package never makes
+				return fmt.Sprintf(", whose field %s is unexported in another package; take simpler parameters and build it in the property", f.Name)
 			}
-			if why := unsupportedInput(f.Type); why != "" {
+			if why := unsupportedInput(f.Type, pkg, within...); why != "" {
 				return fmt.Sprintf(", whose field %s is %v%s", f.Name, f.Type, why)
 			}
 		}
 		return ""
+	case reflect.Pointer:
+		if why := unsupportedInput(typ.Elem(), pkg, within...); why != "" {
+			return fmt.Sprintf(", which points at %v%s", typ.Elem(), why)
+		}
+		return ""
+	case reflect.Interface:
+		if typ == reflect.TypeFor[error]() {
+			return ""
+		}
 	case reflect.Array, reflect.Slice:
-		if why := unsupportedInput(typ.Elem()); why != "" {
+		if why := unsupportedInput(typ.Elem(), pkg, within...); why != "" {
 			return fmt.Sprintf(", whose elements are %v%s", typ.Elem(), why)
 		}
 		return ""
 	case reflect.Map:
-		if why := unsupportedInput(typ.Key()); why != "" {
+		if holdsReference(typ.Key()) {
+			return fmt.Sprintf(", whose keys are %v; keys can't hold pointers or errors", typ.Key())
+		}
+		if why := unsupportedInput(typ.Key(), pkg, within...); why != "" {
 			return fmt.Sprintf(", whose keys are %v%s", typ.Key(), why)
 		}
-		if why := unsupportedInput(typ.Elem()); why != "" {
+		if why := unsupportedInput(typ.Elem(), pkg, within...); why != "" {
 			return fmt.Sprintf(", whose values are %v%s", typ.Elem(), why)
 		}
 		return ""
 	}
-	return "; only integers, floats, bools, strings, and structs, arrays, slices and maps of them are supported"
+	return "; only integers, floats, bools, strings, errors, and structs, arrays, slices, maps and pointers of them are supported"
+}
+
+// holdsReference reports whether typ is a pointer or interface, or a struct or
+// array with one directly in it.
+func holdsReference(typ reflect.Type) bool {
+	switch typ.Kind() {
+	case reflect.Pointer, reflect.Interface:
+		return true
+	case reflect.Array:
+		return holdsReference(typ.Elem())
+	case reflect.Struct:
+		for i := range typ.NumField() {
+			if holdsReference(typ.Field(i).Type) {
+				return true
+			}
+		}
+	}
+	return false
 }

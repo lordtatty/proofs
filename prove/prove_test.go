@@ -288,26 +288,6 @@ func TestStructParameterCounterexampleShowsItsFields(t *testing.T) {
 	assert.Equal(t, []string{"counterexample: o = {Qty:3 UnitPrice:-5}"}, r.errors)
 }
 
-type sealedOrder struct {
-	Qty   int8
-	price int8
-}
-
-func TestStructParameterWithUnexportedFieldIsRejected(t *testing.T) {
-	// given a struct that ForAll cannot fill in
-	r := newRecorder(t)
-
-	// when a property takes it
-	prove.ForAll(r, func(o sealedOrder) bool {
-		return o.Qty == o.Qty+o.price-o.price
-	})
-
-	// then ForAll names the field in the way
-	assert.True(t, r.fatal)
-	assert.Equal(t, []string{"prove.ForAll: property parameter 1 is prove_test.sealedOrder, " +
-		"whose field price is unexported; take its fields as parameters and build it in the property"}, r.errors)
-}
-
 func TestEqualStructsHaveEqualFields(t *testing.T) {
 	// given two structs
 	r := newRecorder(t)

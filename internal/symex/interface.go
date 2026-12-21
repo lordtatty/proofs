@@ -61,6 +61,14 @@ func iteInterface(cond *term.Term, a, b *interfaceVal) *interfaceVal {
 // values of the same type.
 func (ex *exec) sameHeld(n *node, pos token.Pos, a, b *interfaceVal) *term.Term {
 	same := term.And(a.isNil, b.isNil)
+	for _, pair := range [][2]*interfaceVal{{a, b}, {b, a}} {
+		input, _ := pair[0].of(inputError)
+		for _, h := range pair[1].held {
+			if isError(h.typ) {
+				ex.kindMatters(n, term.And(input.when, h.when), pos)
+			}
+		}
+	}
 	for _, h := range a.held {
 		other, ok := b.of(h.typ)
 		if !ok {
@@ -82,6 +90,7 @@ func (ex *exec) sameHeld(n *node, pos token.Pos, a, b *interfaceVal) *term.Term 
 func (ex *exec) asserted(n *node, in *ssa.TypeAssert) value {
 	x := ex.value(n, in.X).(*interfaceVal)
 	ex.refuseRuntimeType(x, in.AssertedType, in.Pos())
+	ex.askedFor(n, x, in.AssertedType, in.Pos())
 	var result value
 	var ok *term.Term
 	if _, isInterface := in.AssertedType.Underlying().(*types.Interface); isInterface {
@@ -98,6 +107,19 @@ func (ex *exec) asserted(n *node, in *ssa.TypeAssert) value {
 	}
 	ex.panicAt(n, term.Not(ok), in.Pos(), "the interface doesn't hold a "+in.AssertedType.String())
 	return result
+}
+
+// askedFor records that code asks whether x holds a typ, or something with the
+// methods of the interface typ. An error that is an input might.
+func (ex *exec) askedFor(n *node, x *interfaceVal, typ types.Type, pos token.Pos) {
+	input, _ := x.of(inputError)
+	might := isError(typ)
+	if types.IsInterface(typ) {
+		might = !ex.implements(inputError, typ, pos)
+	}
+	if might {
+		ex.kindMatters(n, input.when, pos)
+	}
 }
 
 // implementing returns what x holds when that implements the interface typ,
@@ -126,7 +148,7 @@ func (ex *exec) implements(typ, target types.Type, pos token.Pos) bool {
 			}
 		}
 		return true
-	case modelledError:
+	case modelledError, inputError:
 	default:
 		return types.Implements(typ, methods)
 	}
@@ -135,7 +157,7 @@ func (ex *exec) implements(typ, target types.Type, pos token.Pos) bool {
 		hasOnlyError = hasOnlyError && m.Name() == "Error"
 		mayUnwrap = mayUnwrap && (m.Name() == "Error" || m.Name() == "Unwrap")
 	}
-	if !hasOnlyError && mayUnwrap {
+	if typ == modelledError && !hasOnlyError && mayUnwrap {
 		unsupported(ex.fn, pos, "asking whether an error has an Unwrap method; use errors.Is or errors.As")
 	}
 	return hasOnlyError
@@ -158,7 +180,7 @@ func (ex *exec) methodOf(n *node, in ssa.CallInstruction, h held, method *types.
 	if h.typ == runtimeError {
 		unsupported(ex.fn, in.Pos(), "the text of a runtime error")
 	}
-	if h.typ == modelledError { // it only has an Error method
+	if h.typ == modelledError || h.typ == inputError { // it only has an Error method
 		return ex.textOf(h.val.(*pointerVal), in.Pos())
 	}
 	sel := ex.fn.Prog.MethodSets.MethodSet(h.typ).Lookup(method.Pkg(), method.Name())

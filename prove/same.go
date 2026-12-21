@@ -9,6 +9,7 @@ import (
 
 	"github.com/lordtatty/proofs/internal/locate"
 	"github.com/lordtatty/proofs/internal/symex"
+	"github.com/lordtatty/proofs/internal/verdict"
 )
 
 // Same proves that f and g return the same results for every possible input,
@@ -29,13 +30,13 @@ func Same(t testing.TB, f, g any, opts ...Option) {
 	t.Helper()
 
 	fv, gv := reflect.ValueOf(f), reflect.ValueOf(g)
-	if err := whyNotComparable(fv, gv); err != nil {
-		t.Fatalf("prove.Same: %v", err)
-		return
-	}
-	_, file, line, ok := runtime.Caller(1)
+	pc, file, line, ok := runtime.Caller(1)
 	if !ok {
 		t.Fatalf("prove.Same: cannot find the calling test")
+		return
+	}
+	if err := whyNotComparable(fv, gv, packageOf(pc)); err != nil {
+		t.Fatalf("prove.Same: %v", err)
 		return
 	}
 	report(t, file, verdictOn(agreement(fv, gv), configured(opts), func(finder *locate.Finder) (translator, error) {
@@ -46,8 +47,9 @@ func Same(t testing.TB, f, g any, opts ...Option) {
 	}))
 }
 
-// whyNotComparable returns why Same can't take f and g, or nil if it can.
-func whyNotComparable(f, g reflect.Value) error {
+// whyNotComparable returns why Same can't take f and g, called from package
+// pkg, or nil if it can.
+func whyNotComparable(f, g reflect.Value, pkg string) error {
 	if f.Kind() != reflect.Func || g.Kind() != reflect.Func {
 		return fmt.Errorf("needs two functions, got %v and %v", typeName(f), typeName(g))
 	}
@@ -63,7 +65,7 @@ func whyNotComparable(f, g reflect.Value) error {
 			return fmt.Errorf("can't compare results of type %v; use ForAll and compare them there", out)
 		}
 	}
-	return unsupportedParameter(typ)
+	return unsupportedParameter(typ, pkg)
 }
 
 func typeName(v reflect.Value) string {
@@ -86,10 +88,10 @@ func isPlainData(typ reflect.Type) bool {
 		return true
 	case reflect.Array:
 		return isPlainData(typ.Elem())
-	case reflect.Slice, reflect.Map:
+	case reflect.Slice, reflect.Map, reflect.Pointer, reflect.Interface:
 		return false
 	}
-	return unsupportedInput(typ) == ""
+	return unsupportedInput(typ, "") == ""
 }
 
 // agreement returns the property that f and g return the same results.
@@ -101,8 +103,9 @@ func agreement(f, g reflect.Value) reflect.Value {
 	typ := reflect.FuncOf(in, []reflect.Type{reflect.TypeFor[bool]()}, false)
 	return reflect.MakeFunc(typ, func(args []reflect.Value) []reflect.Value {
 		var copied []reflect.Value
+		copies := copier{}
 		for _, arg := range args {
-			copied = append(copied, deepCopy(arg))
+			copied = append(copied, copies.of(arg))
 		}
 		first, second := f.Call(args), g.Call(copied)
 		same := true
@@ -137,27 +140,43 @@ func agree(a, b reflect.Value) bool {
 	return a.Equal(b)
 }
 
-// deepCopy returns a copy of v, an input, that shares no memory with it.
-func deepCopy(v reflect.Value) reflect.Value {
+// copier copies inputs. It has the copy of each variable that a pointer has led
+// to so far, so that equal pointers stay equal.
+type copier map[any]reflect.Value
+
+// of returns a copy of v that shares no memory with it.
+func (made copier) of(v reflect.Value) reflect.Value {
 	c := reflect.New(v.Type()).Elem()
 	c.Set(v)
 	switch v.Kind() {
 	case reflect.Struct:
 		for i := range v.NumField() {
-			c.Field(i).Set(deepCopy(v.Field(i)))
+			field := verdict.Settable(c.Field(i))
+			field.Set(made.of(field))
 		}
 	case reflect.Array, reflect.Slice:
 		if v.Kind() == reflect.Slice && !v.IsNil() {
 			c.Set(reflect.MakeSlice(v.Type(), v.Len(), v.Len()))
 		}
 		for i := range v.Len() {
-			c.Index(i).Set(deepCopy(v.Index(i)))
+			c.Index(i).Set(made.of(v.Index(i)))
 		}
+	case reflect.Pointer:
+		if v.IsNil() {
+			break
+		}
+		to, ok := made[v.UnsafePointer()]
+		if !ok {
+			to = reflect.New(v.Type().Elem())
+			to.Elem().Set(made.of(v.Elem()))
+			made[v.UnsafePointer()] = to
+		}
+		c.Set(to.Convert(v.Type())) // another pointer type with the same base type may have led to it
 	case reflect.Map:
 		if !v.IsNil() {
 			c.Set(reflect.MakeMap(v.Type()))
 			for key, val := range v.Seq2() {
-				c.SetMapIndex(key, deepCopy(val))
+				c.SetMapIndex(key, made.of(val))
 			}
 		}
 	}

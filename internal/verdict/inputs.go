@@ -1,6 +1,7 @@
 package verdict
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -15,8 +16,9 @@ import (
 // goArgs builds the arguments for prop that the solver chose.
 func goArgs(tr *symex.Translation, prop reflect.Value, model term.Env) []reflect.Value {
 	args := make([]reflect.Value, len(tr.Params))
+	b := builder{model: model, pointers: map[string]reflect.Value{}}
 	for i, p := range tr.Params {
-		args[i] = goValue(prop.Type().In(i), p, model)
+		args[i] = b.value(prop.Type().In(i), p)
 	}
 	return args
 }
@@ -24,22 +26,27 @@ func goArgs(tr *symex.Translation, prop reflect.Value, model term.Env) []reflect
 // described lists each parameter's name and value.
 func described(params []symex.Input, args []reflect.Value) string {
 	parts := make([]string, len(args))
+	s := shower{names: map[any]string{}}
 	for i, p := range params {
-		parts[i] = p.Name + " = " + shown(args[i])
+		parts[i] = p.Name + " = " + s.shown(p.Name, args[i])
 	}
 	return strings.Join(parts, ", ")
 }
 
+// shower shows values. It shows a pointer it has met before by its name, to
+// make clear that the two are equal.
+type shower struct{ names map[any]string }
+
 // shown formats v like %+v, but tells strings apart from other text, and nil
-// slices and maps from empty ones.
-func shown(v reflect.Value) string {
+// slices and maps from empty ones. name is what to call v.
+func (s shower) shown(name string, v reflect.Value) string {
 	var parts []string
 	switch v.Kind() {
 	case reflect.String:
 		return strconv.Quote(v.String())
 	case reflect.Struct:
 		for i := range v.NumField() {
-			parts = append(parts, v.Type().Field(i).Name+":"+shown(v.Field(i)))
+			parts = append(parts, v.Type().Field(i).Name+":"+s.shown(name+"."+v.Type().Field(i).Name, v.Field(i)))
 		}
 		return "{" + strings.Join(parts, " ") + "}"
 	case reflect.Slice, reflect.Array:
@@ -47,15 +54,35 @@ func shown(v reflect.Value) string {
 			return "nil"
 		}
 		for i := range v.Len() {
-			parts = append(parts, shown(v.Index(i)))
+			parts = append(parts, s.shown(fmt.Sprintf("%s[%d]", name, i), v.Index(i)))
 		}
 		return "[" + strings.Join(parts, " ") + "]"
+	case reflect.Pointer:
+		if v.IsNil() {
+			return "nil"
+		}
+		if v.Elem().Type().Size() > 0 { // others may be equal by chance
+			if known, ok := s.names[v.UnsafePointer()]; ok {
+				return known
+			}
+			s.names[v.UnsafePointer()] = name
+		}
+		if v.Elem().Kind() != reflect.Struct {
+			name = "*" + name
+		}
+		return "&" + s.shown(name, v.Elem())
+	case reflect.Interface:
+		if v.IsNil() {
+			return "nil"
+		}
+		return "errors.New(" + strconv.Quote(v.Elem().Elem().Field(0).String()) + ")"
 	case reflect.Map:
 		if v.IsNil() {
 			return "nil"
 		}
 		for key, val := range v.Seq2() {
-			parts = append(parts, shown(key)+":"+shown(val))
+			shownKey := s.shown("", key)
+			parts = append(parts, shownKey+":"+s.shown(name+"["+shownKey+"]", val))
 		}
 		slices.Sort(parts)
 		return "map[" + strings.Join(parts, " ") + "]"
@@ -63,13 +90,31 @@ func shown(v reflect.Value) string {
 	return fmt.Sprint(v)
 }
 
-// goValue builds the Go value of type typ that the solver chose for in.
-func goValue(typ reflect.Type, in symex.Input, model term.Env) reflect.Value {
+// builder builds the Go values that the solver chose.
+type builder struct {
+	model    term.Env
+	pointers map[string]reflect.Value // those built so far, by name
+}
+
+// value builds the Go value of type typ that in describes.
+func (b builder) value(typ reflect.Type, in symex.Input) reflect.Value {
+	model := b.model
 	v := reflect.New(typ).Elem()
 	switch typ.Kind() {
 	case reflect.Struct:
 		for i := range v.NumField() {
-			v.Field(i).Set(goValue(typ.Field(i).Type, in.Parts[i], model))
+			Settable(v.Field(i)).Set(b.value(typ.Field(i).Type, in.Parts[i]))
+		}
+	case reflect.Pointer:
+		if term.Eval(in.IsNil, model) == 1 {
+			break
+		}
+		v.Set(b.pointee(typ.Elem(), in))
+		b.pointers[in.Name] = v
+	case reflect.Interface: // an error
+		if term.Eval(in.IsNil, model) == 0 {
+			text := b.value(reflect.TypeFor[string](), in.Parts[0]).String()
+			v.Set(reflect.ValueOf(errors.New(text)))
 		}
 	case reflect.Array, reflect.Slice:
 		if typ.Kind() == reflect.Slice && term.Eval(in.IsNil, model) == 0 {
@@ -77,13 +122,13 @@ func goValue(typ reflect.Type, in symex.Input, model term.Env) reflect.Value {
 			v.Set(reflect.MakeSlice(typ, length, length))
 		}
 		for i := range v.Len() {
-			v.Index(i).Set(goValue(typ.Elem(), in.Parts[i], model))
+			v.Index(i).Set(b.value(typ.Elem(), in.Parts[i]))
 		}
 	case reflect.Map:
 		if term.Eval(in.IsNil, model) == 0 {
 			v.Set(reflect.MakeMap(typ))
 			for i := range int(term.Eval(in.Len, model)) {
-				v.SetMapIndex(goValue(typ.Key(), in.Keys[i], model), goValue(typ.Elem(), in.Parts[i], model))
+				v.SetMapIndex(b.value(typ.Key(), in.Keys[i]), b.value(typ.Elem(), in.Parts[i]))
 			}
 		}
 	case reflect.String:
@@ -104,4 +149,23 @@ func goValue(typ reflect.Type, in symex.Input, model term.Env) reflect.Value {
 		v.SetUint(term.Eval(in.Var, model))
 	}
 	return v
+}
+
+// Settable returns field, which must be addressable, in a form that can be set
+// even if it is unexported.
+func Settable(field reflect.Value) reflect.Value {
+	return reflect.NewAt(field.Type(), field.Addr().UnsafePointer()).Elem()
+}
+
+// pointee returns the pointer that in describes, which isn't nil, to a
+// variable of type elem.
+func (b builder) pointee(elem reflect.Type, in symex.Input) reflect.Value {
+	for _, same := range slices.Backward(in.SameAs) {
+		if term.Eval(same.When, b.model) == 1 {
+			return b.pointers[same.Name].Convert(reflect.PointerTo(elem))
+		}
+	}
+	made := reflect.New(elem)
+	made.Elem().Set(b.value(elem, in.Parts[0]))
+	return made
 }

@@ -47,13 +47,22 @@ someone loosens them later, the proof is checked again against the new
 rules.
 
 - The property is a function literal (or named function) returning `bool`.
-- Its parameters can be any integer type, `bool`, `string`, or structs,
-  arrays and slices of these. Struct fields must all be exported. The proof
-  covers every value of each, apart from those ruled out by `prove.Given`.
-- It can't take a pointer. Take the struct, and pass its address on.
+- Its parameters can be numbers, `bool`, `string`, `error`, or structs,
+  pointers, arrays, slices and maps of these. The proof covers every value of
+  each, apart from those ruled out by `prove.Given`.
+- A struct can have unexported fields only if the test is in the struct's own
+  package. Remember to rule out values that the package never makes.
+- A pointer may be nil, or the same as another that could point at the same
+  variable. It never points inside another parameter, such as at a field of a
+  struct.
+- An `error` is nil, or has any text, which stays the same. A property can't be
+  proved if it depends on more than that, such as `errors.Is(err, io.EOF)`.
 - It can use a variable of the test only if that is set once, before it, to a
-  constant or a function literal, such as a helper. Pass anything else as a
-  parameter.
+  constant, a function literal, such as a helper, or a row of a table. Pass
+  anything else as a parameter.
+- In a table-driven test, each proof covers every row of the table, as it can't
+  tell which one the test has got to. If any row breaks the rule, the proof
+  fails for all of them, and the message says which row it was.
 - A guard clause that returns `true` early means the same as `prove.Given`.
 - Loops are unrolled 16 times by default, and recursion is followed 16 deep. If some input needs more, the test
   fails with `cannot prove` and an example input. Narrow the inputs with
@@ -65,7 +74,7 @@ rules.
 - `prove.Given(len(xs) <= 5)` limits the length too, but says that longer ones
   aren't valid input, so the result doesn't mention it. Use it for the code's
   own rules, or to limit one parameter and not the others.
-- Two slice parameters never share memory.
+- Two slice or map parameters never share memory.
 - `prove.Same(t, f, g)` proves that two functions return the same results for
   every input. They must have the same type, and return numbers, bools,
   strings, or structs or arrays of these.

@@ -70,6 +70,7 @@ type Options struct {
 type Translation struct {
 	// Params describes the parameters, in order.
 	Params []Input
+	Rows   []Row // which rows of tables around the property it uses
 	// Vars holds every variable, whether or not the formulas below use it.
 	Vars []*term.Term
 	// Choices holds those of Vars that aren't part of the input, but say which
@@ -115,7 +116,17 @@ type Input struct {
 	// room for, of which the first Len are real.
 	Keys  []Input
 	Len   *term.Term // a slice's, string's or map's length
-	IsNil *term.Term // whether a slice or map is nil
+	IsNil *term.Term // whether a slice, map, pointer or error is nil
+	// SameAs is for a pointer. The last that holds says which other pointer it
+	// is equal to, if any does.
+	SameAs []SameAs
+}
+
+// SameAs is when a pointer is equal to the one called Name, which comes before
+// it in the inputs.
+type SameAs struct {
+	When *term.Term
+	Name string
 }
 
 // Site is a place in the code where something can happen, and when.
@@ -207,7 +218,7 @@ func newTranslator(opts Options) *translator {
 	if opts.MaxLength <= 0 {
 		opts.MaxLength = DefaultMaxLength
 	}
-	return &translator{opts: opts, shared: map[*ssa.Global]*object{}, spans: newSpans(), products: map[*term.Term]bool{}}
+	return &translator{opts: opts, shared: map[*ssa.Global]*object{}, spans: newSpans(), products: map[*term.Term]bool{}, tables: map[place]*table{}}
 }
 
 // inputs returns what makes the unknown values fn is called with.
@@ -217,9 +228,24 @@ func (t *translator) inputs(fn *ssa.Function) *inputs {
 
 // translation describes result, which out led to when called with in.
 func (t *translator) translation(params []Input, in *inputs, out outcome, result *term.Term, opts Options) *Translation {
+	for _, e := range in.errors {
+		for _, s := range e.long {
+			if e.read {
+				in.long = append(in.long, s)
+			} else {
+				in.assume = term.And(in.assume, term.Not(s.When)) // any text will do
+			}
+		}
+	}
+	vars := append(in.vars, t.vars...)
+	for _, r := range t.rows {
+		vars = append(vars, r.Index)
+		in.assume = term.And(in.assume, term.Ult(r.Index, term.Int(64, int64(r.Count))))
+	}
 	return &Translation{
 		Params:      params,
-		Vars:        append(in.vars, t.vars...),
+		Rows:        t.rows,
+		Vars:        vars,
 		Choices:     t.vars,
 		Result:      result,
 		Assumptions: term.And(in.assume, out.assume),
@@ -242,6 +268,8 @@ type translator struct {
 	spans    *spans                  // which numbers each term can be
 	defers   int                     // how many functions in stack use defer
 	covered  *term.Term              // which inputs a proof has to cover, before any prove.Given
+	tables   map[place]*table        // those that the property uses a row of
+	rows     []Row                   // the same, in the order they were found
 	products map[*term.Term]bool     // which floats may be a product, see mayBeProduct
 }
 

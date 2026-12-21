@@ -12,10 +12,6 @@ import (
 	"github.com/lordtatty/proofs/prove"
 )
 
-type account struct{ Balance int }
-
-type secret struct{ code int }
-
 // These have bugs that prove can't see yet, and why. One that starts to
 // fail is ready to move in with the others.
 var gaps = map[string]struct {
@@ -32,20 +28,6 @@ var gaps = map[string]struct {
 			sort.Slice(items, func(i, j int) bool { return items[i] > items[j] })
 			return slices.IsSorted(items)
 		}, prove.MaxLength(3))
-	}},
-	"nil pointer": {"parameter 1 is *bugs_test.account", func(t testing.TB) {
-		prove.ForAll(t, func(a *account) bool { return a.Balance == a.Balance+0 })
-	}},
-	"no error to read": {"parameter 1 is error", func(t testing.TB) {
-		prove.ForAll(t, func(err error) bool { return err.Error() == err.Error()+"" })
-	}},
-	"unexported field": {"field code is unexported", func(t testing.TB) {
-		prove.ForAll(t, func(s secret) bool { return s.code >= 0 })
-	}},
-	"table test": {"uses limit from outside it", func(t testing.TB) {
-		for _, limit := range []int{10, 20} {
-			prove.ForAll(t, func(n int) bool { return min(n, limit) < limit })
-		}
 	}},
 }
 

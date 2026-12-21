@@ -107,9 +107,11 @@ It never passes without a proof.
 - **Partly supported:** errors and other interfaces. You can compare them, call
   their methods, and use type assertions and type switches. `errors.New`,
   `fmt.Errorf`, `errors.Is`, `errors.As` and `errors.Join` work, but reading
-  the text of an error made by `fmt.Errorf` doesn't yet. A property can't take
-  an interface as a parameter, so build it from simpler ones. Nor can an
-  interface be the key of a map.
+  the text of an error made by `fmt.Errorf` doesn't yet. A property can
+  take an `error` as a parameter, but no other interface, so build those from
+  simpler ones. Nor can an interface be the key of a map.
+- **Parameters** can't be of a type that contains itself, such as a linked list
+  or tree, or have unexported fields from another package, such as `time.Time`.
 - **Up to a limit:** slices, strings and maps (say how long to cover with
   `prove.MaxLength`), and loops and recursion (16 rounds, or 16 calls deep,
   unless you set `prove.MaxIterations`).

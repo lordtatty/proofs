@@ -33,6 +33,10 @@ func TranslateSame(f, g *ssa.Function, opts Options) (tr *Translation, err error
 	second := t.call(t.captured(g, copied.mem), copiedArgs, copied.mem, nil)
 	ex.include(n, second)
 
+	for i, e := range copied.errors {
+		in.errors[i].read = in.errors[i].read || e.read
+	}
+
 	same := term.True()
 	results := g.Signature.Results()
 	for i := range results.Len() {

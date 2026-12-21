@@ -10,6 +10,7 @@ import (
 	"go/token"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/lordtatty/proofs/internal/solve"
@@ -83,7 +84,7 @@ func (v Verdict) String() string {
 // runs prop to confirm any inputs that seem to break it. If it can't tell by
 // deadline, the error is solve.ErrOutOfTime.
 func Of(prop reflect.Value, tr *symex.Translation, deadline time.Time) (Verdict, error) {
-	prefer := preferences(prop, tr.Params)
+	prefer := preferences(prop, tr)
 	q := question{tr: tr, deadline: deadline}
 
 	// First: within the limits, is there an input that panics or makes the
@@ -91,12 +92,13 @@ func Of(prop reflect.Value, tr *symex.Translation, deadline time.Time) (Verdict,
 	panics := anyOf(tr.Panics)
 	pastLimit := anyOf(tr.Limits)
 	tooLong := anyOf(tr.LongInputs)
-	model, found, err := q.solution(prefer, term.Not(tooLong), term.Not(pastLimit), term.Or(panics, term.Not(tr.Result)))
+	breaks := []*term.Term{term.Not(tooLong), term.Not(pastLimit), term.Or(panics, term.Not(tr.Result))}
+	model, found, err := q.solution(prefer, breaks...)
 	if err != nil {
 		return Verdict{}, err
 	}
 	if found {
-		return q.broken(prop, model)
+		return q.brokenOnSomeRow(prop, model, prefer, breaks)
 	}
 
 	// Then: is there an input past the limits?
@@ -106,7 +108,7 @@ func Of(prop reflect.Value, tr *symex.Translation, deadline time.Time) (Verdict,
 	}
 	if found {
 		v := cannotProve(firing(tr.Limits, model))
-		v.Inputs = described(tr.Params, goArgs(tr, prop, model))
+		v.Inputs = q.inputs(goArgs(tr, prop, model), model)
 		return v, nil
 	}
 
@@ -134,12 +136,90 @@ func Of(prop reflect.Value, tr *symex.Translation, deadline time.Time) (Verdict,
 	if !covered {
 		return Verdict{Outcome: CannotProve, Reason: "the Given conditions can never all be true, so no input is covered"}, nil
 	}
+	for _, r := range tr.Rows {
+		for i := range r.Count {
+			row := term.Eq(r.Index, term.Int(64, int64(i)))
+			_, covered, err := q.solution(nil, row)
+			if err != nil {
+				return Verdict{}, err
+			}
+			if !covered {
+				reason := fmt.Sprintf("the Given conditions can never all be true with %s, so no input is covered", rowText(r, uint64(i)))
+				return Verdict{Outcome: CannotProve, Reason: reason}, nil
+			}
+		}
+	}
 	return proved, nil
 }
 
+// inputs describes args, and any rows of tables that model has.
+func (q question) inputs(args []reflect.Value, model term.Env) string {
+	var parts []string
+	if len(args) > 0 {
+		parts = append(parts, described(q.tr.Params, args))
+	}
+	for _, r := range q.tr.Rows {
+		parts = append(parts, rowText(r, term.Eval(r.Index, model)))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func rowText(r symex.Row, index uint64) string {
+	return fmt.Sprintf("%s = row %d of its table", r.Name, index+1)
+}
+
+// maxRowTries limits how many rows brokenOnSomeRow tries, so that the tests
+// for rows that hold end quickly.
+const maxRowTries = 16
+
+// brokenOnSomeRow is broken, but when running the property doesn't confirm
+// model and it uses rows of tables, the run may be on other rows. It then tries
+// others until one confirms.
+func (q question) brokenOnSomeRow(prop reflect.Value, model term.Env, prefer, breaks []*term.Term) (Verdict, error) {
+	first, confirmed, err := q.broken(prop, model)
+	if err != nil || confirmed || len(q.tr.Rows) == 0 {
+		return first, err
+	}
+	elsewhere := Verdict{
+		Outcome: CannotProve,
+		Reason:  q.tr.Rows[0].Name + " may be any row of its table, and one breaks this",
+		Inputs:  q.inputs(goArgs(q.tr, prop, model), model),
+	}
+	combinations := 1
+	for _, r := range q.tr.Rows {
+		combinations = min(combinations*r.Count, maxRowTries+1)
+	}
+	for tries := 1; tries <= maxRowTries; tries++ {
+		same := term.True()
+		for _, r := range q.tr.Rows {
+			same = term.And(same, term.Eq(r.Index, term.Int(64, int64(term.Eval(r.Index, model)))))
+		}
+		breaks = append(breaks, term.Not(same))
+		next, found, err := q.solution(prefer, breaks...)
+		if err != nil {
+			return Verdict{}, err
+		}
+		if !found && tries == combinations {
+			return first, nil // every row breaks it, including the one that ran
+		}
+		if !found {
+			return elsewhere, nil
+		}
+		v, confirmed, err := q.broken(prop, next)
+		if err != nil || confirmed {
+			return v, err
+		}
+		if first.Outcome == InternalError {
+			first = v // a reason, such as a guess, says more
+		}
+		model = next
+	}
+	return elsewhere, nil
+}
+
 // broken returns the verdict for a model that breaks the property, after
-// running the real property on it to confirm.
-func (q question) broken(prop reflect.Value, model term.Env) (Verdict, error) {
+// running the real property on it, and whether that confirmed it.
+func (q question) broken(prop reflect.Value, model term.Env) (Verdict, bool, error) {
 	tr := q.tr
 	args := goArgs(tr, prop, model)
 	inputs := described(tr.Params, args)
@@ -154,21 +234,21 @@ func (q question) broken(prop reflect.Value, model term.Env) (Verdict, error) {
 	if guess != nil {
 		varies, err := q.varies(model)
 		if err != nil {
-			return Verdict{}, err
+			return Verdict{}, false, err
 		}
 		if varies || !confirmed {
 			v := cannotProve(guess)
 			v.Inputs = inputs
-			return v, nil
+			return v, confirmed, nil
 		}
 	}
 	switch {
 	case !confirmed:
-		return Verdict{Outcome: InternalError, Inputs: inputs}, nil
+		return Verdict{Outcome: InternalError, Inputs: inputs}, false, nil
 	case site != nil:
-		return Verdict{Outcome: Panics, Inputs: inputs, Pos: site.Pos, Reason: site.Reason}, nil
+		return Verdict{Outcome: Panics, Inputs: inputs, Pos: site.Pos, Reason: site.Reason}, true, nil
 	}
-	return Verdict{Outcome: Counterexample, Inputs: inputs}, nil
+	return Verdict{Outcome: Counterexample, Inputs: inputs}, true, nil
 }
 
 // varies reports whether the inputs in model, which break the property, could

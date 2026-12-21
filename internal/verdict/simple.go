@@ -17,11 +17,15 @@ type simplicity struct {
 }
 
 // preferences lists what would make prop's inputs simple to read, most
-// important first: short slices and strings, then small numbers.
-func preferences(prop reflect.Value, params []symex.Input) []*term.Term {
+// important first: short slices and strings, then small numbers. Earlier rows
+// of tables come before later ones.
+func preferences(prop reflect.Value, tr *symex.Translation) []*term.Term {
 	var s simplicity
-	for i, p := range params {
+	for i, p := range tr.Params {
 		s.add(prop.Type().In(i), p)
+	}
+	for _, r := range tr.Rows {
+		s.sizes = append(s.sizes, r.Index)
 	}
 	prefer := append(clearBits(s.lengths), clearBits(s.sizes)...)
 	lastFirst := clearBits(s.digits)
@@ -45,6 +49,13 @@ func (s *simplicity) add(typ reflect.Type, in symex.Input) {
 		for i, p := range in.Parts {
 			s.add(typ.Field(i).Type, p)
 		}
+	case reflect.Pointer:
+		for _, same := range in.SameAs {
+			s.flags = append(s.flags, same.When)
+		}
+		s.add(typ.Elem(), in.Parts[0])
+	case reflect.Interface: // an error
+		s.add(reflect.TypeFor[string](), in.Parts[0])
 	case reflect.Array, reflect.Slice:
 		for _, p := range in.Parts {
 			s.add(typ.Elem(), p)
