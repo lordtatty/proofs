@@ -66,6 +66,9 @@ func (ex *exec) sameHeld(n *node, pos token.Pos, a, b *interfaceVal) *term.Term 
 		if !ok {
 			continue
 		}
+		if h.typ == runtimeError {
+			unsupported(ex.fn, pos, "comparing runtime errors")
+		}
 		if !types.Comparable(h.typ) {
 			unsupported(ex.fn, pos, "comparing interfaces that may hold a "+h.typ.String()+", which panics")
 		}
@@ -78,6 +81,7 @@ func (ex *exec) sameHeld(n *node, pos token.Pos, a, b *interfaceVal) *term.Term 
 // asserted handles x.(T), and x.(T) with a second result.
 func (ex *exec) asserted(n *node, in *ssa.TypeAssert) value {
 	x := ex.value(n, in.X).(*interfaceVal)
+	ex.refuseRuntimeType(x, in.AssertedType, in.Pos())
 	var result value
 	var ok *term.Term
 	if _, isInterface := in.AssertedType.Underlying().(*types.Interface); isInterface {
@@ -114,7 +118,16 @@ func (ex *exec) implementing(x *interfaceVal, typ types.Type, pos token.Pos) (*i
 // every method of the interface target.
 func (ex *exec) implements(typ, target types.Type, pos token.Pos) bool {
 	methods := target.Underlying().(*types.Interface)
-	if typ != modelledError {
+	switch typ {
+	case runtimeError:
+		for m := range methods.Methods() {
+			if m.Name() != "Error" && m.Name() != "RuntimeError" {
+				return false
+			}
+		}
+		return true
+	case modelledError:
+	default:
 		return types.Implements(typ, methods)
 	}
 	hasOnlyError, mayUnwrap := true, true
@@ -130,7 +143,7 @@ func (ex *exec) implements(typ, target types.Type, pos token.Pos) bool {
 
 // invoked calls method on whatever x holds, as part of in, and returns its
 // result.
-func (ex *exec) invoked(n *node, in *ssa.Call, x *interfaceVal, method *types.Func, args []value) value {
+func (ex *exec) invoked(n *node, in ssa.CallInstruction, x *interfaceVal, method *types.Func, args []value) value {
 	ex.panicAt(n, x.isNil, in.Pos(), "nil pointer dereference")
 	var conds []*term.Term
 	for _, h := range x.held {
@@ -141,7 +154,10 @@ func (ex *exec) invoked(n *node, in *ssa.Call, x *interfaceVal, method *types.Fu
 	})
 }
 
-func (ex *exec) methodOf(n *node, in *ssa.Call, h held, method *types.Func, args []value) value {
+func (ex *exec) methodOf(n *node, in ssa.CallInstruction, h held, method *types.Func, args []value) value {
+	if h.typ == runtimeError {
+		unsupported(ex.fn, in.Pos(), "the text of a runtime error")
+	}
 	if h.typ == modelledError { // it only has an Error method
 		return ex.textOf(h.val.(*pointerVal), in.Pos())
 	}

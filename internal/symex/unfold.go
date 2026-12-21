@@ -30,6 +30,10 @@ type node struct {
 	reach *term.Term // when control reaches this node
 	env   env        // values when it does; unset if it never does
 	mem   memory     // what each variable holds when it does; likewise
+
+	// stoppable is set while making a deferred call. It holds whether there
+	// is a panic that the call can stop with recover, and its value.
+	stoppable *object
 }
 
 // when returns the part of n where cond holds too, with memory of its own.

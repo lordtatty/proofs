@@ -20,6 +20,7 @@ import (
 //   - *interfaceVal
 //   - *funcVal
 //   - *mapVal, which a map points at
+//   - *deferVal, the calls that a function has deferred
 //   - *errorVal, which only a modelledError points at
 //   - *iterator, for a range loop over a string
 //   - *mapIterator, for a range loop over a map
@@ -298,6 +299,9 @@ func (in *inputs) variable(name string, s term.Sort) *term.Term {
 
 // zeroValue returns what a variable of type typ holds before it is assigned.
 func zeroValue(fn *ssa.Function, typ types.Type, pos token.Pos) value {
+	if typ.String() == "$ssa.deferStack" { // from ssa:deferstack, and not used
+		return &pointerVal{isNil: term.True()}
+	}
 	switch u := typ.Underlying().(type) {
 	case *types.Pointer, *types.Map:
 		return &pointerVal{isNil: term.True()}
@@ -370,6 +374,8 @@ func ite(cond *term.Term, a, b value) value {
 		return iteFunc(cond, a, b.(*funcVal))
 	case *mapVal:
 		return iteMap(cond, a, b.(*mapVal))
+	case *deferVal:
+		return iteDefers(cond, a, b.(*deferVal))
 	case *iterator, *mapIterator:
 		return a // left over from a loop that has ended, so nothing uses it
 	}

@@ -42,30 +42,14 @@ func (ex *exec) canHappen(n *node) bool {
 	return found
 }
 
-// isRecursion reports whether c is being called already. Two closures of one
-// function literal that use different variables aren't the same, but there is
-// a limit to how many can call each other.
-func (t *translator) isRecursion(c closure) bool {
+// depth returns how many calls to fn, or to closures of it, are being
+// translated now.
+func (t *translator) depth(fn *ssa.Function) int {
 	depth := 0
 	for _, caller := range t.stack {
-		if caller.fn != c.fn {
-			continue
-		}
-		depth++
-		if depth >= t.opts.MaxIterations || slices.EqualFunc(caller.free, c.free, isSameVariable) {
-			return true
+		if caller == fn {
+			depth++
 		}
 	}
-	return false
-}
-
-// isSameVariable reports whether a and b, the free variables of closures, are
-// the same.
-func isSameVariable(a, b value) bool {
-	p, ok := a.(*pointerVal)
-	q, alsoOk := b.(*pointerVal)
-	if !ok || !alsoOk {
-		return a == b
-	}
-	return slices.EqualFunc(p.targets, q.targets, func(x, y target) bool { return x.obj == y.obj })
+	return depth
 }

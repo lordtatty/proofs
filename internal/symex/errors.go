@@ -34,7 +34,7 @@ func newError(e *errorVal) *interfaceVal {
 // modelled translates a call to one of the standard library's functions that
 // symex describes by what it does, rather than by following its source. It
 // returns false for any other function.
-func (ex *exec) modelled(n *node, in *ssa.Call, callee *ssa.Function, args []value) (value, bool) {
+func (ex *exec) modelled(n *node, in ssa.CallInstruction, callee *ssa.Function, args []value) (value, bool) {
 	if generic := callee.Origin(); generic != nil {
 		callee = generic
 	}
@@ -52,7 +52,7 @@ func (ex *exec) modelled(n *node, in *ssa.Call, callee *ssa.Function, args []val
 	case "errors.As":
 		return ex.errorAs(n, in, args[0].(*interfaceVal), args[1].(*interfaceVal)), true
 	case "errors.AsType":
-		results := in.Call.Signature().Results()
+		results := in.Common().Signature().Results()
 		target := &object{name: "target"}
 		n.mem[target] = zeroValue(ex.fn, results.At(0).Type(), in.Pos())
 		found := ex.assignedTo(n, in, args[0].(*interfaceVal), pointerTo(target), results.At(0).Type())
@@ -62,12 +62,12 @@ func (ex *exec) modelled(n *node, in *ssa.Call, callee *ssa.Function, args []val
 }
 
 // errorf handles fmt.Errorf(format, a...).
-func (ex *exec) errorf(n *node, in *ssa.Call, a *sliceVal) value {
+func (ex *exec) errorf(n *node, in ssa.CallInstruction, a *sliceVal) value {
 	args := ex.interfacesIn(n, a, in.Pos())
 	for _, arg := range args {
 		ex.printsQuietly(n, arg, in.Pos())
 	}
-	format, ok := in.Call.Args[0].(*ssa.Const)
+	format, ok := in.Common().Args[0].(*ssa.Const)
 	if !ok {
 		unsupported(ex.fn, in.Pos(), "fmt.Errorf with a format that isn't a constant")
 	}
@@ -90,7 +90,7 @@ func (ex *exec) errorf(n *node, in *ssa.Call, a *sliceVal) value {
 }
 
 // joinedErrors handles errors.Join(errs...).
-func (ex *exec) joinedErrors(n *node, in *ssa.Call, errs *sliceVal) value {
+func (ex *exec) joinedErrors(n *node, in ssa.CallInstruction, errs *sliceVal) value {
 	e := &errorVal{wrapped: ex.interfacesIn(n, errs, in.Pos())}
 	allNil := term.True()
 	for _, err := range e.wrapped {
@@ -158,11 +158,14 @@ func (ex *exec) textOf(p *pointerVal, pos token.Pos) value {
 }
 
 // errorIs handles errors.Is(err, target).
-func (ex *exec) errorIs(n *node, in *ssa.Call, err, target *interfaceVal) value {
+func (ex *exec) errorIs(n *node, in ssa.CallInstruction, err, target *interfaceVal) value {
 	bothNil := term.And(err.isNil, target.isNil)
 	start := n.when(term.Not(target.isNil))
 	found := ex.firstError(start, in, err, 0, func(path *node, h held) *term.Term {
 		same := term.False()
+		if _, ok := target.of(runtimeError); ok && h.typ == runtimeError {
+			unsupported(ex.fn, in.Pos(), "comparing runtime errors")
+		}
 		if other, ok := target.of(h.typ); ok && types.Comparable(h.typ) {
 			same = term.And(other.when, ex.equal(path, in.Pos(), h.typ, h.val, other.val))
 		}
@@ -180,7 +183,7 @@ func (ex *exec) errorIs(n *node, in *ssa.Call, err, target *interfaceVal) value 
 }
 
 // errorAs handles errors.As(err, target).
-func (ex *exec) errorAs(n *node, in *ssa.Call, err, target *interfaceVal) value {
+func (ex *exec) errorAs(n *node, in ssa.CallInstruction, err, target *interfaceVal) value {
 	if len(target.held) != 1 || !target.held[0].when.IsTrue() {
 		unsupported(ex.fn, in.Pos(), "errors.As with a target that isn't simply a pointer to a variable")
 	}
@@ -196,8 +199,9 @@ func (ex *exec) errorAs(n *node, in *ssa.Call, err, target *interfaceVal) value 
 
 // assignedTo is when err, or an error that it wraps, can be assigned to a
 // variable of type typ. It stores the first one in target.
-func (ex *exec) assignedTo(n *node, in *ssa.Call, err *interfaceVal, target *pointerVal, typ types.Type) *term.Term {
+func (ex *exec) assignedTo(n *node, in ssa.CallInstruction, err *interfaceVal, target *pointerVal, typ types.Type) *term.Term {
 	return ex.firstError(n, in, err, 0, func(path *node, h held) *term.Term {
+		ex.refuseRuntimeType(holding(h.typ, h.val), typ, in.Pos())
 		if types.IsInterface(typ) && ex.implements(h.typ, typ, in.Pos()) {
 			path.mem.store(target, holding(h.typ, h.val))
 			return term.True()
@@ -216,12 +220,12 @@ func (ex *exec) assignedTo(n *node, in *ssa.Call, err *interfaceVal, target *poi
 // firstError goes through err and the errors it wraps, in the order that
 // errors.Is does, up to the first that matches. It returns when there is one.
 // matches says when h does, in a node where every error before h didn't.
-func (ex *exec) firstError(n *node, in *ssa.Call, err *interfaceVal, depth int, matches func(n *node, h held) *term.Term) *term.Term {
+func (ex *exec) firstError(n *node, in ssa.CallInstruction, err *interfaceVal, depth int, matches func(n *node, h held) *term.Term) *term.Term {
 	if depth > ex.t.opts.MaxIterations {
 		ex.limitAt(n, term.Not(err.isNil), Site{
 			Pos:    position(ex.fn, in.Pos()),
 			Reason: fmt.Sprintf("an error wraps others more than %d deep", ex.t.opts.MaxIterations),
-			Remedy: "limit the inputs with proof.Given, or raise the limit with proof.MaxIterations",
+			Remedy: moreIterationsRemedy,
 		})
 		return term.False()
 	}
@@ -247,7 +251,7 @@ func (ex *exec) firstError(n *node, in *ssa.Call, err *interfaceVal, depth int, 
 }
 
 // firstErrorIn is firstError for each of errs in turn.
-func (ex *exec) firstErrorIn(n *node, in *ssa.Call, errs []*interfaceVal, depth int, matches func(n *node, h held) *term.Term) *term.Term {
+func (ex *exec) firstErrorIn(n *node, in ssa.CallInstruction, errs []*interfaceVal, depth int, matches func(n *node, h held) *term.Term) *term.Term {
 	if len(errs) == 0 {
 		return term.False()
 	}
@@ -263,7 +267,7 @@ func (ex *exec) firstErrorIn(n *node, in *ssa.Call, errs []*interfaceVal, depth 
 
 // unwrapped returns the errors that h, an error, directly wraps. Any may be
 // nil.
-func (ex *exec) unwrapped(n *node, in *ssa.Call, h held) []*interfaceVal {
+func (ex *exec) unwrapped(n *node, in ssa.CallInstruction, h held) []*interfaceVal {
 	if h.typ == modelledError {
 		var errs []*interfaceVal
 		for _, tg := range h.val.(*pointerVal).targets {

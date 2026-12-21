@@ -113,11 +113,17 @@ type Site struct {
 	Pos    token.Position
 	Reason string
 	Remedy string // for a limit, what the user can do about it
+
+	// For a panic that a deferred call may follow: its value, and what each
+	// variable held.
+	with *interfaceVal
+	mem  memory
 }
 
 const (
-	longInputRemedy = "say how long to cover with proof.MaxLength, or limit the length with proof.Given"
-	maxLengthRemedy = "limit the length with proof.Given, or raise the limit with proof.MaxLength"
+	longInputRemedy      = "say how long to cover with proof.MaxLength, or limit the length with proof.Given"
+	moreIterationsRemedy = "limit the inputs with proof.Given, or raise the limit with proof.MaxIterations"
+	maxLengthRemedy      = "limit the length with proof.Given, or raise the limit with proof.MaxLength"
 )
 
 // The proof.Given function, recognised by name so this package needn't
@@ -156,7 +162,7 @@ func Translate(fn *ssa.Function, opts Options) (tr *Translation, err error) {
 	if fn.Signature.Results().Len() != 1 {
 		unsupported(fn, fn.Pos(), "function must return exactly one value: "+fn.Name())
 	}
-	out := t.call(t.captured(fn, in.mem), args, in.mem)
+	out := t.call(t.captured(fn, in.mem), args, in.mem, nil)
 	result, ok := out.result.(*term.Term)
 	if !ok {
 		unsupported(fn, fn.Pos(), "function must return an integer or bool: "+fn.Name())
@@ -210,10 +216,11 @@ func (t *translator) translation(params []Input, in *inputs, out outcome, result
 // translator holds state shared across one Translate, including inlined calls.
 type translator struct {
 	opts    Options
-	stack   []closure                     // functions being translated, to spot recursion
+	stack   []*ssa.Function               // functions being translated, to spot recursion
 	callers []frame                       // where each function in stack but the last is waiting
 	vars    []*term.Term                  // unknowns that aren't part of the input
 	shared  map[*ssa.Global]*interfaceVal // see sharedError
+	defers  int                           // how many functions in stack use defer
 	covered *term.Term                    // which inputs a proof has to cover, before any proof.Given
 }
 
@@ -237,14 +244,23 @@ type outcome struct {
 
 // call translates c applied to args, starting with mem. Conditions in the
 // outcome are relative to the call happening at all; the caller adds its own.
-func (t *translator) call(c closure, args []value, mem memory) outcome {
+//
+// stoppable is as in node, if this is a deferred call.
+func (t *translator) call(c closure, args []value, mem memory, stoppable *object) outcome {
 	fn := c.fn
-	t.stack = append(t.stack, c)
+	t.stack = append(t.stack, fn)
 	defer func() { t.stack = t.stack[:len(t.stack)-1] }()
 
 	g := unfold(fn, t.opts.MaxIterations)
-	ex := &exec{t: t, fn: fn, out: outcome{assume: term.True()}}
+	ex := &exec{t: t, fn: fn, out: outcome{assume: term.True()}, stoppable: stoppable}
 
+	if usesDefer(fn) {
+		mem = maps.Clone(mem)
+		ex.deferred = &object{name: "defers"}
+		mem[ex.deferred] = &deferVal{}
+		t.defers++
+		defer func() { t.defers-- }()
+	}
 	entryEnv := env{}
 	for i, p := range fn.Params {
 		entryEnv[p] = args[i]
@@ -255,7 +271,6 @@ func (t *translator) call(c closure, args []value, mem memory) outcome {
 	for _, n := range g.order {
 		ex.run(n, entryEnv, mem)
 	}
-	ex.leave(mem)
 	for _, e := range g.exits {
 		if e.cond().IsFalse() {
 			continue
@@ -264,9 +279,13 @@ func (t *translator) call(c closure, args []value, mem memory) outcome {
 			When:   ex.unlessStopped(e.cond()),
 			Pos:    position(fn, loopPos(e.to)),
 			Reason: fmt.Sprintf("loop runs more than %d times", t.opts.MaxIterations),
-			Remedy: "limit the inputs with proof.Given, or raise the limit with proof.MaxIterations",
+			Remedy: moreIterationsRemedy,
 		})
 	}
+	if ex.deferred != nil {
+		ex.afterPanics(g.order[0])
+	}
+	ex.leave(mem)
 	return ex.out
 }
 
@@ -279,7 +298,10 @@ type exec struct {
 	fn  *ssa.Function
 	out outcome
 
-	returns []*node // nodes ending in a return, in order
+	returns  []*node // nodes ending in a return, in order
+	deferred *object // holds the calls that fn has deferred, or nil if it never does
+
+	stoppable *object // as in node, if this is a deferred call
 }
 
 // leave works out the call's result and final memory by combining those of
@@ -420,12 +442,16 @@ func (ex *exec) instruction(n *node, instr ssa.Instruction) {
 	switch in := instr.(type) {
 	case *ssa.Jump, *ssa.If, *ssa.DebugRef:
 		// Control flow is handled by the unfolded graph's edges.
+	case *ssa.Defer:
+		ex.postpone(n, in)
+	case *ssa.RunDefers:
+		ex.runDeferred(n)
 	case *ssa.Return:
 		ex.returns = append(ex.returns, n)
 	case *ssa.Panic:
-		ex.panicAt(n, term.True(), in.Pos(), panicReason(in))
+		ex.panicWith(n, term.True(), in.Pos(), panicReason(in), ex.panicValue(n, in))
 	case *ssa.MakeInterface:
-		if !onlyPanics(in) {
+		if ex.t.defers > 0 || !onlyPanics(in) {
 			n.env[in] = holding(in.X.Type(), ex.value(n, in.X))
 		}
 	case *ssa.ChangeInterface:
@@ -498,8 +524,6 @@ func feature(instr ssa.Instruction) string {
 	switch instr.(type) {
 	case *ssa.MakeChan, *ssa.Send, *ssa.Select:
 		return "channels"
-	case *ssa.Defer:
-		return "defer"
 	case *ssa.Go:
 		return "goroutines"
 	}
@@ -507,6 +531,14 @@ func feature(instr ssa.Instruction) string {
 }
 
 func (ex *exec) value(n *node, v ssa.Value) value { return ex.valueIn(n.env, v) }
+
+func (ex *exec) values(n *node, vs []ssa.Value) []value {
+	vals := make([]value, len(vs))
+	for i, v := range vs {
+		vals[i] = ex.value(n, v)
+	}
+	return vals
+}
 
 // scalar is value for a v known to be an integer or bool.
 func (ex *exec) scalar(n *node, v ssa.Value) *term.Term {
@@ -607,14 +639,29 @@ func (ex *exec) constant(c *ssa.Const) value {
 
 // panicAt records that the code panics when n is reached and cond holds.
 func (ex *exec) panicAt(n *node, cond *term.Term, pos token.Pos, reason string) {
+	ex.panicWith(n, cond, pos, reason, holding(runtimeError, nil))
+}
+
+// panicWith is panicAt for a panic with a value.
+func (ex *exec) panicWith(n *node, cond *term.Term, pos token.Pos, reason string, with *interfaceVal) {
 	if cond.IsFalse() {
 		return
 	}
-	ex.out.panics = append(ex.out.panics, Site{
-		When:   term.And(n.reach, cond),
-		Pos:    position(ex.fn, pos),
-		Reason: reason,
-	})
+	site := Site{When: term.And(n.reach, cond), Pos: position(ex.fn, pos), Reason: reason}
+	if ex.t.defers > 0 {
+		site.with, site.mem = with, maps.Clone(n.mem)
+	}
+	ex.out.panics = append(ex.out.panics, site)
+}
+
+// panicValue returns what recover would, for an explicit panic. That is an
+// error from package runtime for panic(nil).
+func (ex *exec) panicValue(n *node, in *ssa.Panic) *interfaceVal {
+	if ex.t.defers == 0 {
+		return nil
+	}
+	v := ex.value(n, in.X).(*interfaceVal)
+	return iteInterface(v.isNil, holding(runtimeError, nil), v)
 }
 
 // arrivesAt is when the code gets as far as the current instruction in n
@@ -762,49 +809,49 @@ func (ex *exec) call(n *node, in *ssa.Call) {
 		n.env[in] = ex.builtin(n, in, b.Name())
 		return
 	}
-	args := make([]value, len(in.Call.Args))
-	for i, a := range in.Call.Args {
-		args[i] = ex.value(n, a)
+	n.env[in] = ex.followed(n, in, ex.value(n, in.Call.Value), ex.values(n, in.Call.Args))
+}
+
+// followed calls callee as part of in, and returns its result. callee is a
+// function, or what a method is called on.
+func (ex *exec) followed(n *node, in ssa.CallInstruction, callee value, args []value) value {
+	if in.Common().IsInvoke() {
+		return ex.invoked(n, in, callee.(*interfaceVal), in.Common().Method, args)
 	}
-	if in.Call.IsInvoke() {
-		x := ex.value(n, in.Call.Value).(*interfaceVal)
-		n.env[in] = ex.invoked(n, in, x, in.Call.Method, args)
-		return
-	}
-	if fn, ok := in.Call.Value.(*ssa.Function); ok {
-		n.env[in] = ex.applied(n, in, closure{fn: fn}, args)
-		return
-	}
-	n.env[in] = ex.calledValue(n, in, ex.value(n, in.Call.Value).(*funcVal), args)
+	return ex.calledValue(n, in, callee.(*funcVal), args)
 }
 
 // applied handles a call to c, as part of in: one to proof.Given adds its
 // condition to the assumptions, and any other is followed.
-func (ex *exec) applied(n *node, in *ssa.Call, c closure, args []value) value {
+func (ex *exec) applied(n *node, in ssa.CallInstruction, c closure, args []value) value {
 	callee := c.fn
 	if callee.Pkg != nil && callee.Pkg.Pkg.Path() == assumePkg && callee.Name() == assumeName {
 		ex.out.assume = term.And(ex.out.assume, term.Implies(ex.arrivesAt(n), args[0].(*term.Term)))
 		return nil
 	}
+	stoppable := n.stoppable
+	n.stoppable = nil // what a modelled function calls isn't the deferred call
 	if v, ok := ex.modelled(n, in, callee, args); ok {
 		return v
 	}
+	n.stoppable = stoppable
 	return ex.result(n, in, c, args)
 }
 
 // result follows a call to c, as part of in, and returns its result, or nil if
 // it has none.
-func (ex *exec) result(n *node, in *ssa.Call, c closure, args []value) value {
+func (ex *exec) result(n *node, in ssa.CallInstruction, c closure, args []value) value {
 	callee := c.fn
-	if isNearRecursion(ex.fn) && !ex.canHappen(n) {
+	depth := ex.t.depth(callee)
+	if (depth > 0 || isNearRecursion(ex.fn)) && !ex.canHappen(n) {
 		n.reach = term.False()
 		return zeroResult(ex.fn, callee.Signature, in.Pos())
 	}
-	if ex.t.isRecursion(c) {
+	if depth >= ex.t.opts.MaxIterations {
 		ex.limitAt(n, term.True(), Site{
 			Pos:    position(ex.fn, instrPos(in)),
-			Reason: "recursion, as " + callee.Name() + " ends up calling itself",
-			Remedy: "limit the inputs with proof.Given to those that don't need it",
+			Reason: fmt.Sprintf("%s calls itself more than %d deep", callee.Name(), depth),
+			Remedy: moreIterationsRemedy,
 		})
 		return zeroResult(ex.fn, callee.Signature, in.Pos())
 	}
@@ -813,7 +860,11 @@ func (ex *exec) result(n *node, in *ssa.Call, c closure, args []value) value {
 	}
 
 	ex.t.callers = append(ex.t.callers, frame{ex, n, in})
-	sub := ex.t.call(c, args, n.mem)
+	stoppable := n.stoppable
+	if stoppable == nil && isWrapper(ex.fn) {
+		stoppable = ex.stoppable
+	}
+	sub := ex.t.call(c, args, n.mem, stoppable)
 	ex.t.callers = ex.t.callers[:len(ex.t.callers)-1]
 	n.mem = sub.mem
 	ex.include(n, sub)

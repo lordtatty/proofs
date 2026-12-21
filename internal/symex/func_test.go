@@ -114,6 +114,60 @@ func Layered(a, b int8) int8 {
 	return n
 }
 
+type tree struct {
+	left, right *tree
+	key         int8
+}
+
+func (t *tree) insert(key int8) *tree {
+	if t == nil {
+		return &tree{key: key}
+	}
+	if key < t.key {
+		t.left = t.left.insert(key)
+	} else if key > t.key {
+		t.right = t.right.insert(key)
+	}
+	return t
+}
+
+func (t *tree) sum(depth int8) int8 {
+	if t == nil {
+		return 0
+	}
+	return t.key*depth + t.left.sum(depth+1) + t.right.sum(depth+1)
+}
+
+func evenSteps(n int8) bool { return n <= 0 || oddSteps(n-1) }
+
+func oddSteps(n int8) bool { return n > 0 && evenSteps(n-1) }
+
+func gcd(a, b uint8) uint8 {
+	if b == 0 {
+		return a
+	}
+	return gcd(b, a%b)
+}
+
+func Recursive(a, b int8) int8 {
+	var root *tree
+	for _, key := range [4]int8{a, b, 5, a - b} {
+		root = root.insert(key)
+	}
+	var fib func(n int8) int8
+	fib = func(n int8) int8 {
+		if n < 2 {
+			return n
+		}
+		return fib(n-1) + fib(n-2)
+	}
+	n := root.sum(1) ^ fib(a&7) ^ int8(gcd(uint8(a), uint8(b)))
+	if evenSteps(b & 15) {
+		n++
+	}
+	return n
+}
+
 // end of source
 `
 
@@ -123,6 +177,7 @@ func TestFunctionValuesMatchGo(t *testing.T) {
 		"Captured":     captured,
 		"ChosenInAnIf": chosenInAnIf,
 		"Layered":      layered,
+		"Recursive":    recursive,
 		// more cases
 	})
 }
@@ -230,6 +285,60 @@ func layered(a, b int8) int8 {
 		if b == 0 {
 			break
 		}
+	}
+	return n
+}
+
+type tree struct {
+	left, right *tree
+	key         int8
+}
+
+func (t *tree) insert(key int8) *tree {
+	if t == nil {
+		return &tree{key: key}
+	}
+	if key < t.key {
+		t.left = t.left.insert(key)
+	} else if key > t.key {
+		t.right = t.right.insert(key)
+	}
+	return t
+}
+
+func (t *tree) sum(depth int8) int8 {
+	if t == nil {
+		return 0
+	}
+	return t.key*depth + t.left.sum(depth+1) + t.right.sum(depth+1)
+}
+
+func evenStepsGo(n int8) bool { return n <= 0 || oddStepsGo(n-1) }
+
+func oddStepsGo(n int8) bool { return n > 0 && evenStepsGo(n-1) }
+
+func gcdGo(a, b uint8) uint8 {
+	if b == 0 {
+		return a
+	}
+	return gcdGo(b, a%b)
+}
+
+func recursive(a, b int8) int8 {
+	var root *tree
+	for _, key := range [4]int8{a, b, 5, a - b} {
+		root = root.insert(key)
+	}
+	var fib func(n int8) int8
+	fib = func(n int8) int8 {
+		if n < 2 {
+			return n
+		}
+		return fib(n-1) + fib(n-2)
+	}
+	n := root.sum(1) ^ fib(a&7) ^ int8(gcdGo(uint8(a), uint8(b)))
+	if evenStepsGo(b & 15) {
+		n++
 	}
 	return n
 }

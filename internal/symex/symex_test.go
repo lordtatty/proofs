@@ -1042,11 +1042,6 @@ func Channels(x int) bool {
 	return true
 }
 
-func Deferred(x int) bool {
-	defer Two(x)
-	return true
-}
-
 func Goroutine(x int) bool {
 	go Two(x)
 	return true
@@ -1263,6 +1258,45 @@ func UnhashableKey(x int) bool {
 }
 
 
+func three(yield func(int) bool) { _ = yield(1) && yield(2) && yield(3) }
+
+func DeferInLoopBody(x int) bool {
+	for x := range three {
+		defer Two(int(x))
+	}
+	return true
+}
+
+func recoversInLoop() {
+	for range three {
+		recover() // in a loop body
+	}
+}
+
+func RecoverInLoopBody(x int) bool {
+	defer recoversInLoop()
+	return true
+}
+
+func RuntimeErrorText(x int) (ok bool) {
+	defer func() {
+		if err, isError := recover().(error); isError {
+			ok = err.Error() != "" // of a runtime error
+		}
+	}()
+	return 10/x > 100
+}
+
+func RuntimeErrorsCompared(x int) (ok bool) {
+	var before any
+	defer func() { ok = recover() == before }()
+	defer func() {
+		before = recover()
+		_ = 20 / x
+	}()
+	return 10/x > 100
+}
+
 // end of unsupported
 `
 
@@ -1279,7 +1313,6 @@ func TestUnsupported(t *testing.T) {
 		{"Two", "function must return exactly one value: Two", "Two(x int)"},
 		{"Elsewhere", "calling math/bits.OnesCount, as its Go source isn't available", "bits.OnesCount(x)"},
 		{"Channels", "channels", "make(chan int"},
-		{"Deferred", "defer", "defer Two(x)"},
 		{"Goroutine", "goroutines", "go Two(x)"},
 		{"Global", "package-level variable limit", "return x < limit"},
 		{"Sorted", "calling slices.Sort, as its Go source isn't available", "slices.Sort(xs)"},
@@ -1307,6 +1340,10 @@ func TestUnsupported(t *testing.T) {
 		{"AsksForUnwrap", "asking whether an error has an Unwrap method; use errors.Is or errors.As", "err.(interface{ Unwrap"},
 		{"SwapsItself", "fmt.Errorf with a p.replaced, whose Error method may change something", "fmt.Errorf(\"%v\", replaced"},
 		{"UnhashableKey", "maps with a key that may hold any type", "m[k]"},
+		{"DeferInLoopBody", "defer inside a range over a function", "defer Two(int(x))"},
+		{"RecoverInLoopBody", "recover inside a range over a function", "recover() // in a loop body"},
+		{"RuntimeErrorText", "the text of a runtime error", "err.Error() != \"\" // of a runtime error"},
+		{"RuntimeErrorsCompared", "comparing runtime errors", "recover() == before"},
 		// more cases
 	}
 	for _, c := range cases {

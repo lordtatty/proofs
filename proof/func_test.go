@@ -34,16 +34,22 @@ func fact(n uint8) int {
 	return int(n) * fact(n-1)
 }
 
-func TestRecursionOnlyMattersWhereItHappens(t *testing.T) {
+func TestRecursionIsFollowedAsDeepAsLoops(t *testing.T) {
 	r := newRecorder(t)
 	proof.ForAll(r, func(n uint8) bool {
-		proof.Given(n == 0)
-		return fact(n) == 1
+		proof.Given(n > 0 && n <= 15)
+		return fact(n) == int(n)*fact(n-1)
 	})
 	proof.ForAll(r, func(n uint8) bool { return fact(n) > 0 })
-	assert.Equal(t, []string{"proved for all inputs"}, r.logs)
-	if assert.Len(t, r.errors, 1) {
-		assert.Regexp(t, `^cannot prove: func_test\.go:\d+:\d+: recursion, as fact ends up calling itself, for example with n = 1; `, r.errors[0])
+	proof.ForAll(r, func(n uint8) bool {
+		proof.Given(n <= 20)
+		return fact(n) > 0
+	}, proof.MaxIterations(21))
+	proof.ForAll(r, func(n uint8) bool { return fact(n) != 120 })
+	assert.Equal(t, []string{"proved for all inputs", "proved for all inputs"}, r.logs)
+	assert.Equal(t, "counterexample: n = 5", r.errors[len(r.errors)-1])
+	if assert.Len(t, r.errors, 2) {
+		assert.Regexp(t, `^cannot prove: func_test\.go:\d+:\d+: fact calls itself more than 16 deep, for example with n = \d+; limit the inputs with proof\.Given, or raise the limit with proof\.MaxIterations$`, r.errors[0])
 	}
 }
 

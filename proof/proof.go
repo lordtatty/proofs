@@ -42,7 +42,7 @@
 // Only part of Go can be proved so far: integers, bools, strings, structs,
 // arrays, slices, maps, pointers and interfaces, and functions built from
 // these, in any package.
-// Anything else (floats, channels, recursion, ...) fails the test with "cannot
+// Anything else (floats, channels, goroutines, ...) fails the test with "cannot
 // prove" and the reason, rather than passing without a proof.
 package proof
 
@@ -176,10 +176,10 @@ func MaxLength(n int) Option {
 	return func(c *config) { c.maxLength = n }
 }
 
-// MaxIterations sets how many times ForAll unrolls each loop, 16 by
-// default. Inputs that would need more iterations aren't covered, and
-// ForAll says so rather than passing. Larger limits cover more inputs but
-// take longer to prove.
+// MaxIterations sets how many times ForAll unrolls each loop, and how deep it
+// follows recursion, 16 by default. Inputs that would need more aren't
+// covered, and ForAll says so rather than passing. Larger limits cover more
+// inputs but take longer to prove.
 func MaxIterations(n int) Option {
 	return func(c *config) { c.maxIterations = n }
 }

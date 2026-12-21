@@ -19,6 +19,12 @@ type frame struct {
 func inUse(frames []frame, mem memory) map[*object]bool {
 	var vals []value
 	for _, f := range frames {
+		if f.ex.deferred != nil {
+			// A panic may lead to what liveAfter doesn't know of.
+			vals = append(vals, slices.Collect(maps.Values(f.n.env))...)
+			vals = append(vals, pointerTo(f.ex.deferred))
+			continue
+		}
 		live := liveAfter(f.instr)
 		for v, val := range f.n.env {
 			if live[v] {
@@ -51,6 +57,13 @@ func reachableFrom(mem memory, visit func(value), vals ...value) map[*object]boo
 			for _, c := range v.funcs {
 				for _, f := range c.free {
 					walk(f)
+				}
+			}
+		case *deferVal:
+			for _, d := range v.calls {
+				walk(d.callee)
+				for _, arg := range d.args {
+					walk(arg)
 				}
 			}
 		case *mapVal:

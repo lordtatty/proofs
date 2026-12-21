@@ -59,7 +59,7 @@ func iteFunc(cond *term.Term, a, b *funcVal) *funcVal {
 }
 
 // calledValue calls whatever f is, as part of in, and returns its result.
-func (ex *exec) calledValue(n *node, in *ssa.Call, f *funcVal, args []value) value {
+func (ex *exec) calledValue(n *node, in ssa.CallInstruction, f *funcVal, args []value) value {
 	ex.panicAt(n, f.isNil, in.Pos(), "nil pointer dereference")
 	var conds []*term.Term
 	for _, c := range f.funcs {
@@ -72,7 +72,7 @@ func (ex *exec) calledValue(n *node, in *ssa.Call, f *funcVal, args []value) val
 
 // eachPath calls follow for each of conds that may hold, as a path of its own,
 // and returns the results as one. Only one of conds holds at a time.
-func (ex *exec) eachPath(n *node, in *ssa.Call, conds []*term.Term, follow func(path *node, i int) value) value {
+func (ex *exec) eachPath(n *node, in ssa.CallInstruction, conds []*term.Term, follow func(path *node, i int) value) value {
 	var taken []*term.Term
 	var mems []memory
 	var results []value
@@ -83,10 +83,13 @@ func (ex *exec) eachPath(n *node, in *ssa.Call, conds []*term.Term, follow func(
 		path := n.when(cond)
 		taken = append(taken, cond)
 		results = append(results, follow(path, i))
+		if path.reach.IsFalse() { // it turned out that this can't happen
+			n.reach = term.And(n.reach, term.Not(cond))
+		}
 		mems = append(mems, path.mem)
 	}
 	if len(taken) == 0 { // it always panics, so any result will do
-		return zeroResult(ex.fn, in.Call.Signature(), in.Pos())
+		return zeroResult(ex.fn, in.Common().Signature(), in.Pos())
 	}
 	n.mem = mergedMemory(taken, mems)
 	if results[0] == nil {

@@ -21,6 +21,7 @@ Every property here is proved, so `-v` shows `proved for all inputs` for each.
 | `names` | Strings, and characters that take several bytes |
 | `orders` | Events behind an interface, type switches, and errors |
 | `discounts` | Functions that take and return functions |
+| `rollback` | `defer`, and recovering from a panic |
 | `stock` | Maps, and loops over them in every possible order |
 
 ## Writing a property
@@ -52,7 +53,7 @@ rules.
   constant or a function literal, such as a helper. Pass anything else as a
   parameter.
 - A guard clause that returns `true` early means the same as `proof.Given`.
-- Loops are unrolled 16 times by default. If some input needs more, the test
+- Loops are unrolled 16 times by default, and recursion is followed 16 deep. If some input needs more, the test
   fails with `cannot prove` and an example input. Narrow the inputs with
   `proof.Given`, or pass `proof.MaxIterations(n)` to `ForAll`.
 - Slices, strings and maps can only be covered up to some length. Pass

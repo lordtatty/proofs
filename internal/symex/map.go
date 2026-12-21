@@ -132,12 +132,11 @@ func (ex *exec) setEntry(n *node, in *ssa.MapUpdate) {
 }
 
 // deleteEntry handles delete(m, key).
-func (ex *exec) deleteEntry(n *node, in *ssa.Call) {
-	ref, key := ex.value(n, in.Call.Args[0]).(*pointerVal), ex.hashableKey(n, in.Call.Args[1], in.Pos())
+func (ex *exec) deleteEntry(n *node, ref *pointerVal, key value, typ *types.Map, pos token.Pos) {
 	old, found := ex.entries(n, ref), term.False()
 	m := &mapVal{}
 	for _, s := range old.slots {
-		here := ex.holds(n, s, key, mapType(in.Call.Args[0].Type()), in.Pos())
+		here := ex.holds(n, s, key, typ, pos)
 		found = term.Or(found, here)
 		m.slots = append(m.slots, slot{used: term.And(s.used, term.Not(here)), key: s.key, val: s.val})
 	}

@@ -26,9 +26,9 @@ func TranslateSame(f, g *ssa.Function, opts Options) (tr *Translation, err error
 
 	ex := &exec{t: t, fn: g, out: outcome{assume: term.True()}}
 	n := &node{reach: term.True()}
-	first := t.call(t.captured(f, in.mem), args, in.mem)
+	first := t.call(t.captured(f, in.mem), args, in.mem, nil)
 	ex.include(n, first)
-	second := t.call(t.captured(g, copied.mem), copiedArgs, copied.mem)
+	second := t.call(t.captured(g, copied.mem), copiedArgs, copied.mem, nil)
 	ex.include(n, second)
 
 	same := term.True()

@@ -134,6 +134,12 @@ func (ex *exec) madeSlice(n *node, in *ssa.MakeSlice) *sliceVal {
 
 // builtin handles calls to built-in functions such as len.
 func (ex *exec) builtin(n *node, in *ssa.Call, name string) value {
+	switch name {
+	case "ssa:deferstack":
+		return &pointerVal{isNil: term.True()}
+	case "recover":
+		return ex.recovered(n, in.Pos())
+	}
 	arg := in.Call.Args[0]
 	switch name {
 	case "append", "copy":
@@ -151,7 +157,7 @@ func (ex *exec) builtin(n *node, in *ssa.Call, name string) value {
 		}
 		return ex.appended(n, in, s, t, elem)
 	case "delete":
-		ex.deleteEntry(n, in)
+		ex.deleteEntry(n, ex.value(n, arg).(*pointerVal), ex.hashableKey(n, in.Call.Args[1], in.Pos()), mapType(arg.Type()), in.Pos())
 		return nil
 	case "len", "cap":
 		if _, ok := arg.Type().Underlying().(*types.Map); ok {
