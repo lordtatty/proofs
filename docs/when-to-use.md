@@ -72,9 +72,12 @@ proof.Given(qty > 0 && qty <= 10000) // avoid: a guess that can drift from the c
 
 Every `Given` is a promise that callers never pass anything else. The proof
 doesn't check that promise, so something must: usually a test that the
-caller rejects invalid input. Bounds on length, such as
-`proof.Given(len(xs) <= 5)`, are the exception. They limit how much is
-proved, so say so in the test's name or a comment.
+caller rejects invalid input.
+
+To prove something only up to a length, use `proof.MaxLength(5)`. The result
+then says "proved for all inputs up to length 5". Keep
+`proof.Given(len(xs) <= 5)` for when the code really does reject anything
+longer.
 
 ## What it can't do yet
 
@@ -87,7 +90,7 @@ It never passes without a proof.
   check them for nil and compare them. `errors.New`, `fmt.Errorf` and
   `errors.Is` work. Type assertions, `errors.As` and calling a method of an
   interface, such as `err.Error()`, don't yet.
-- **Up to a limit:** slices and strings (8 elements or bytes unless you set
+- **Up to a limit:** slices and strings (say how long to cover with
   `proof.MaxLength`) and loops (16 rounds unless you set
   `proof.MaxIterations`).
 - **Not supported:** floats, maps, channels and goroutines, recursion,

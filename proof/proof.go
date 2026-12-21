@@ -66,7 +66,7 @@ import (
 // It must not capture variables from the surrounding test.
 //
 // ForAll passes silently when the property is proved (go test -v shows
-// "proved for all inputs"). Otherwise it marks t as failed, with one of:
+// "proved for all inputs", and any MaxLength). Otherwise it marks t as failed, with one of:
 //
 //   - a counterexample: inputs for which prop returns false;
 //   - a panic: inputs for which prop, or code it calls, panics, such as
@@ -161,9 +161,13 @@ type config struct {
 	maxLength     int
 }
 
-// MaxLength sets how many elements ForAll gives each slice, and bytes each
-// string, 8 by default. Longer ones aren't covered, and ForAll says so
-// rather than passing.
+// MaxLength limits a property to inputs whose slices have at most n elements,
+// and strings at most n bytes. If that leaves any out, the result says so:
+// "proved for all inputs up to length 5".
+//
+// Without it, ForAll follows slices and strings up to length 8, and fails
+// with "cannot prove" if an input may be longer. Use Given instead for a
+// limit that is part of the code's own rules, or that only one input has.
 func MaxLength(n int) Option {
 	return func(c *config) { c.maxLength = n }
 }

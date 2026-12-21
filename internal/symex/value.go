@@ -193,7 +193,7 @@ func (in *inputs) sequence(array *object, kind, unit string, elem types.Type, po
 		When:   term.And(in.exists, array.cutOff),
 		Pos:    position(in.fn, pos),
 		Reason: fmt.Sprintf("%s %s may have more than %d %s", kind, name, in.maxLength, unit),
-		Remedy: maxLengthRemedy,
+		Remedy: longInputRemedy,
 	})
 
 	elems, desc := &compositeVal{}, Input{Name: name, Len: length}

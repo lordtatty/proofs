@@ -569,19 +569,44 @@ func TestSliceParameterCounterexampleShowsItsElements(t *testing.T) {
 	assert.Equal(t, []string{"counterexample: xs = [-1]"}, r.errors)
 }
 
+func TestMaxLengthLeavesOutLongerInputsAndSaysSo(t *testing.T) {
+	// given a property that is only true up to length 3
+	r := newRecorder(t)
+
+	// when it is only claimed for those lengths
+	proof.ForAll(r, func(xs []int8, s string) bool {
+		return len(xs) <= 3 && len(s) <= 3
+	}, proof.MaxLength(3))
+
+	// then it is proved, and the result says how far
+	assert.Equal(t, []string{"proved for all inputs up to length 3"}, r.logs)
+	assert.Empty(t, r.errors)
+}
+
+func TestMaxLengthThatLeavesNothingOutIsNotMentioned(t *testing.T) {
+	r := newRecorder(t)
+	proof.ForAll(r, func(xs []int8, x int8) bool {
+		proof.Given(len(xs) <= 2)
+		return len(xs) <= 2
+	}, proof.MaxLength(3))
+	proof.ForAll(r, func(x int8) bool { return x == x+0 }, proof.MaxLength(3))
+	assert.Equal(t, []string{"proved for all inputs", "proved for all inputs"}, r.logs)
+	assert.Empty(t, r.errors)
+}
+
 func TestSlicesOfUnlimitedLengthCannotBeProved(t *testing.T) {
 	// given a true property that doesn't limit the slice's length
 	r := newRecorder(t)
 
-	// when it is checked with a maximum length of 3
+	// when it is checked without saying how long to cover
 	proof.ForAll(r, func(xs []int8) bool {
 		return contains(xs, largest(xs)) || largest(xs) == 0
-	}, proof.MaxLength(3))
+	})
 
 	// then ForAll says which lengths it did not cover
 	if assert.Len(t, r.errors, 1) {
-		assert.Regexp(t, `^cannot prove: .*proof_test\.go:\d+:\d+: slice xs may have more than 3 elements; `+
-			`limit the length with proof\.Given, or raise the limit with proof\.MaxLength$`, r.errors[0])
+		assert.Regexp(t, `^cannot prove: .*proof_test\.go:\d+:\d+: slice xs may have more than 8 elements; `+
+			`say how long to cover with proof\.MaxLength, or limit the length with proof\.Given$`, r.errors[0])
 	}
 }
 
@@ -764,13 +789,13 @@ func TestAppendToASliceThatIsTooLongDoesNotHideInputs(t *testing.T) {
 	// when the property is false for those slices only
 	proof.ForAll(r, func(xs []int8) bool {
 		clipped := xs[:len(xs):len(xs)] // no spare capacity
-		proof.Given(len(xs) < 4 || len(xs) == 4 && append(clipped, 1)[4] == 1)
-		return len(xs) < 4
-	}, proof.MaxLength(3))
+		proof.Given(len(xs) < 9 || len(xs) == 9 && append(clipped, 1)[9] == 1)
+		return len(xs) < 9
+	})
 
 	// then ForAll says it can't follow them
 	if assert.Len(t, r.errors, 1) {
-		assert.Contains(t, r.errors[0], "slice xs may have more than 3 elements")
+		assert.Contains(t, r.errors[0], "slice xs may have more than 8 elements")
 	}
 }
 
@@ -832,27 +857,26 @@ func TestComparingWithAKnownStringLimitsTheLength(t *testing.T) {
 }
 
 func TestGivenReadingPastTheMaximumLengthOfAStringDoesNotHideInputs(t *testing.T) {
-	// given properties that are false only for a 4-byte string
-	// when only 3 bytes are covered
-	covered := proof.MaxLength(3)
+	// given properties that are false only for a 9-byte string
+	// when the usual 8 bytes are covered
 	cases := map[string]func(t testing.TB){
 		"index": func(t testing.TB) {
 			proof.ForAll(t, func(s string) bool {
-				proof.Given(len(s) < 4 || s[3] == 'x')
-				return len(s) != 4
-			}, covered)
+				proof.Given(len(s) < 9 || s[8] == 'x')
+				return len(s) != 9
+			})
 		},
 		"order": func(t testing.TB) {
 			proof.ForAll(t, func(s string) bool {
-				proof.Given(len(s) < 4 || s > "abcw" && s < "abcy")
-				return len(s) != 4
-			}, covered)
+				proof.Given(len(s) < 9 || s > "abcdefghw" && s < "abcdefghy")
+				return len(s) != 9
+			})
 		},
 		"join": func(t testing.TB) {
 			proof.ForAll(t, func(s string) bool {
-				proof.Given(len(s) < 4 || s+"y" == "abcxy")
-				return len(s) != 4
-			}, covered)
+				proof.Given(len(s) < 9 || s+"y" == "abcdefghxy")
+				return len(s) != 9
+			})
 		},
 	}
 	for name, prove := range cases {
@@ -863,7 +887,7 @@ func TestGivenReadingPastTheMaximumLengthOfAStringDoesNotHideInputs(t *testing.T
 			// then they aren't proved
 			assert.Empty(t, r.logs)
 			if assert.Len(t, r.errors, 1) {
-				assert.Contains(t, r.errors[0], "string s may have more than 3 bytes")
+				assert.Contains(t, r.errors[0], "string s may have more than 8 bytes")
 			}
 		})
 	}

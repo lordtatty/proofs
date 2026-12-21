@@ -36,6 +36,7 @@ const (
 // Verdict is what is known about a property.
 type Verdict struct {
 	Outcome Outcome
+	UpTo    int            // for Proved, the longest slice or string covered, if longer ones were left out
 	Inputs  string         // inputs that show the outcome, such as "x = 1, y = 2", if there are any to show
 	Pos     token.Position // where in the code, if it is about one place
 	Reason  string
@@ -45,6 +46,9 @@ type Verdict struct {
 func (v Verdict) String() string {
 	switch v.Outcome {
 	case Proved:
+		if v.UpTo > 0 {
+			return fmt.Sprintf("proved for all inputs up to length %d", v.UpTo)
+		}
 		return "proved for all inputs"
 	case Counterexample:
 		if v.Inputs == "" {
@@ -94,15 +98,20 @@ func Of(prop reflect.Value, tr *symex.Translation) Verdict {
 		v.Inputs = described(tr.Params, goArgs(tr, prop, model))
 		return v
 	}
+	proved := Verdict{Outcome: Proved}
 	if model, found := solution(tr, nil, tooLong); found {
-		return cannotProve(firing(tr.LongInputs, model)) // too long to show an example
+		_, coversAny := solution(tr, nil, term.Not(tooLong))
+		if tr.MaxLength == 0 || !coversAny {
+			return cannotProve(firing(tr.LongInputs, model)) // too long to show an example
+		}
+		proved.UpTo = tr.MaxLength
 	}
 
 	// A proof that covers no inputs at all proves nothing, so say so.
 	if _, covered := solution(tr, nil); !covered {
 		return Verdict{Outcome: CannotProve, Reason: "the Given conditions can never all be true, so no input is covered"}
 	}
-	return Verdict{Outcome: Proved}
+	return proved
 }
 
 // broken returns the verdict for a model that breaks the property, after

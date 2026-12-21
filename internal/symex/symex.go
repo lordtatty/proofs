@@ -82,6 +82,8 @@ type Translation struct {
 	// LongInputs lists the slices and strings in Params, each with when it
 	// is longer than Options.MaxLength.
 	LongInputs []Site
+	// MaxLength is Options.MaxLength, or zero if it wasn't set.
+	MaxLength int
 	// Guesses lists where the code goes on in a way Go doesn't promise,
 	// such as an append finding spare capacity. The formulas cover every
 	// way, so what they say may not be what running the code does.
@@ -111,7 +113,10 @@ type Site struct {
 	Remedy string // for a limit, what the user can do about it
 }
 
-const maxLengthRemedy = "limit the length with proof.Given, or raise the limit with proof.MaxLength"
+const (
+	longInputRemedy = "say how long to cover with proof.MaxLength, or limit the length with proof.Given"
+	maxLengthRemedy = "limit the length with proof.Given, or raise the limit with proof.MaxLength"
+)
 
 // The proof.Given function, recognised by name so this package needn't
 // import package proof.
@@ -151,7 +156,8 @@ func Translate(fn *ssa.Function, opts Options) (tr *Translation, err error) {
 	if opts.MaxIterations <= 0 {
 		opts.MaxIterations = DefaultMaxIterations
 	}
-	if opts.MaxLength <= 0 {
+	chosen := max(opts.MaxLength, 0)
+	if chosen == 0 {
 		opts.MaxLength = DefaultMaxLength
 	}
 
@@ -183,6 +189,7 @@ func Translate(fn *ssa.Function, opts Options) (tr *Translation, err error) {
 		Panics:      out.panics,
 		Limits:      out.limits,
 		LongInputs:  in.long,
+		MaxLength:   chosen,
 		Guesses:     out.guesses,
 	}, nil
 }

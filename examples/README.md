@@ -50,10 +50,14 @@ rules.
 - Loops are unrolled 16 times by default. If some input needs more, the test
   fails with `cannot prove` and an example input. Narrow the inputs with
   `proof.Given`, or pass `proof.MaxIterations(n)` to `ForAll`.
-- Slices and strings are covered up to 8 elements or bytes by default. Limit
-  the length with `proof.Given`, as in `proof.Given(len(xs) <= 5)`, or the
-  test fails with `cannot prove`. For longer ones, pass `proof.MaxLength(n)`
-  to `ForAll`. Two slice parameters never share memory.
+- Slices and strings can only be covered up to some length. Pass
+  `proof.MaxLength(5)` to `ForAll` to choose it, and the result says "proved
+  for all inputs up to length 5". Without it, an input that may be longer
+  than 8 fails the test with `cannot prove`.
+- `proof.Given(len(xs) <= 5)` limits the length too, but says that longer ones
+  aren't valid input, so the result doesn't mention it. Use it for the code's
+  own rules, or to limit one parameter and not the others.
+- Two slice parameters never share memory.
 - Go doesn't promise how much spare capacity `append` leaves, so a property
   that relies on it fails with `cannot prove`.
 - Supported so far: integers, bools, strings (including `range`, and
@@ -84,9 +88,9 @@ $ go test -tags demo ./examples/...
 --- FAIL: TestBestIsOneOfTheScoresEvenWithNone
     scores_demo_test.go:16: panics with all = []: index out of range at scores.go:6:16
 --- FAIL: TestBestIsOneOfTheScoresHoweverMany
-    scores_demo_test.go:25: cannot prove: scores_demo_test.go:25:23: slice all may have more than 4 elements; limit the length with proof.Given, or raise the limit with proof.MaxLength
+    scores_demo_test.go:24: cannot prove: scores_demo_test.go:24:23: slice all may have more than 8 elements; say how long to cover with proof.MaxLength, or limit the length with proof.Given
 --- FAIL: TestEachResultKeepsItsOwnExtraScore
-    scores_demo_test.go:35: cannot prove: scores.go:39:15: the result depends on how much spare capacity append leaves, which Go doesn't promise, for example with all = []; copy the slice before appending to it twice
+    scores_demo_test.go:34: cannot prove: scores.go:39:15: the result depends on how much spare capacity append leaves, which Go doesn't promise, for example with all = []; copy the slice before appending to it twice
 --- FAIL: TestNobodyPaysMoreThanTheWholeBillWithoutValidation
     split_demo_test.go:17: panics with total = 0, people = 0: integer divide by zero at split.go:12:15
 ```

@@ -151,8 +151,9 @@ func TestCounterexampleThatRunningTheCodeContradictsIsAnInternalError(t *testing
 
 func TestVerdictReadsAsAMessage(t *testing.T) {
 	cases := map[string]verdict.Verdict{
-		"proved for all inputs": {Outcome: verdict.Proved},
-		"counterexample: x = 7": {Outcome: verdict.Counterexample, Inputs: "x = 7"},
+		"proved for all inputs":                {Outcome: verdict.Proved},
+		"proved for all inputs up to length 3": {Outcome: verdict.Proved, UpTo: 3},
+		"counterexample: x = 7":                {Outcome: verdict.Counterexample, Inputs: "x = 7"},
 		"panics with x = 0: integer divide by zero at shop.go:3:1": {
 			Outcome: verdict.Panics, Inputs: "x = 0", Pos: at(3), Reason: "integer divide by zero",
 		},

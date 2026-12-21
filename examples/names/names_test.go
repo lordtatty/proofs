@@ -17,10 +17,8 @@ func TestValidNamesAreAlreadyLowerCase(t *testing.T) {
 
 func TestLowerTwiceIsTheSameAsOnce(t *testing.T) {
 	proof.ForAll(t, func(s string) bool {
-		proof.Given(len(s) <= 6)
-
 		return names.Lower(names.Lower(s)) == names.Lower(s)
-	})
+	}, proof.MaxLength(6))
 }
 
 func TestShorteningAValidNameKeepsItValid(t *testing.T) {
