@@ -11,7 +11,9 @@
 // own; signed and unsigned operations (Slt versus Ult) read the same bits
 // differently, just as Go's int8(-1) and uint8(255) are the same byte.
 //
-// Terms are immutable and can be shared freely between formulas.
+// Terms are immutable and can be shared freely between formulas. Formulas
+// whose value is plain from their constants are simplified as they are built:
+// Add of 1 and 2 is the constant 3.
 package term
 
 import (
@@ -130,6 +132,11 @@ func (t *Term) Name() string { return t.name }
 // Value returns a constant's value: its bits, or 0/1 for a boolean.
 func (t *Term) Value() uint64 { return t.value }
 
+// IsTrue and IsFalse report whether t is that boolean constant. A formula
+// that merely always comes out that way may be neither.
+func (t *Term) IsTrue() bool  { return t.sort.IsBool() && t.kind == KindConst && t.value == 1 }
+func (t *Term) IsFalse() bool { return t.sort.IsBool() && t.kind == KindConst && t.value == 0 }
+
 // Args returns t's operands. The caller must not modify the slice.
 func (t *Term) Args() []*Term { return t.args }
 
@@ -177,21 +184,50 @@ func False() *Term { return Const(Bool, 0) }
 func Not(a *Term) *Term { return op(KindNot, Bool, mustBool(a)) }
 
 // And is a && b.
-func And(a, b *Term) *Term { return op(KindAnd, Bool, mustBool(a), mustBool(b)) }
+func And(a, b *Term) *Term {
+	switch mustBool(a); {
+	case mustBool(b).IsFalse() || a.IsTrue():
+		return b
+	case a.IsFalse() || b.IsTrue():
+		return a
+	}
+	return op(KindAnd, Bool, a, b)
+}
 
 // Or is a || b.
-func Or(a, b *Term) *Term { return op(KindOr, Bool, mustBool(a), mustBool(b)) }
+func Or(a, b *Term) *Term {
+	switch mustBool(a); {
+	case mustBool(b).IsTrue() || a.IsFalse():
+		return b
+	case a.IsTrue() || b.IsFalse():
+		return a
+	}
+	return op(KindOr, Bool, a, b)
+}
 
 // Implies is "if a then b", the same as !a || b.
 func Implies(a, b *Term) *Term { return Or(Not(a), b) }
 
 // Eq is a == b, for two booleans or two bit-vectors of the same width.
-func Eq(a, b *Term) *Term { return op(KindEq, Bool, sameSort(a, b)...) }
+func Eq(a, b *Term) *Term {
+	if a == b {
+		return True()
+	}
+	return op(KindEq, Bool, sameSort(a, b)...)
+}
 
 // Ite is "if cond then a else b"; a and b must have the same sort.
 func Ite(cond, a, b *Term) *Term {
-	args := sameSort(a, b)
-	return op(KindIte, a.sort, mustBool(cond), args[0], args[1])
+	sameSort(a, b)
+	switch {
+	case mustBool(cond).IsTrue() || a == b:
+		return a
+	case cond.IsFalse():
+		return b
+	case a.kind == KindConst && b.kind == KindConst && a.value == b.value:
+		return a
+	}
+	return op(KindIte, a.sort, cond, a, b)
 }
 
 // Add is a + b, wrapping on overflow.
@@ -289,8 +325,15 @@ func Sle(a, b *Term) *Term { return Not(Slt(b, a)) }
 func Sgt(a, b *Term) *Term { return Slt(b, a) }
 func Sge(a, b *Term) *Term { return Not(Slt(a, b)) }
 
+// op returns the operation k on args, worked out if they are all constants.
 func op(k Kind, s Sort, args ...*Term) *Term {
-	return &Term{kind: k, sort: s, args: args}
+	t := &Term{kind: k, sort: s, args: args}
+	for _, a := range args {
+		if a.kind != KindConst {
+			return t
+		}
+	}
+	return Const(s, Eval(t, nil))
 }
 
 func bvOp(k Kind, a, b *Term) *Term {

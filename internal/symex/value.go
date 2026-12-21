@@ -14,29 +14,32 @@ import (
 // value is what a Go value looks like to symex. It is one of:
 //
 //   - *term.Term, for an integer or bool
-//   - *structVal
+//   - *compositeVal
 //   - *pointerVal
+//   - *sliceVal
 //
 // Values are immutable, so they can be shared between paths.
 type value interface{}
 
-// structVal holds one value per field, in declaration order.
-type structVal struct {
-	fields []value
+// compositeVal is a struct or array: one value per field, in declaration
+// order, or per element.
+type compositeVal struct {
+	parts []value
 }
 
 // pointerVal is every variable a pointer may point at, each with when it
-// does, and when it is nil instead. Exactly one of those holds at a time.
+// does, and when it is nil instead. Exactly one of those holds at a time,
+// unless the code has already panicked.
 type pointerVal struct {
 	targets []target
 	isNil   *term.Term
 }
 
-// target is a variable, or a field inside it.
+// target is a variable, or a field or element inside it.
 type target struct {
 	when *term.Term
 	obj  *object
-	path []int // field indexes leading from obj to what is pointed at
+	path []int // field and element indexes leading from obj to what is pointed at
 }
 
 func (a target) sameVariable(b target) bool {
@@ -53,9 +56,30 @@ func pointerTo(obj *object) *pointerVal {
 func (p *pointerVal) field(i int) *pointerVal {
 	f := &pointerVal{isNil: term.False()}
 	for _, tg := range p.targets {
-		f.targets = append(f.targets, target{when: tg.when, obj: tg.obj, path: append(slices.Clone(tg.path), i)})
+		f.targets = append(f.targets, tg.part(i, term.True()))
 	}
 	return f
+}
+
+// element returns a pointer to element i of the n-element array p points at.
+// It points nowhere when i is out of range.
+func (p *pointerVal) element(i *term.Term, n int) *pointerVal {
+	e := &pointerVal{isNil: term.False()}
+	for k := range n {
+		here := term.Eq(i, term.Const(i.Sort(), uint64(k)))
+		if here.IsFalse() {
+			continue
+		}
+		for _, tg := range p.targets {
+			e.targets = append(e.targets, tg.part(k, here))
+		}
+	}
+	return e
+}
+
+// part returns part i of tg, pointed at only when also holds too.
+func (tg target) part(i int, also *term.Term) target {
+	return target{when: term.And(tg.when, also), obj: tg.obj, path: append(slices.Clone(tg.path), i)}
 }
 
 // whenAt is when p points at the same variable as tg.
@@ -70,38 +94,81 @@ func (p *pointerVal) whenAt(tg target) *term.Term {
 
 // itePointer is "if cond then a else b".
 func itePointer(cond *term.Term, a, b *pointerVal) *pointerVal {
-	p := &pointerVal{isNil: iteTerm(cond, a.isNil, b.isNil)}
+	p := &pointerVal{isNil: term.Ite(cond, a.isNil, b.isNil)}
 	for _, tg := range slices.Concat(a.targets, b.targets) {
 		if slices.ContainsFunc(p.targets, tg.sameVariable) {
 			continue
 		}
-		tg.when = iteTerm(cond, a.whenAt(tg), b.whenAt(tg))
+		tg.when = term.Ite(cond, a.whenAt(tg), b.whenAt(tg))
 		p.targets = append(p.targets, tg)
 	}
 	return p
 }
 
-// iteTerm is term.Ite, but stays a plain constant when a and b are the same
-// one, which lets panicAt skip pointers that are never nil.
-func iteTerm(cond, a, b *term.Term) *term.Term {
-	if a.Kind() == term.KindConst && b.Kind() == term.KindConst && a.Value() == b.Value() {
-		return a
-	}
-	return term.Ite(cond, a, b)
+// inputs makes the unknown values a function is called with.
+type inputs struct {
+	fn        *ssa.Function
+	maxLength int // how many elements each slice has room for
+
+	exists *term.Term   // when the value being made is part of the input, not past a slice's end
+	vars   []*term.Term // every variable made so far
+	mem    memory       // the arrays behind the slices made so far
+	long   []Site       // when a slice has more than maxLength elements
+	assume *term.Term   // what holds for every real Go value, such as len >= 0
 }
 
-// inputValue returns a value of type typ in which every integer and bool is
-// an unknown. A struct's unknowns are named after their fields, as in
-// "o.Addr.Zip".
-func inputValue(fn *ssa.Function, name string, typ types.Type, pos token.Pos) value {
-	st, ok := typ.Underlying().(*types.Struct)
-	if !ok {
-		return term.Var(name, sortOf(fn, typ, pos))
+// value returns a value of type typ in which every integer and bool is an
+// unknown, named after where it is, as in "o.Addr.Zip" or "a[2]".
+func (in *inputs) value(name string, typ types.Type, pos token.Pos) value {
+	switch u := typ.Underlying().(type) {
+	case *types.Struct:
+		v := &compositeVal{}
+		for f := range u.Fields() {
+			v.parts = append(v.parts, in.value(name+"."+f.Name(), f.Type(), pos))
+		}
+		return v
+	case *types.Slice:
+		return in.slice(name, u.Elem(), pos)
+	case *types.Array:
+		v := &compositeVal{}
+		for i := range arrayLen(in.fn, u, pos) {
+			v.parts = append(v.parts, in.value(fmt.Sprintf("%s[%d]", name, i), u.Elem(), pos))
+		}
+		return v
 	}
-	v := &structVal{}
-	for f := range st.Fields() {
-		v.fields = append(v.fields, inputValue(fn, name+"."+f.Name(), f.Type(), pos))
+	return in.variable(name, sortOf(in.fn, typ, pos))
+}
+
+// slice returns an unknown slice of up to maxLength elements, whose length
+// is the variable "len(name)". It is nil when "name==nil" is true.
+func (in *inputs) slice(name string, elem types.Type, pos token.Pos) *sliceVal {
+	length := in.variable("len("+name+")", term.BV(64))
+	in.assume = term.And(in.assume, term.Sge(length, term.Int(64, 0)))
+	isNil := in.variable(name+"==nil", term.Bool)
+	in.assume = term.And(in.assume, term.Implies(isNil, term.Eq(length, term.Int(64, 0))))
+	in.long = append(in.long, Site{
+		When:   term.And(in.exists, term.Sgt(length, term.Int(64, int64(in.maxLength)))),
+		Pos:    position(in.fn, pos),
+		Reason: fmt.Sprintf("slice %s may have more than %d elements", name, in.maxLength),
+		Remedy: maxLengthRemedy,
+	})
+
+	array := &object{name: name, partial: true}
+	elems := &compositeVal{}
+	exists := in.exists
+	defer func() { in.exists = exists }()
+	for i := range in.maxLength {
+		in.exists = term.And(exists, term.Slt(term.Int(64, int64(i)), length))
+		elems.parts = append(elems.parts, in.value(fmt.Sprintf("%s[%d]", name, i), elem, pos))
 	}
+	in.mem[array] = elems
+	backing := itePointer(isNil, &pointerVal{isNil: term.True()}, pointerTo(array))
+	return &sliceVal{array: backing, off: term.Int(64, 0), len: length, cap: length, capIsMin: term.Not(isNil)}
+}
+
+func (in *inputs) variable(name string, s term.Sort) *term.Term {
+	v := term.Var(name, s)
+	in.vars = append(in.vars, v)
 	return v
 }
 
@@ -110,14 +177,33 @@ func zeroValue(fn *ssa.Function, typ types.Type, pos token.Pos) value {
 	switch u := typ.Underlying().(type) {
 	case *types.Pointer:
 		return &pointerVal{isNil: term.True()}
+	case *types.Slice:
+		return nilSlice()
 	case *types.Struct:
-		v := &structVal{}
+		v := &compositeVal{}
 		for f := range u.Fields() {
-			v.fields = append(v.fields, zeroValue(fn, f.Type(), pos))
+			v.parts = append(v.parts, zeroValue(fn, f.Type(), pos))
 		}
 		return v
+	case *types.Array:
+		return zeroArray(fn, u.Elem(), arrayLen(fn, u, pos), pos)
 	}
 	return term.Const(sortOf(fn, typ, pos), 0)
+}
+
+func zeroArray(fn *ssa.Function, elem types.Type, n int, pos token.Pos) *compositeVal {
+	return &compositeVal{parts: slices.Repeat([]value{zeroValue(fn, elem, pos)}, n)}
+}
+
+// maxArrayLen is the longest array symex takes on; each element is a value of
+// its own, so longer ones would take too much time and memory.
+const maxArrayLen = 1024
+
+func arrayLen(fn *ssa.Function, typ *types.Array, pos token.Pos) int {
+	if typ.Len() > maxArrayLen {
+		unsupported(fn, pos, fmt.Sprintf("array of more than %d elements", maxArrayLen))
+	}
+	return int(typ.Len())
 }
 
 // ite is "if cond then a else b" for two values of the same Go type.
@@ -127,15 +213,17 @@ func ite(cond *term.Term, a, b value) value {
 	}
 	switch a := a.(type) {
 	case *term.Term:
-		return iteTerm(cond, a, b.(*term.Term))
-	case *structVal:
-		v := &structVal{}
-		for i := range a.fields {
-			v.fields = append(v.fields, ite(cond, a.fields[i], b.(*structVal).fields[i]))
+		return term.Ite(cond, a, b.(*term.Term))
+	case *compositeVal:
+		v := &compositeVal{}
+		for i := range a.parts {
+			v.parts = append(v.parts, ite(cond, a.parts[i], b.(*compositeVal).parts[i]))
 		}
 		return v
 	case *pointerVal:
 		return itePointer(cond, a, b.(*pointerVal))
+	case *sliceVal:
+		return iteSlice(cond, a, b.(*sliceVal))
 	}
 	panic(fmt.Sprintf("symex: unexpected value %T", a))
 }
@@ -158,13 +246,21 @@ func equal(fn *ssa.Function, pos token.Pos, typ types.Type, a, b value) *term.Te
 			unsupported(fn, pos, "comparing pointers to zero-size variables")
 		}
 		return samePointer(a.(*pointerVal), b.(*pointerVal))
+	case *types.Slice: // Go only compares slices with nil
+		return samePointer(a.(*sliceVal).array, b.(*sliceVal).array)
 	case *types.Struct:
 		eq := term.True()
 		for i := range u.NumFields() {
 			if u.Field(i).Name() == "_" {
 				continue // Go's == ignores blank fields
 			}
-			eq = term.And(eq, equal(fn, pos, u.Field(i).Type(), a.(*structVal).fields[i], b.(*structVal).fields[i]))
+			eq = term.And(eq, equal(fn, pos, u.Field(i).Type(), a.(*compositeVal).parts[i], b.(*compositeVal).parts[i]))
+		}
+		return eq
+	case *types.Array:
+		eq := term.True()
+		for i := range a.(*compositeVal).parts {
+			eq = term.And(eq, equal(fn, pos, u.Elem(), a.(*compositeVal).parts[i], b.(*compositeVal).parts[i]))
 		}
 		return eq
 	}

@@ -42,7 +42,8 @@ See [examples](examples/) for more, including how to see failing proofs.
 
 ## Status
 
-Early. Proving works for integers, bools, structs and pointers: arithmetic
+Early. Proving works for integers, bools, structs, pointers, arrays and slices
+(up to a maximum length, with out-of-range detection): arithmetic
 including `/` and `%` (with divide-by-zero detection), bitwise operators,
 shifts, integer conversions, `if`/`else`, `&&`, `||`, loops (unrolled up to a
 limit), reading and writing through pointers (with nil detection), `panic`,

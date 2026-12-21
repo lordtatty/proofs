@@ -37,9 +37,9 @@
 // rules. A guard clause that returns true for other inputs means the same
 // thing as Given, if you prefer plain Go.
 //
-// Only part of Go can be proved so far: integers, bools, structs and
-// pointers to them, and functions built from these. Anything else (strings,
-// slices, interfaces, ...) fails the test with "cannot prove" and the
+// Only part of Go can be proved so far: integers, bools, structs,
+// arrays, slices and pointers, and functions built from these. Anything else
+// (strings, append, interfaces, ...) fails the test with "cannot prove" and the
 // reason, rather than passing without a proof.
 package proof
 
@@ -60,7 +60,9 @@ import (
 //
 // prop must be a function returning a bool, written as a function literal or
 // a named function. It can take any number of parameters, each an integer, a
-// bool, or a struct whose fields are all exported and of these types.
+// bool, or a struct, array or slice of these. Struct fields must all be
+// exported. Slices are covered up to a maximum length (see MaxLength), and
+// two slice parameters never share memory.
 // It must not capture variables from the surrounding test.
 //
 // ForAll passes silently when the property is proved (go test -v shows
@@ -68,10 +70,10 @@ import (
 //
 //   - a counterexample: inputs for which prop returns false;
 //   - a panic: inputs for which prop, or code it calls, panics, such as
-//     dividing by zero or following a nil pointer;
+//     dividing by zero, following a nil pointer or indexing out of range;
 //   - "cannot prove", with the reason, such as code that isn't supported
-//     yet, or a loop that may run more times than ForAll unrolls it
-//     (see MaxIterations).
+//     yet, a loop that may run more times than ForAll unrolls it (see
+//     MaxIterations), or a slice that may be too long (see MaxLength).
 func ForAll(t testing.TB, prop any, opts ...Option) {
 	t.Helper()
 
@@ -97,37 +99,56 @@ func ForAll(t testing.TB, prop any, opts ...Option) {
 		t.Errorf("cannot prove: %v", err)
 		return
 	}
-	tr, err := symex.Translate(fn, symex.Options{MaxIterations: cfg.maxIterations})
+	tr, err := symex.Translate(fn, symex.Options{MaxIterations: cfg.maxIterations, MaxLength: cfg.maxLength})
 	if err != nil {
 		t.Errorf("cannot prove: %v", err)
 		return
 	}
 
-	// First: within the loop limits, is there an input that panics or
-	// makes the property false?
+	// First: within the limits, is there an input that panics or makes the
+	// property false?
 	panics := anyOf(tr.Panics)
-	tooLong := anyOf(tr.LoopLimits)
-	model, found := solve.Check(tr.Assumptions, term.Not(tooLong), term.Or(panics, term.Not(tr.Result)))
+	pastLimit := anyOf(tr.Limits)
+	tooLong := anyOf(tr.LongInputs)
+	model, found := solution(tr, term.Not(tooLong), term.Not(pastLimit), term.Or(panics, term.Not(tr.Result)))
 	if found {
 		reportCounterexample(t, fv, tr, model)
 		return
 	}
 
-	// Then: is there an input the unrolled loops don't cover?
-	if model, found := solve.Check(tr.Assumptions, tooLong); found {
-		site := firing(tr.LoopLimits, model)
-		t.Errorf("cannot prove: %v: %s, for example with %s; "+
-			"limit the inputs with proof.Given, or raise the limit with proof.MaxIterations",
-			site.Pos, site.Reason, show(tr, fv, model))
+	// Then: is there an input past the limits?
+	if model, found := solution(tr, term.Not(tooLong), pastLimit); found {
+		site := firing(tr.Limits, model)
+		t.Errorf("cannot prove: %v: %s, for example with %s; %s", site.Pos, site.Reason, show(tr, fv, model), site.Remedy)
+		return
+	}
+	if model, found := solution(tr, tooLong); found {
+		site := firing(tr.LongInputs, model) // too long to show an example
+		t.Errorf("cannot prove: %v: %s; %s", site.Pos, site.Reason, site.Remedy)
 		return
 	}
 
 	// A proof that covers no inputs at all proves nothing, so say so.
-	if _, covered := solve.Check(tr.Assumptions); !covered {
+	if _, covered := solution(tr); !covered {
 		t.Errorf("cannot prove: the Given conditions can never all be true, so no input is covered")
 		return
 	}
 	t.Logf("proved for all inputs")
+}
+
+// solution looks for inputs within the assumptions that make every one of
+// conds true, giving a value to every variable, relevant or not.
+func solution(tr *symex.Translation, conds ...*term.Term) (term.Env, bool) {
+	model, found := solve.Check(append(conds, tr.Assumptions)...)
+	if !found {
+		return nil, false
+	}
+	for _, v := range tr.Vars {
+		if _, set := model[v.Name()]; !set {
+			model[v.Name()] = 0
+		}
+	}
+	return model, true
 }
 
 // Option changes how ForAll works.
@@ -135,6 +156,13 @@ type Option func(*config)
 
 type config struct {
 	maxIterations int
+	maxLength     int
+}
+
+// MaxLength sets how many elements ForAll gives each slice, 8 by default.
+// Longer slices aren't covered, and ForAll says so rather than passing.
+func MaxLength(n int) Option {
+	return func(c *config) { c.maxLength = n }
 }
 
 // MaxIterations sets how many times ForAll unrolls each loop, 16 by
@@ -186,6 +214,10 @@ func show(tr *symex.Translation, fv reflect.Value, model term.Env) string {
 	args := goArgs(tr, fv, model)
 	parts := make([]string, len(args))
 	for i, p := range tr.Params {
+		if args[i].Kind() == reflect.Slice && args[i].IsNil() {
+			parts[i] = p + " = nil" // %v would show it as empty
+			continue
+		}
 		parts[i] = fmt.Sprintf("%s = %+v", p, args[i])
 	}
 	return strings.Join(parts, ", ")
@@ -256,12 +288,18 @@ func unsupportedInput(typ reflect.Type) string {
 			}
 		}
 		return ""
+	case reflect.Array, reflect.Slice:
+		if why := unsupportedInput(typ.Elem()); why != "" {
+			return fmt.Sprintf(", whose elements are %v%s", typ.Elem(), why)
+		}
+		return ""
 	}
-	return "; only integers, bools and structs of them are supported"
+	return "; only integers, bools, and structs, arrays and slices of them are supported"
 }
 
 // goValue builds the Go value of type typ that the solver chose for the
-// variable called name, or for a struct, for the variables of its fields.
+// variable called name, or for a struct or array, for the variables of its
+// parts, named as symex.Translation.Params says.
 func goValue(typ reflect.Type, name string, model term.Env) reflect.Value {
 	v := reflect.New(typ).Elem()
 	switch typ.Kind() {
@@ -269,6 +307,14 @@ func goValue(typ reflect.Type, name string, model term.Env) reflect.Value {
 		for i := 0; i < typ.NumField(); i++ {
 			f := typ.Field(i)
 			v.Field(i).Set(goValue(f.Type, name+"."+f.Name, model))
+		}
+	case reflect.Array, reflect.Slice:
+		if typ.Kind() == reflect.Slice && model[name+"==nil"] == 0 {
+			length := int(model["len("+name+")"])
+			v.Set(reflect.MakeSlice(typ, length, length))
+		}
+		for i := 0; i < v.Len(); i++ {
+			v.Index(i).Set(goValue(typ.Elem(), fmt.Sprintf("%s[%d]", name, i), model))
 		}
 	case reflect.Bool:
 		v.SetBool(model[name] == 1)

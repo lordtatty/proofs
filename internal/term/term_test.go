@@ -179,3 +179,34 @@ func bit(b bool) uint64 {
 	}
 	return 0
 }
+
+func TestOperationsOnConstantsGiveAConstant(t *testing.T) {
+	sum := term.Add(term.Int(8, 100), term.Int(8, 100))
+	assert.Equal(t, term.Int(8, -56), sum)
+	assert.Equal(t, term.True(), term.Slt(sum, term.Int(8, 0)))
+}
+
+func TestKnownSideDecidesTheFormula(t *testing.T) {
+	p, x, y := term.Var("p", term.Bool), term.Var("x", term.BV(8)), term.Var("y", term.BV(8))
+	cases := []struct {
+		name      string
+		got, want *term.Term
+	}{
+		{"false && p", term.And(term.False(), p), term.False()},
+		{"p && false", term.And(p, term.False()), term.False()},
+		{"true && p", term.And(term.True(), p), p},
+		{"p && true", term.And(p, term.True()), p},
+		{"true || p", term.Or(term.True(), p), term.True()},
+		{"p || true", term.Or(p, term.True()), term.True()},
+		{"false || p", term.Or(term.False(), p), p},
+		{"p || false", term.Or(p, term.False()), p},
+		{"if true", term.Ite(term.True(), x, y), x},
+		{"if false", term.Ite(term.False(), x, y), y},
+		{"both sides the same", term.Ite(p, x, x), x},
+		{"both sides the same constant", term.Ite(p, term.Int(8, 5), term.Int(8, 5)), term.Int(8, 5)},
+		{"x == x", term.Eq(x, x), term.True()},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) { assert.Equal(t, c.want, c.got) })
+	}
+}

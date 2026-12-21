@@ -228,11 +228,54 @@ func Aliases(a, b int8) int8 {
 }
 `
 
+// slicesSrc is appended to shapesSrc.
+const slicesSrc = `
+func Window(a, b int8) int8 {
+	s := []int8{5, 6, 7, 8, 9}
+	w := s[a:b]
+	total := int8(len(w)*10 + cap(w))
+	for i, v := range w {
+		total += v * int8(i+1)
+	}
+	if len(w) > 1 {
+		w[1] = 100
+	}
+	return total ^ s[2]
+}
+
+func WindowOfWindow(a, b int8) int8 {
+	array := [6]int8{1, 2, 3, 4, 5, 6}
+	s := array[1:3]
+	w := s[a : b : b+1]
+	w[0]++
+	return array[1] + 3*array[2] + 5*array[3] + int8(cap(w))
+}
+
+func Made(a, b int8) int8 {
+	s := make([]int8, a%8, 7)
+	var none []int8
+	if b > 0 {
+		s = none
+	}
+	if s == nil {
+		return int8(len(s) + len(none[0:0]))
+	}
+	s[b&3] = b
+	return s[0] + 2*s[len(s)-1]
+}
+
+func Grid(a, b int8) int8 {
+	rows := [][]int8{{1, 2}, {3}, nil}
+	rows[1], rows[2] = rows[2], rows[1]
+	return rows[a][b]
+}
+`
+
 // TestMatchesGo translates small functions and checks the formulas, via
 // term.Eval, against the same functions compiled by Go, for every pair of
 // 8-bit inputs.
 func TestMatchesGo(t *testing.T) {
-	pkg := build(t, shapesSrc+structsSrc)
+	pkg := build(t, shapesSrc+structsSrc+slicesSrc)
 	cases := []struct {
 		name string
 		goFn func(a, b uint8) uint64 // the same function, compiled by Go
@@ -252,6 +295,10 @@ func TestMatchesGo(t *testing.T) {
 		{"StructCopy", func(a, b uint8) uint64 { return u(structCopy(int8(a), int8(b))) }},
 		{"LinkedList", func(a, b uint8) uint64 { return u(linkedList(int8(a), int8(b))) }},
 		{"Aliases", func(a, b uint8) uint64 { return u(aliases(int8(a), int8(b))) }},
+		{"Window", func(a, b uint8) uint64 { return u(window(int8(a), int8(b))) }},
+		{"WindowOfWindow", func(a, b uint8) uint64 { return u(windowOfWindow(int8(a), int8(b))) }},
+		{"Made", func(a, b uint8) uint64 { return u(made(int8(a), int8(b))) }},
+		{"Grid", func(a, b uint8) uint64 { return u(grid(int8(a), int8(b))) }},
 		{"Check", func(a, b uint8) uint64 { return u(check(int8(a), int8(b))) }},
 	}
 	for _, c := range cases {
@@ -275,7 +322,7 @@ func TestMatchesGo(t *testing.T) {
 					if panicked {
 						continue
 					}
-					require.False(t, anyFires(tr.LoopLimits, env), "%s(%d, %d) hit a loop limit", c.name, a, b)
+					require.False(t, anyFires(tr.Limits, env), "%s(%d, %d) hit a loop limit", c.name, a, b)
 					if got := term.Eval(tr.Result, env); got != want {
 						t.Fatalf("%s(%d, %d): formula gives %d, Go gives %d", c.name, int8(a), int8(b), got, want)
 					}
@@ -403,6 +450,46 @@ func aliases(a, b int8) int8 {
 	return *f + q.x
 }
 
+func window(a, b int8) int8 {
+	s := []int8{5, 6, 7, 8, 9}
+	w := s[a:b]
+	total := int8(len(w)*10 + cap(w))
+	for i, v := range w {
+		total += v * int8(i+1)
+	}
+	if len(w) > 1 {
+		w[1] = 100
+	}
+	return total ^ s[2]
+}
+
+func windowOfWindow(a, b int8) int8 {
+	array := [6]int8{1, 2, 3, 4, 5, 6}
+	s := array[1:3]
+	w := s[a : b : b+1]
+	w[0]++
+	return array[1] + 3*array[2] + 5*array[3] + int8(cap(w))
+}
+
+func made(a, b int8) int8 {
+	s := make([]int8, a%8, 7)
+	var none []int8
+	if b > 0 {
+		s = none
+	}
+	if s == nil {
+		return int8(len(s) + len(none[0:0]))
+	}
+	s[b&3] = b
+	return s[0] + 2*s[len(s)-1]
+}
+
+func grid(a, b int8) int8 {
+	rows := [][]int8{{1, 2}, {3}, nil}
+	rows[1], rows[2] = rows[2], rows[1]
+	return rows[a][b]
+}
+
 const unsupportedSrc = `package p
 
 func Float(x float64) bool {
@@ -467,13 +554,13 @@ func TestLoopLimits(t *testing.T) {
 	pkg := build(t, loopSrc)
 	tr, err := symex.Translate(pkg.Func("Sum"), symex.Options{MaxIterations: 5})
 	require.NoError(t, err)
-	require.Len(t, tr.LoopLimits, 1)
-	assert.Equal(t, 5, tr.LoopLimits[0].Pos.Line)
-	assert.Contains(t, tr.LoopLimits[0].Reason, "more than 5 times")
+	require.Len(t, tr.Limits, 1)
+	assert.Equal(t, 5, tr.Limits[0].Pos.Line)
+	assert.Contains(t, tr.Limits[0].Reason, "more than 5 times")
 
 	for n := -3; n <= 10; n++ {
 		env := term.Env{"n": uint64(n)}
-		tooLong := term.Eval(tr.LoopLimits[0].When, env) == 1
+		tooLong := term.Eval(tr.Limits[0].When, env) == 1
 		assert.Equal(t, n > 4, tooLong, "n = %d", n)
 		if !tooLong {
 			assert.Equal(t, uint64(max(n, 0)*(max(n, 0)+1)/2), term.Eval(tr.Result, env), "n = %d", n)
@@ -491,4 +578,22 @@ func TestPanicSites(t *testing.T) {
 	tr = translate(t, pkg, "Div")
 	require.Len(t, tr.Panics, 2)
 	assert.Equal(t, "integer divide by zero", tr.Panics[0].Reason)
+}
+
+const countedSrc = `package p
+
+func Triple(x int) int {
+	s := 0
+	for i := 0; i < 3; i++ {
+		s += x
+	}
+	return s
+}
+`
+
+func TestLoopWithAKnownCountHasNoLimit(t *testing.T) {
+	pkg := build(t, countedSrc)
+	tr := translate(t, pkg, "Triple")
+	assert.Empty(t, tr.Limits)
+	assert.Equal(t, uint64(21), term.Eval(tr.Result, term.Env{"x": 7}))
 }

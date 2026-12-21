@@ -44,19 +44,29 @@ import (
 // Options says otherwise.
 const DefaultMaxIterations = 16
 
+// DefaultMaxLength is how many elements each slice of unknown length has
+// room for unless Options says otherwise.
+const DefaultMaxLength = 8
+
 // Options tunes a translation.
 type Options struct {
 	// MaxIterations is how many times each loop may go round before the
 	// translation gives up on that path. Zero means DefaultMaxIterations.
 	MaxIterations int
+	// MaxLength is how many elements to keep track of in each slice of
+	// unknown length. Zero means DefaultMaxLength.
+	MaxLength int
 }
 
 // Translation is a function turned into a formula.
 type Translation struct {
 	// Params holds the parameters' names. An integer or bool parameter is
-	// the variable of that name; a struct has one variable per field, named
-	// like "o.Addr.Zip".
+	// the variable of that name; a struct or array has one variable per field
+	// or element, named like "o.Addr.Zip" or "a[2]", and a slice also has
+	// "len(xs)" and "xs==nil".
 	Params []string
+	// Vars holds every variable, whether or not the formulas below use it.
+	Vars []*term.Term
 	// Result is the function's return value in terms of those variables. It is
 	// meaningless for inputs where the function panics or a loop runs too
 	// long.
@@ -67,9 +77,13 @@ type Translation struct {
 	// Panics lists every place the code can panic, each with the formula
 	// for when it does.
 	Panics []Site
-	// LoopLimits lists loops that, for some inputs, need more iterations
-	// than were unrolled. For those inputs the translation says nothing.
-	LoopLimits []Site
+	// Limits lists where the translation gives up for some inputs, such as
+	// a loop that needs more iterations than were unrolled. For those
+	// inputs it says nothing.
+	Limits []Site
+	// LongInputs lists the slices in Params, each with when it has more
+	// elements than Options.MaxLength.
+	LongInputs []Site
 }
 
 // Site is a place in the code where something can happen, and when.
@@ -77,7 +91,10 @@ type Site struct {
 	When   *term.Term
 	Pos    token.Position
 	Reason string
+	Remedy string // for a limit, what the user can do about it
 }
+
+const maxLengthRemedy = "limit the length with proof.Given, or raise the limit with proof.MaxLength"
 
 // The proof.Given function, recognised by name so this package needn't
 // import package proof.
@@ -115,28 +132,34 @@ func Translate(fn *ssa.Function, opts Options) (tr *Translation, err error) {
 	if opts.MaxIterations <= 0 {
 		opts.MaxIterations = DefaultMaxIterations
 	}
+	if opts.MaxLength <= 0 {
+		opts.MaxLength = DefaultMaxLength
+	}
 
+	in := &inputs{fn: fn, maxLength: opts.MaxLength, mem: memory{}, exists: term.True(), assume: term.True()}
 	var names []string
 	var args []value
 	for _, p := range fn.Params {
 		names = append(names, p.Name())
-		args = append(args, inputValue(fn, p.Name(), p.Type(), p.Pos()))
+		args = append(args, in.value(p.Name(), p.Type(), p.Pos()))
 	}
 	t := &translator{opts: opts}
 	if fn.Signature.Results().Len() != 1 {
 		unsupported(fn, fn.Pos(), "function must return exactly one value: "+fn.Name())
 	}
-	out := t.call(fn, args, memory{})
+	out := t.call(fn, args, in.mem)
 	result, ok := out.result.(*term.Term)
 	if !ok {
 		unsupported(fn, fn.Pos(), "function must return an integer or bool: "+fn.Name())
 	}
 	return &Translation{
 		Params:      names,
+		Vars:        in.vars,
 		Result:      result,
-		Assumptions: out.assume,
+		Assumptions: term.And(in.assume, out.assume),
 		Panics:      out.panics,
-		LoopLimits:  out.loopLimits,
+		Limits:      out.limits,
+		LongInputs:  in.long,
 	}, nil
 }
 
@@ -148,11 +171,11 @@ type translator struct {
 
 // outcome is everything a function call can lead to.
 type outcome struct {
-	result     value  // nil if the function returns nothing
-	mem        memory // what each variable holds afterwards
-	assume     *term.Term
-	panics     []Site
-	loopLimits []Site
+	result value  // nil if the function returns nothing
+	mem    memory // what each variable holds afterwards
+	assume *term.Term
+	panics []Site
+	limits []Site
 }
 
 // call translates fn applied to args, starting with mem. Conditions in the
@@ -188,10 +211,14 @@ func (t *translator) call(fn *ssa.Function, args []value, mem memory) outcome {
 	}
 	ex.leave(mem)
 	for _, e := range g.exits {
-		ex.out.loopLimits = append(ex.out.loopLimits, Site{
+		if e.cond().IsFalse() {
+			continue
+		}
+		ex.out.limits = append(ex.out.limits, Site{
 			When:   e.cond(),
 			Pos:    position(fn, loopPos(e.to)),
 			Reason: fmt.Sprintf("loop runs more than %d times", t.opts.MaxIterations),
+			Remedy: "limit the inputs with proof.Given, or raise the limit with proof.MaxIterations",
 		})
 	}
 	return ex.out
@@ -248,6 +275,9 @@ func (ex *exec) run(n *node, entryEnv env, entryMem memory) {
 	} else {
 		ex.merge(n)
 	}
+	if n.reach.IsFalse() {
+		return
+	}
 
 	for _, instr := range n.block.Instrs {
 		if _, ok := instr.(*ssa.Phi); ok {
@@ -261,22 +291,26 @@ func (ex *exec) run(n *node, entryEnv env, entryMem memory) {
 // they differ, the result is an if-then-else on which edge was taken.
 // Phi nodes pick the value for the edge they arrived on.
 func (ex *exec) merge(n *node) {
-	conds := make([]*term.Term, len(n.in))
-	for i, e := range n.in {
-		conds[i] = e.cond()
+	var in []*edge // the edges that can be taken
+	var conds []*term.Term
+	n.reach = term.False()
+	for _, e := range n.in {
+		if c := e.cond(); !c.IsFalse() {
+			in = append(in, e)
+			conds = append(conds, c)
+			n.reach = term.Or(n.reach, c)
+		}
 	}
-	reach := conds[0]
-	for _, c := range conds[1:] {
-		reach = term.Or(reach, c)
+	if len(in) == 0 {
+		return
 	}
-	n.reach = reach
 
 	n.env = env{}
-	first := n.in[0].from.env
+	first := in[0].from.env
 	for k := range first {
-		vals := make([]value, len(n.in))
+		vals := make([]value, len(in))
 		ok := true
-		for i, e := range n.in {
+		for i, e := range in {
 			v, found := e.from.env[k]
 			if !found {
 				ok = false
@@ -289,8 +323,8 @@ func (ex *exec) merge(n *node) {
 		}
 	}
 
-	mems := make([]memory, len(n.in))
-	for i, e := range n.in {
+	mems := make([]memory, len(in))
+	for i, e := range in {
 		mems[i] = e.from.mem
 	}
 	n.mem = mergedMemory(conds, mems)
@@ -300,8 +334,8 @@ func (ex *exec) merge(n *node) {
 		if !isPhi {
 			break
 		}
-		vals := make([]value, len(n.in))
-		for i, e := range n.in {
+		vals := make([]value, len(in))
+		for i, e := range in {
 			vals[i] = ex.valueIn(e.from.env, phi.Edges[predIndex(n.block, e.from.block)])
 		}
 		n.env[phi] = firstWhere(conds, vals)
@@ -339,8 +373,20 @@ func (ex *exec) instruction(n *node, instr ssa.Instruction) {
 		n.mem.store(ex.dereferenced(n, in.Addr, in.Pos()), ex.value(n, in.Val))
 	case *ssa.FieldAddr:
 		n.env[in] = ex.dereferenced(n, in.X, in.Pos()).field(in.Field)
+	case *ssa.IndexAddr:
+		if _, isSlice := in.X.Type().Underlying().(*types.Slice); isSlice {
+			n.env[in] = ex.sliceElementAddr(n, in)
+		} else {
+			n.env[in] = ex.elementAddr(n, in)
+		}
+	case *ssa.MakeSlice:
+		n.env[in] = ex.madeSlice(n, in)
+	case *ssa.Slice:
+		n.env[in] = ex.sliceOf(n, in)
+	case *ssa.Index:
+		n.env[in] = ex.element(n, in)
 	case *ssa.Field:
-		n.env[in] = ex.value(n, in.X).(*structVal).fields[in.Field]
+		n.env[in] = ex.value(n, in.X).(*compositeVal).parts[in.Field]
 	default:
 		unsupported(ex.fn, instr.Pos(), fmt.Sprintf("instruction %q", instr))
 	}
@@ -363,6 +409,30 @@ func (ex *exec) dereferenced(n *node, v ssa.Value, pos token.Pos) *pointerVal {
 	p := ex.value(n, v).(*pointerVal)
 	ex.panicAt(n, p.isNil, pos, "nil pointer dereference")
 	return p
+}
+
+// elementAddr handles &a[i], where a is a pointer to an array.
+func (ex *exec) elementAddr(n *node, in *ssa.IndexAddr) value {
+	array := ex.dereferenced(n, in.X, in.Pos())
+	size := arrayLen(ex.fn, in.X.Type().Underlying().(*types.Pointer).Elem().Underlying().(*types.Array), in.Pos())
+	return array.element(ex.index(n, in.Index, term.Int(64, int64(size)), in.Pos()), size)
+}
+
+// element handles a[i], where a is an array held in no variable.
+func (ex *exec) element(n *node, in *ssa.Index) value {
+	array, ok := ex.value(n, in.X).(*compositeVal)
+	if !ok {
+		unsupported(ex.fn, in.Pos(), "indexing type "+in.X.Type().String())
+	}
+	i := ex.index(n, in.Index, term.Int(64, int64(len(array.parts))), in.Pos())
+	if len(array.parts) == 0 { // any index panics
+		return zeroValue(ex.fn, in.Type(), in.Pos())
+	}
+	conds := make([]*term.Term, len(array.parts))
+	for k := range conds {
+		conds[k] = term.Eq(i, term.Int(64, int64(k)))
+	}
+	return firstWhere(conds, array.parts)
 }
 
 // loadPos picks a source position for a read through a pointer. A read with
@@ -406,10 +476,8 @@ func (ex *exec) constant(c *ssa.Const) value {
 }
 
 // panicAt records that the code panics when n is reached and cond holds.
-// A cond that is plainly false, such as "4 == 0" for a constant divisor,
-// is skipped to keep formulas small.
 func (ex *exec) panicAt(n *node, cond *term.Term, pos token.Pos, reason string) {
-	if plainlyFalse(cond) {
+	if cond.IsFalse() {
 		return
 	}
 	ex.out.panics = append(ex.out.panics, Site{
@@ -420,16 +488,26 @@ func (ex *exec) panicAt(n *node, cond *term.Term, pos token.Pos, reason string) 
 }
 
 // arrivesAt is when the code gets as far as the current instruction in n
-// without having panicked or run a loop too long. Values computed after
+// without having panicked or gone past a limit. Values computed after
 // either are made up, so a proof.Given must not rule inputs out by them.
 func (ex *exec) arrivesAt(n *node) *term.Term {
 	arrives := n.reach
-	for _, stops := range [][]Site{ex.out.panics, ex.out.loopLimits} {
+	for _, stops := range [][]Site{ex.out.panics, ex.out.limits} {
 		for _, s := range stops {
 			arrives = term.And(arrives, term.Not(s.When))
 		}
 	}
 	return arrives
+}
+
+// limitAt records that the translation says nothing when n is reached and
+// cond holds; site says where and why.
+func (ex *exec) limitAt(n *node, cond *term.Term, site Site) {
+	if cond.IsFalse() {
+		return
+	}
+	site.When = term.And(n.reach, cond)
+	ex.out.limits = append(ex.out.limits, site)
 }
 
 func (ex *exec) binOp(n *node, in *ssa.BinOp) *term.Term {
@@ -513,7 +591,7 @@ func (ex *exec) shift(n *node, in *ssa.BinOp, x, y *term.Term, unsigned bool) *t
 func (ex *exec) unOp(n *node, in *ssa.UnOp) value {
 	if in.Op == token.MUL {
 		p := ex.dereferenced(n, in.X, loadPos(in))
-		if len(p.targets) == 0 { // always nil
+		if len(p.targets) == 0 { // always panics
 			return zeroValue(ex.fn, in.Type(), in.Pos())
 		}
 		return n.mem.load(p)
@@ -543,10 +621,14 @@ func (ex *exec) convert(n *node, in *ssa.Convert) *term.Term {
 
 // call inlines a call to another function: its formula is built with the
 // arguments' formulas in place of its parameters, and its panics,
-// assumptions and loop limits count only when this call is reached.
+// assumptions and limits count only when this call is reached.
 //
 // A call to proof.Given adds its condition to the assumptions instead.
 func (ex *exec) call(n *node, in *ssa.Call) {
+	if b, ok := in.Call.Value.(*ssa.Builtin); ok {
+		n.env[in] = ex.builtin(n, in, b.Name())
+		return
+	}
 	callee := in.Call.StaticCallee()
 	if callee == nil || in.Call.IsInvoke() {
 		unsupported(ex.fn, in.Pos(), "call through a function value or interface")
@@ -571,28 +653,10 @@ func (ex *exec) call(n *node, in *ssa.Call) {
 		s.When = term.And(n.reach, s.When)
 		ex.out.panics = append(ex.out.panics, s)
 	}
-	for _, s := range sub.loopLimits {
+	for _, s := range sub.limits {
 		s.When = term.And(n.reach, s.When)
-		ex.out.loopLimits = append(ex.out.loopLimits, s)
+		ex.out.limits = append(ex.out.limits, s)
 	}
-}
-
-// plainlyFalse spots conditions that are false whatever the inputs,
-// just by looking at constants.
-func plainlyFalse(c *term.Term) bool {
-	if c.Kind() == term.KindConst {
-		return c.Value() == 0
-	}
-	args := c.Args()
-	switch c.Kind() {
-	case term.KindEq:
-		return args[0].Kind() == term.KindConst && args[1].Kind() == term.KindConst &&
-			args[0].Value() != args[1].Value()
-	case term.KindSlt:
-		return args[0].Kind() == term.KindConst && args[1].Kind() == term.KindConst &&
-			term.Eval(c, nil) == 0
-	}
-	return false
 }
 
 // panicReason describes an explicit panic, showing its message when it is

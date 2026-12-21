@@ -479,3 +479,205 @@ func TestFunctionThatAlwaysPanicsIsReported(t *testing.T) {
 		assert.Contains(t, r.errors[0], "panics with x = 3: panic: not implemented")
 	}
 }
+
+func TestPropertyThatAlwaysPanicsIsReported(t *testing.T) {
+	// given a property that panics whatever x is, after dividing by x
+	r := newRecorder(t)
+
+	// when it is checked
+	proof.ForAll(r, func(x int8) bool {
+		return mustNotBeCalled(10/int(x)) == 0
+	})
+
+	// then ForAll reports a panic for some x
+	if assert.Len(t, r.errors, 1) {
+		assert.Regexp(t, `^panics with x = -?\d+: `, r.errors[0])
+	}
+}
+
+func TestArrayParameterCounterexampleShowsItsElements(t *testing.T) {
+	// given a property taking an array
+	r := newRecorder(t)
+
+	// when it is false for exactly one combination of elements
+	proof.ForAll(r, func(a [3]int8) bool {
+		return a != [3]int8{4, -5, 6}
+	})
+
+	// then the counterexample shows them all
+	assert.Equal(t, []string{"counterexample: a = [4 -5 6]"}, r.errors)
+}
+
+func dayName(names [7]int8, day int) int8 { return names[day] }
+
+func TestIndexOutsideAnArrayIsReportedAsPanic(t *testing.T) {
+	// given a function indexing an array of 7
+	r := newRecorder(t)
+
+	// when the property allows 7 itself
+	proof.ForAll(r, func(names [7]int8, day int) bool {
+		proof.Given(day >= 0 && day <= 7)
+		return dayName(names, day) == names[day]
+	})
+
+	// then ForAll finds the index one past the end
+	if assert.Len(t, r.errors, 1) {
+		assert.Regexp(t, `^panics with names = \[.*\], day = 7: index out of range at .*proof_test\.go:\d+:\d+$`, r.errors[0])
+	}
+}
+
+func largest(xs []int8) int8 {
+	most := int8(0) // wrong when every element is negative
+	for _, x := range xs {
+		if x > most {
+			most = x
+		}
+	}
+	return most
+}
+
+func contains(xs []int8, want int8) bool {
+	for _, x := range xs {
+		if x == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestSliceParameterCounterexampleShowsItsElements(t *testing.T) {
+	// given a function with a bug for slices of negative numbers
+	r := newRecorder(t)
+
+	// when the property covers every slice of one element
+	proof.ForAll(r, func(xs []int8) bool {
+		proof.Given(len(xs) == 1 && xs[0] >= -1)
+		return contains(xs, largest(xs))
+	})
+
+	// then ForAll finds the one that breaks it
+	assert.Equal(t, []string{"counterexample: xs = [-1]"}, r.errors)
+}
+
+func TestSlicesOfUnlimitedLengthCannotBeProved(t *testing.T) {
+	// given a true property that doesn't limit the slice's length
+	r := newRecorder(t)
+
+	// when it is checked with a maximum length of 3
+	proof.ForAll(r, func(xs []int8) bool {
+		return contains(xs, largest(xs)) || largest(xs) == 0
+	}, proof.MaxLength(3))
+
+	// then ForAll says which lengths it did not cover
+	if assert.Len(t, r.errors, 1) {
+		assert.Regexp(t, `^cannot prove: .*proof_test\.go:\d+:\d+: slice xs may have more than 3 elements; `+
+			`limit the length with proof\.Given, or raise the limit with proof\.MaxLength$`, r.errors[0])
+	}
+}
+
+func TestSliceIsProvedForEveryLengthWithinTheGivenLimit(t *testing.T) {
+	r := newRecorder(t)
+	proof.ForAll(r, func(xs []int8) bool {
+		proof.Given(len(xs) <= 4)
+		return contains(xs, largest(xs)) || largest(xs) == 0
+	})
+	assert.Equal(t, []string{"proved for all inputs"}, r.logs)
+	assert.Empty(t, r.errors)
+}
+
+func TestGivenReadingPastTheMaximumLengthDoesNotHideInputs(t *testing.T) {
+	// given a precondition on an element beyond the maximum length
+	r := newRecorder(t)
+
+	// when it is only met by slices ForAll can't follow
+	proof.ForAll(r, func(xs []int8) bool {
+		proof.Given(len(xs) == 5 && xs[4] == 7)
+		return false
+	}, proof.MaxLength(3))
+
+	// then it isn't proved
+	if assert.Len(t, r.errors, 1) {
+		assert.Contains(t, r.errors[0], "slice xs may have more than 3 elements")
+	}
+}
+
+func TestNilSliceIsAnInputToo(t *testing.T) {
+	r := newRecorder(t)
+	proof.ForAll(r, func(xs []int8) bool {
+		proof.Given(len(xs) == 0)
+		return xs != nil
+	})
+	assert.Equal(t, []string{"counterexample: xs = nil"}, r.errors)
+}
+
+func TestSpareCapacityOfASliceInputCannotBeReliedOn(t *testing.T) {
+	r := newRecorder(t)
+	proof.ForAll(r, func(xs []int8) bool {
+		proof.Given(len(xs) == 2)
+		return cap(xs) == 2
+	})
+	if assert.Len(t, r.errors, 1) {
+		assert.Contains(t, r.errors[0], "cap depends on spare capacity, for example with xs = [")
+	}
+}
+
+func TestNestedSliceLengthsOnlyMatterWhereTheSliceExists(t *testing.T) {
+	r := newRecorder(t)
+	proof.ForAll(r, func(rows [][]int8) bool {
+		proof.Given(len(rows) == 1 && len(rows[0]) <= 2)
+		return len(rows[0]) != 2 || rows[0][1] != 9
+	})
+	if assert.Len(t, r.errors, 1) {
+		assert.Regexp(t, `^counterexample: rows = \[\[-?\d+ 9\]\]$`, r.errors[0])
+	}
+}
+
+func TestSlicesInsideASliceAreProvedOnceEveryLengthIsLimited(t *testing.T) {
+	// given a slice of slices with every length limited
+	r := newRecorder(t)
+
+	// when the property holds for all of them
+	proof.ForAll(r, func(rows [][]int8) bool {
+		proof.Given(len(rows) == 1 && len(rows[0]) <= 2)
+		return len(rows[0]) < 3
+	})
+
+	// then rows that don't exist don't stand in the way
+	assert.Equal(t, []string{"proved for all inputs"}, r.logs)
+	assert.Empty(t, r.errors)
+}
+
+func doubled(xs []int8) []int8 {
+	out := make([]int8, len(xs))
+	for i, x := range xs {
+		out[i] = 2 * x
+	}
+	return out
+}
+
+func TestSliceMadeWithTheLengthOfAnInputIsFollowed(t *testing.T) {
+	// given a function that makes a result as long as its input
+	r := newRecorder(t)
+
+	// when the property compares the two
+	proof.ForAll(r, func(xs []int8, i int) bool {
+		proof.Given(len(xs) <= 3 && i >= 0 && i < len(xs))
+		out := doubled(xs)
+		return len(out) == len(xs) && out[i] == xs[i]+xs[i]
+	})
+
+	// then it is proved
+	assert.Equal(t, []string{"proved for all inputs"}, r.logs)
+	assert.Empty(t, r.errors)
+}
+
+func TestMakeWithANegativeLengthIsReportedAsPanic(t *testing.T) {
+	r := newRecorder(t)
+	proof.ForAll(r, func(n int8) bool {
+		proof.Given(n <= 3)
+		return len(make([]int8, n)) == int(n)
+	})
+	if assert.Len(t, r.errors, 1) {
+		assert.Regexp(t, `^panics with n = -\d+: makeslice: len out of range at .*proof_test\.go:\d+:\d+$`, r.errors[0])
+	}
+}

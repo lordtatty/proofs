@@ -27,8 +27,8 @@ type node struct {
 	in    []*edge
 
 	reach *term.Term // when control reaches this node
-	env   env        // values when it does
-	mem   memory     // what each variable holds when it does
+	env   env        // values when it does; unset if it never does
+	mem   memory     // what each variable holds when it does; likewise
 }
 
 // edge is control flowing from one node to the next block.
@@ -40,6 +40,9 @@ type edge struct {
 // cond is when control takes this edge: the source is reached, and if it
 // ends in a branch, the branch goes this way.
 func (e *edge) cond() *term.Term {
+	if e.from.reach.IsFalse() {
+		return e.from.reach
+	}
 	b := e.from.block
 	ifInstr, isIf := b.Instrs[len(b.Instrs)-1].(*ssa.If)
 	if !isIf || b.Succs[0] == b.Succs[1] {

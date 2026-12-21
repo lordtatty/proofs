@@ -4,7 +4,12 @@ import "github.com/lordtatty/go-proof/internal/term"
 
 // object is a variable in memory, identified by its address. It must not be
 // an empty struct, or Go could give two objects the same address.
-type object struct{ name string }
+type object struct {
+	name string
+	// partial marks an array holding only the first elements of a longer
+	// one, whose length isn't known in advance.
+	partial bool
+}
 
 // memory is what each object holds at one point in the code.
 type memory map[*object]value
@@ -35,7 +40,7 @@ func (m memory) store(p *pointerVal, v value) {
 func (m memory) at(tg target) value {
 	v := m[tg.obj]
 	for _, i := range tg.path {
-		v = v.(*structVal).fields[i]
+		v = v.(*compositeVal).parts[i]
 	}
 	return v
 }
@@ -45,9 +50,9 @@ func replaced(whole value, path []int, v value) value {
 	if len(path) == 0 {
 		return v
 	}
-	fields := append([]value{}, whole.(*structVal).fields...)
-	fields[path[0]] = replaced(fields[path[0]], path[1:], v)
-	return &structVal{fields: fields}
+	parts := append([]value{}, whole.(*compositeVal).parts...)
+	parts[path[0]] = replaced(parts[path[0]], path[1:], v)
+	return &compositeVal{parts: parts}
 }
 
 // mergedMemory combines the memories of several paths, given when each path

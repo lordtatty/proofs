@@ -17,6 +17,7 @@ Every property here is proved, so `-v` shows `proved for all inputs` for each.
 | `split` | Division, and the divide-by-zero panic that validation prevents |
 | `digits` | Loops |
 | `bank` | Structs, methods that change them through pointers, and nil pointers |
+| `scores` | Slices and arrays, and the maximum length of a slice |
 
 ## Writing a property
 
@@ -39,8 +40,8 @@ someone loosens them later, the proof is checked again against the new
 rules.
 
 - The property is a function literal (or named function) returning `bool`.
-- Its parameters can be any integer type, `bool`, or a struct of these whose
-  fields are all exported. The proof covers every value of each, apart from
+- Its parameters can be any integer type, `bool`, or structs, arrays and
+  slices of these. Struct fields must all be exported. The proof covers every value of each, apart from
   those ruled out by `proof.Given`.
 - It can't take a pointer. Take the struct, and pass its address on.
 - It can't capture variables from the test. Pass everything as a parameter.
@@ -48,7 +49,12 @@ rules.
 - Loops are unrolled 16 times by default. If some input needs more, the test
   fails with `cannot prove` and an example input. Narrow the inputs with
   `proof.Given`, or pass `proof.MaxIterations(n)` to `ForAll`.
-- Supported so far: integers, bools, structs and pointers, arithmetic
+- Slices are covered up to 8 elements by default. Limit the length with
+  `proof.Given`, as in `proof.Given(len(xs) <= 5)`, or the test fails with
+  `cannot prove`. For longer slices, pass `proof.MaxLength(n)` to `ForAll`.
+  Two slice parameters never share memory.
+- Supported so far: integers, bools, structs, pointers, arrays and slices
+  (indexing, slicing, `len`, `cap` and `make`, but not `append`), arithmetic
   including `/` and `%`, bitwise operators and shifts, conversions between
   integer types, comparisons, `if`/`else`, `&&`, `||`, loops, `panic`, and
   calls to other such functions in this module that return at most one
@@ -69,6 +75,10 @@ $ go test -tags demo ./examples/...
     digits_demo_test.go:18: cannot prove: digits.go:7:8: loop runs more than 3 times, for example with n = 3309; limit the inputs with proof.Given, or raise the limit with proof.MaxIterations
 --- FAIL: TestTotalIsPositiveForAnyPositiveOrder
     pricing_demo_test.go:17: counterexample: qty = 2763881315066121247, unitPrice = 7863817856009454045
+--- FAIL: TestBestIsOneOfTheScoresEvenWithNone
+    scores_demo_test.go:16: panics with all = nil: index out of range at scores.go:6:16
+--- FAIL: TestBestIsOneOfTheScoresHoweverMany
+    scores_demo_test.go:25: cannot prove: scores_demo_test.go:25:23: slice all may have more than 4 elements; limit the length with proof.Given, or raise the limit with proof.MaxLength
 --- FAIL: TestNobodyPaysMoreThanTheWholeBillWithoutValidation
     split_demo_test.go:17: panics with total = 0, people = 0: integer divide by zero at split.go:12:15
 ```
