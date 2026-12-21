@@ -1,0 +1,113 @@
+package locate_test
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/lordtatty/go-proof/internal/locate"
+)
+
+// at returns the line of testdata/calls/calls_test.go that ends with the
+// comment marker, as the place a ForAll call was reported.
+func at(t *testing.T, marker string) (file string, line int) {
+	t.Helper()
+	file, err := filepath.Abs("testdata/calls/calls_test.go")
+	require.NoError(t, err)
+	src, err := os.ReadFile(file)
+	require.NoError(t, err)
+	for i, text := range strings.Split(string(src), "\n") {
+		if strings.HasSuffix(text, "// "+marker) {
+			return file, i + 1
+		}
+	}
+	require.Fail(t, "no line marked "+marker)
+	return "", 0
+}
+
+func TestFindsAFunctionLiteral(t *testing.T) {
+	var f locate.Finder
+
+	fn, err := f.Property(at(t, "literal"))
+
+	require.NoError(t, err)
+	assert.Equal(t, "TestLiteral$1", fn.Name())
+}
+
+func TestFindsANamedFunction(t *testing.T) {
+	var f locate.Finder
+
+	fn, err := f.Property(at(t, "named"))
+
+	require.NoError(t, err)
+	assert.Equal(t, "isSmall", fn.Name())
+}
+
+func TestFindsTheCallWhenALaterLineOfItIsReported(t *testing.T) {
+	var f locate.Finder
+
+	fn, err := f.Property(at(t, "spread"))
+
+	require.NoError(t, err)
+	assert.Equal(t, "TestSpread$1", fn.Name())
+}
+
+func TestFindsTheNearestOfSeveralCalls(t *testing.T) {
+	var f locate.Finder
+
+	fn, err := f.Property(at(t, "second"))
+
+	require.NoError(t, err)
+	assert.Equal(t, "TestTwo$2", fn.Name())
+}
+
+func TestPropertyThatCapturesVariablesIsUnsupported(t *testing.T) {
+	var f locate.Finder
+
+	_, err := f.Property(at(t, "captures"))
+
+	assert.ErrorContains(t, err, "unsupported: property captures variables from the surrounding function")
+}
+
+func TestPropertyHeldInAVariableIsUnsupported(t *testing.T) {
+	var f locate.Finder
+
+	_, err := f.Property(at(t, "variable"))
+
+	assert.ErrorContains(t, err, "unsupported: property must be a function literal or a named function")
+}
+
+func TestPlaceWithNoCallIsAnError(t *testing.T) {
+	var f locate.Finder
+	file, _ := at(t, "literal")
+
+	_, err := f.Property(file, 1)
+
+	assert.EqualError(t, err, "locate: no call to proof.ForAll found at "+file+":1")
+}
+
+func TestSourceThatDoesNotCompileIsAnError(t *testing.T) {
+	var f locate.Finder
+	file, err := filepath.Abs("testdata/broken/broken_test.go")
+	require.NoError(t, err)
+
+	_, err = f.Property(file, 3)
+
+	assert.ErrorContains(t, err, "locate: loading "+filepath.Dir(file)+": ")
+}
+
+func TestTwoCallsOnOneLineAreAnError(t *testing.T) {
+	// given a line with two calls, where only the line is known
+	var f locate.Finder
+	file, line := at(t, "shared")
+
+	_, err := f.Property(file, line)
+
+	// then neither is picked, as the other might wrongly pass
+	assert.EqualError(t, err, fmt.Sprintf("%s:%d: more than one call to proof.ForAll on this line; put each on its own line", file, line))
+}

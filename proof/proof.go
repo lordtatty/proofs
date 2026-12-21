@@ -95,10 +95,14 @@ func ForAll(t testing.TB, prop any, opts ...Option) {
 	report(t, verdictOn(fv, file, line, cfg))
 }
 
+// finder is shared by every ForAll in the test run, so that each package's
+// source is loaded once.
+var finder locate.Finder
+
 // verdictOn returns what is known about the property prop, which was given
 // to the ForAll call at file:line.
 func verdictOn(prop reflect.Value, file string, line int, cfg config) verdict.Verdict {
-	fn, err := locate.Property(file, line)
+	fn, err := finder.Property(file, line)
 	if err != nil {
 		return verdict.Verdict{Outcome: verdict.CannotProve, Reason: err.Error()}
 	}

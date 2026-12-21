@@ -32,16 +32,18 @@ type program struct {
 	err   error
 }
 
-var (
-	mu    sync.Mutex
-	cache = map[string]*program{} // by directory; loading is slow, so do it once
-)
+// Finder finds properties, and remembers the source it has loaded, as
+// loading is slow. The zero value is ready to use, by several goroutines.
+type Finder struct {
+	mu     sync.Mutex
+	loaded map[string]*program // by directory
+}
 
 // Property returns the function passed as the property argument to the
 // proof.ForAll call at file:line. file must be an absolute path, as
 // runtime.Caller reports it.
-func Property(file string, line int) (*ssa.Function, error) {
-	p := load(filepath.Dir(file))
+func (f *Finder) Property(file string, line int) (*ssa.Function, error) {
+	p := f.program(filepath.Dir(file))
 	if p.err != nil {
 		return nil, p.err
 	}
@@ -49,7 +51,8 @@ func Property(file string, line int) (*ssa.Function, error) {
 	// A call spanning several lines may be reported at any of them, so
 	// take the last ForAll call that starts at or before line.
 	var best *ssa.Call
-	bestLine := 0
+	var bestPos token.Position
+	shared := false // whether another call starts on the same line as best
 	for _, fn := range p.funcs {
 		for _, b := range fn.Blocks {
 			for _, instr := range b.Instrs {
@@ -58,15 +61,24 @@ func Property(file string, line int) (*ssa.Function, error) {
 					continue
 				}
 				pos := p.fset.Position(call.Pos())
-				if !sameFile(pos.Filename, file) || pos.Line > line || pos.Line <= bestLine {
+				if !sameFile(pos.Filename, file) || pos.Line > line || pos.Line < bestPos.Line {
 					continue
 				}
-				best, bestLine = call, pos.Line
+				if pos.Line == bestPos.Line {
+					// The same call turns up twice if its package is also
+					// loaded with its tests.
+					shared = shared || pos.Column != bestPos.Column
+					continue
+				}
+				best, bestPos, shared = call, pos, false
 			}
 		}
 	}
 	if best == nil {
 		return nil, fmt.Errorf("locate: no call to proof.ForAll found at %s:%d", file, line)
+	}
+	if shared {
+		return nil, fmt.Errorf("%s:%d: more than one call to proof.ForAll on this line; put each on its own line", file, bestPos.Line)
 	}
 	if len(best.Call.Args) < 2 {
 		return nil, fmt.Errorf("locate: unexpected proof.ForAll call at %v", p.fset.Position(best.Pos()))
@@ -96,18 +108,21 @@ func sameFile(a, b string) bool {
 	return filepath.Clean(a) == filepath.Clean(b)
 }
 
-func load(dir string) *program {
-	mu.Lock()
-	defer mu.Unlock()
-	if p, ok := cache[dir]; ok {
+// program returns the source in dir, loading it the first time.
+func (f *Finder) program(dir string) *program {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if p, ok := f.loaded[dir]; ok {
 		return p
 	}
-	p := loadUncached(dir)
-	cache[dir] = p
-	return p
+	if f.loaded == nil {
+		f.loaded = map[string]*program{}
+	}
+	f.loaded[dir] = load(dir)
+	return f.loaded[dir]
 }
 
-func loadUncached(dir string) *program {
+func load(dir string) *program {
 	cfg := &packages.Config{
 		Mode: packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles |
 			packages.NeedImports | packages.NeedTypes | packages.NeedSyntax |
