@@ -41,7 +41,7 @@ func (ex *exec) appended(n *node, in *ssa.Call, s, t *sliceVal, elem types.Type)
 	mayFit := term.And(s.capIsMin, term.Not(fits))
 	inPlace := fits
 	if !mayFit.IsFalse() {
-		inPlace = term.Or(fits, term.And(mayFit, ex.t.spareCapacity()))
+		inPlace = term.Or(fits, term.And(mayFit, ex.t.unknown("append")))
 		n.mem.makeRoom(s.array, room)
 		ex.out.guesses = append(ex.out.guesses, Site{
 			When:   term.And(n.reach, mayFit),

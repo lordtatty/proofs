@@ -18,8 +18,10 @@ import (
 //   - *pointerVal
 //   - *sliceVal, for a slice or string
 //   - *interfaceVal
+//   - *mapVal, which a map points at
 //   - *errorVal, which only a modelledError points at
 //   - *iterator, for a range loop over a string
+//   - *mapIterator, for a range loop over a map
 //
 // Values are immutable, so they can be shared between paths.
 type value interface{}
@@ -166,6 +168,8 @@ func (in *inputs) value(name string, typ types.Type, pos token.Pos) (value, Inpu
 		return v, desc
 	case *types.Slice:
 		return in.slice(name, u.Elem(), pos)
+	case *types.Map:
+		return in.mapping(name, u, pos)
 	case *types.Array:
 		v, desc := &compositeVal{}, Input{Name: name}
 		for i := range arrayLen(in.fn, u, pos) {
@@ -209,26 +213,74 @@ func (in *inputs) text(name string, pos token.Pos) (*sliceVal, Input) {
 // sequence returns the first maxLength elements of array, and describes it
 // with an unknown length. kind and unit are what to call it to the user.
 func (in *inputs) sequence(array *object, kind, unit string, elem types.Type, pos token.Pos) (*compositeVal, Input) {
-	name := array.name
-	length := in.variable("len("+name+")", term.BV(64))
+	elems, desc := &compositeVal{}, Input{Name: array.name, Len: in.length(array, kind, unit, pos)}
+	in.each(desc.Len, func(i int) {
+		part, partDesc := in.value(fmt.Sprintf("%s[%d]", array.name, i), elem, pos)
+		elems.parts, desc.Parts = append(elems.parts, part), append(desc.Parts, partDesc)
+	})
+	return elems, desc
+}
+
+// length returns the unknown length of obj, of which only the first maxLength
+// elements are kept.
+func (in *inputs) length(obj *object, kind, unit string, pos token.Pos) *term.Term {
+	length := in.variable("len("+obj.name+")", term.BV(64))
 	in.assume = term.And(in.assume, term.Sge(length, term.Int(64, 0)))
-	array.cutOff, array.kept = term.Sgt(length, term.Int(64, int64(in.maxLength))), in.maxLength
+	obj.cutOff, obj.kept = term.Sgt(length, term.Int(64, int64(in.maxLength))), in.maxLength
 	in.long = append(in.long, Site{
-		When:   term.And(in.exists, array.cutOff),
+		When:   term.And(in.exists, obj.cutOff),
 		Pos:    position(in.fn, pos),
-		Reason: fmt.Sprintf("%s %s may have more than %d %s", kind, name, in.maxLength, unit),
+		Reason: fmt.Sprintf("%s %s may have more than %d %s", kind, obj.name, in.maxLength, unit),
 		Remedy: longInputRemedy,
 	})
+	return length
+}
 
-	elems, desc := &compositeVal{}, Input{Name: name, Len: length}
+// each calls make for each element to keep of something with this length, to
+// make its value.
+func (in *inputs) each(length *term.Term, make func(i int)) {
 	exists := in.exists
 	defer func() { in.exists = exists }()
 	for i := range in.maxLength {
 		in.exists = term.And(exists, term.Slt(term.Int(64, int64(i)), length))
-		part, partDesc := in.value(fmt.Sprintf("%s[%d]", name, i), elem, pos)
-		elems.parts, desc.Parts = append(elems.parts, part), append(desc.Parts, partDesc)
+		make(i)
 	}
-	return elems, desc
+}
+
+// mapping returns an unknown map.
+func (in *inputs) mapping(name string, typ *types.Map, pos token.Pos) (*pointerVal, Input) {
+	obj := &object{name: name}
+	desc := Input{Name: name, Len: in.length(obj, "map", "entries", pos)}
+	m := &mapVal{size: desc.Len}
+	in.each(desc.Len, func(i int) {
+		key, keyDesc := in.value(fmt.Sprintf("key %d of %s", i+1, name), typ.Key(), pos)
+		val, valDesc := in.value(fmt.Sprintf("value %d of %s", i+1, name), typ.Elem(), pos)
+		m.slots = append(m.slots, slot{used: term.Slt(term.Int(64, int64(i)), desc.Len), key: key, val: val})
+		desc.Keys, desc.Parts = append(desc.Keys, keyDesc), append(desc.Parts, valDesc)
+	})
+	in.mem[obj] = m
+	in.assumeDifferentKeys(m, typ, pos)
+
+	desc.IsNil = in.variable(name+"==nil", term.Bool)
+	in.assume = term.And(in.assume, term.Implies(desc.IsNil, term.Eq(desc.Len, term.Int(64, 0))))
+	return nilWhen(desc.IsNil, obj), desc
+}
+
+// assumeDifferentKeys rules out two entries of m with the same key. It leaves
+// out inputs with parts that are too long, as those aren't known in full.
+func (in *inputs) assumeDifferentKeys(m *mapVal, typ *types.Map, pos token.Pos) {
+	allKept := term.True()
+	for _, s := range in.long {
+		allKept = term.And(allKept, term.Not(s.When))
+	}
+	ex := &exec{fn: in.fn}
+	n := &node{reach: term.True(), mem: in.mem}
+	for i, s := range m.slots {
+		for _, earlier := range m.slots[:i] {
+			same := ex.equal(n, pos, typ.Key(), s.key, earlier.key)
+			in.assume = term.And(in.assume, term.Implies(term.And(allKept, s.used), term.Not(same)))
+		}
+	}
 }
 
 func (in *inputs) variable(name string, s term.Sort) *term.Term {
@@ -240,7 +292,7 @@ func (in *inputs) variable(name string, s term.Sort) *term.Term {
 // zeroValue returns what a variable of type typ holds before it is assigned.
 func zeroValue(fn *ssa.Function, typ types.Type, pos token.Pos) value {
 	switch u := typ.Underlying().(type) {
-	case *types.Pointer:
+	case *types.Pointer, *types.Map:
 		return &pointerVal{isNil: term.True()}
 	case *types.Slice:
 		return nilSlice()
@@ -305,7 +357,9 @@ func ite(cond *term.Term, a, b value) value {
 		return iteSlice(cond, a, b.(*sliceVal))
 	case *interfaceVal:
 		return iteInterface(cond, a, b.(*interfaceVal))
-	case *iterator:
+	case *mapVal:
+		return iteMap(cond, a, b.(*mapVal))
+	case *iterator, *mapIterator:
 		return a // left over from a loop that has ended, so nothing uses it
 	}
 	panic(fmt.Sprintf("symex: unexpected value %T", a))
@@ -331,6 +385,8 @@ func (ex *exec) equal(n *node, pos token.Pos, typ types.Type, a, b value) *term.
 		return samePointer(a.(*pointerVal), b.(*pointerVal))
 	case *types.Interface:
 		return ex.sameHeld(n, pos, a.(*interfaceVal), b.(*interfaceVal))
+	case *types.Map: // Go only compares maps with nil
+		return samePointer(a.(*pointerVal), b.(*pointerVal))
 	case *types.Slice: // Go only compares slices with nil
 		return samePointer(a.(*sliceVal).array, b.(*sliceVal).array)
 	case *types.Struct:

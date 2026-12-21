@@ -20,6 +20,7 @@ Every property here is proved, so `-v` shows `proved for all inputs` for each.
 | `scores` | Slices and arrays, the maximum length of a slice, and `append` sharing memory |
 | `names` | Strings, and characters that take several bytes |
 | `orders` | Events behind an interface, type switches, and errors |
+| `stock` | Maps, and loops over them in every possible order |
 
 ## Writing a property
 
@@ -51,7 +52,7 @@ rules.
 - Loops are unrolled 16 times by default. If some input needs more, the test
   fails with `cannot prove` and an example input. Narrow the inputs with
   `proof.Given`, or pass `proof.MaxIterations(n)` to `ForAll`.
-- Slices and strings can only be covered up to some length. Pass
+- Slices, strings and maps can only be covered up to some length. Pass
   `proof.MaxLength(5)` to `ForAll` to choose it, and the result says "proved
   for all inputs up to length 5". Without it, an input that may be longer
   than 8 fails the test with `cannot prove`.

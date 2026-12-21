@@ -188,7 +188,7 @@ func TestBadSignatures(t *testing.T) {
 	cases := map[string]any{
 		"not a function": 42,
 		"returns int":    func(x int) int { return x },
-		"map argument":   func(m map[int]bool) bool { return m[0] },
+		"channel":        func(c chan bool) bool { return c == nil },
 	}
 	for name, prop := range cases {
 		t.Run(name, func(t *testing.T) {

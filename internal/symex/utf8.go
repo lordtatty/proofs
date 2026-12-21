@@ -14,7 +14,7 @@ type iterator struct {
 
 func (ex *exec) rangeOver(n *node, in *ssa.Range) value {
 	if !isString(in.X.Type()) {
-		unsupported(ex.fn, in.Pos(), "range over "+in.X.Type().String())
+		return ex.rangeOverMap(n, in)
 	}
 	at := &object{name: "range"}
 	n.mem[at] = &compositeVal{parts: []value{term.Int(64, 0), term.Int(64, 0)}}
@@ -24,6 +24,9 @@ func (ex *exec) rangeOver(n *node, in *ssa.Range) value {
 // next handles one step of a range loop: whether there is another rune, its
 // index, and the rune.
 func (ex *exec) next(n *node, in *ssa.Next) value {
+	if it, ok := ex.value(n, in.Iter).(*mapIterator); ok {
+		return ex.nextEntry(n, in, it)
+	}
 	it := ex.value(n, in.Iter).(*iterator)
 	at := n.mem[it.at].(*compositeVal).parts
 	s, pos, steps := it.str, at[0].(*term.Term), at[1].(*term.Term)

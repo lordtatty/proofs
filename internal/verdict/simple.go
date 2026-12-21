@@ -44,6 +44,11 @@ func (s *simplicity) add(typ reflect.Type, in symex.Input) {
 		for _, p := range in.Parts {
 			s.add(typ.Elem(), p)
 		}
+	case reflect.Map:
+		for i := range in.Parts {
+			s.add(typ.Key(), in.Keys[i])
+			s.add(typ.Elem(), in.Parts[i])
+		}
 	case reflect.String:
 		for _, p := range in.Parts {
 			s.sizes = append(s.sizes, term.BvXor(p.Var, term.Const(p.Var.Sort(), 'a')))

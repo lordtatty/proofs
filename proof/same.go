@@ -85,7 +85,7 @@ func isPlainData(typ reflect.Type) bool {
 		return true
 	case reflect.Array:
 		return isPlainData(typ.Elem())
-	case reflect.Slice:
+	case reflect.Slice, reflect.Map:
 		return false
 	}
 	return unsupportedInput(typ) == ""
@@ -127,6 +127,13 @@ func deepCopy(v reflect.Value) reflect.Value {
 		}
 		for i := range v.Len() {
 			c.Index(i).Set(deepCopy(v.Index(i)))
+		}
+	case reflect.Map:
+		if !v.IsNil() {
+			c.Set(reflect.MakeMap(v.Type()))
+			for key, val := range v.Seq2() {
+				c.SetMapIndex(key, deepCopy(val))
+			}
 		}
 	}
 	return c

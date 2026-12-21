@@ -3,6 +3,7 @@ package verdict
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -28,8 +29,8 @@ func described(params []symex.Input, args []reflect.Value) string {
 	return strings.Join(parts, ", ")
 }
 
-// shown formats v like %+v, but tells strings and nil slices apart from
-// other text and empty slices.
+// shown formats v like %+v, but tells strings apart from other text, and nil
+// slices and maps from empty ones.
 func shown(v reflect.Value) string {
 	var parts []string
 	switch v.Kind() {
@@ -48,6 +49,15 @@ func shown(v reflect.Value) string {
 			parts = append(parts, shown(v.Index(i)))
 		}
 		return "[" + strings.Join(parts, " ") + "]"
+	case reflect.Map:
+		if v.IsNil() {
+			return "nil"
+		}
+		for key, val := range v.Seq2() {
+			parts = append(parts, shown(key)+":"+shown(val))
+		}
+		slices.Sort(parts)
+		return "map[" + strings.Join(parts, " ") + "]"
 	}
 	return fmt.Sprint(v)
 }
@@ -67,6 +77,13 @@ func goValue(typ reflect.Type, in symex.Input, model term.Env) reflect.Value {
 		}
 		for i := range v.Len() {
 			v.Index(i).Set(goValue(typ.Elem(), in.Parts[i], model))
+		}
+	case reflect.Map:
+		if term.Eval(in.IsNil, model) == 0 {
+			v.Set(reflect.MakeMap(typ))
+			for i := range int(term.Eval(in.Len, model)) {
+				v.SetMapIndex(goValue(typ.Key(), in.Keys[i], model), goValue(typ.Elem(), in.Parts[i], model))
+			}
 		}
 	case reflect.String:
 		bytes := make([]byte, term.Eval(in.Len, model))

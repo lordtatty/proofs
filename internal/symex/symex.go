@@ -101,8 +101,11 @@ type Input struct {
 	// a slice or string, it is the elements or bytes it has room for, of
 	// which the first Len are real.
 	Parts []Input
-	Len   *term.Term // a slice's or string's length
-	IsNil *term.Term // whether a slice is nil
+	// Keys and Parts are the keys and values of the entries that a map has
+	// room for, of which the first Len are real.
+	Keys  []Input
+	Len   *term.Term // a slice's, string's or map's length
+	IsNil *term.Term // whether a slice or map is nil
 }
 
 // Site is a place in the code where something can happen, and when.
@@ -213,10 +216,10 @@ type translator struct {
 	shared  map[*ssa.Global]*interfaceVal // see sharedError
 }
 
-// spareCapacity returns a new unknown: whether an append finds room that
-// Go doesn't promise.
-func (t *translator) spareCapacity() *term.Term {
-	v := term.Var(fmt.Sprintf("append#%d", len(t.vars)), term.Bool)
+// unknown returns a new bool that Go doesn't promise either way, such as
+// whether an append finds spare capacity.
+func (t *translator) unknown(name string) *term.Term {
+	v := term.Var(fmt.Sprintf("%s#%d", name, len(t.vars)), term.Bool)
 	t.vars = append(t.vars, v)
 	return v
 }
@@ -461,6 +464,14 @@ func (ex *exec) instruction(n *node, instr ssa.Instruction) {
 		n.env[in] = ex.next(n, in)
 	case *ssa.Extract:
 		n.env[in] = ex.value(n, in.Tuple).(*compositeVal).parts[in.Index]
+	case *ssa.MakeMap:
+		obj := &object{name: "map"}
+		n.mem[obj] = emptyMap()
+		n.env[in] = pointerTo(obj)
+	case *ssa.Lookup:
+		n.env[in] = ex.lookup(n, in)
+	case *ssa.MapUpdate:
+		ex.setEntry(n, in)
 	case *ssa.MakeSlice:
 		n.env[in] = ex.madeSlice(n, in)
 	case *ssa.Slice:
@@ -491,8 +502,6 @@ func namesItsFunction(instr ssa.Instruction) bool {
 // feature names the part of Go that instr, which isn't translated, belongs to.
 func feature(instr ssa.Instruction) string {
 	switch instr.(type) {
-	case *ssa.MakeMap, *ssa.MapUpdate, *ssa.Lookup:
-		return "maps"
 	case *ssa.MakeChan, *ssa.Send, *ssa.Select:
 		return "channels"
 	case *ssa.Defer:

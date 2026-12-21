@@ -46,6 +46,11 @@ func reachableFrom(mem memory, visit func(value), vals ...value) map[*object]boo
 			for _, h := range v.held {
 				walk(h.val)
 			}
+		case *mapVal:
+			for _, s := range v.slots {
+				walk(s.key)
+				walk(s.val)
+			}
 		case *errorVal:
 			for _, err := range v.wrapped {
 				walk(err)

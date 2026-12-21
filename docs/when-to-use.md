@@ -96,16 +96,18 @@ If code isn't supported, the test fails with `cannot prove` and the reason.
 It never passes without a proof.
 
 - **Supported:** integers, bools, strings, structs, pointers, arrays, slices,
-  methods and generic functions.
+  maps, methods and generic functions. Go loops over a map in any order, and a
+  proof covers every order.
 - **Partly supported:** errors and other interfaces. You can compare them, call
   their methods, and use type assertions and type switches. `errors.New`,
   `fmt.Errorf`, `errors.Is`, `errors.As` and `errors.Join` work, but reading
   the text of an error made by `fmt.Errorf` doesn't yet. A property can't take
-  an interface as a parameter, so build it from simpler ones.
-- **Up to a limit:** slices and strings (say how long to cover with
+  an interface as a parameter, so build it from simpler ones. Nor can an
+  interface be the key of a map.
+- **Up to a limit:** slices, strings and maps (say how long to cover with
   `proof.MaxLength`) and loops (16 rounds unless you set
   `proof.MaxIterations`).
-- **Not supported:** floats, maps, channels and goroutines, recursion,
+- **Not supported:** floats, channels and goroutines, recursion,
   closures, `defer`, and package-level variables. The exception is an error
   that is never reassigned, such as `var ErrNotFound = errors.New("not found")`.
 - **Calls to other packages** are followed, including into the standard

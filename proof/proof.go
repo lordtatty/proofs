@@ -40,8 +40,8 @@
 // To prove that a rewritten function still does what the old one did, use Same.
 //
 // Only part of Go can be proved so far: integers, bools, strings, structs,
-// arrays, slices, pointers and interfaces, and functions built from these, in
-// any package.
+// arrays, slices, maps, pointers and interfaces, and functions built from
+// these, in any package.
 // Anything else (maps, floats, closures, ...) fails the test with "cannot
 // prove" and the reason, rather than passing without a proof.
 package proof
@@ -63,9 +63,12 @@ import (
 //
 // prop must be a function returning a bool, written as a function literal or
 // a named function. It can take any number of parameters, each an integer, a
-// bool, a string, or a struct, array or slice of these. Struct fields must
-// all be exported. Slices and strings are covered up to a maximum length (see
-// MaxLength), and two slice parameters never share memory.
+// bool, a string, or a struct, array, slice or map of these. Struct fields must
+// all be exported. Slices, strings and maps are covered up to a maximum length
+// (see MaxLength), and two parameters never share memory.
+//
+// Go visits the entries of a map in any order. A proof covers every order.
+//
 // It must not capture variables from the surrounding test.
 //
 // ForAll passes silently when the property is proved (go test -v shows
@@ -76,8 +79,8 @@ import (
 //     dividing by zero, following a nil pointer or indexing out of range;
 //   - "cannot prove", with the reason, such as code that isn't supported
 //     yet, a loop that may run more times than ForAll unrolls it (see
-//     MaxIterations), or a slice or string that may be too long
-//     (see MaxLength).
+//     MaxIterations), or a slice, string or map that may be too
+//     long (see MaxLength).
 func ForAll(t testing.TB, prop any, opts ...Option) {
 	t.Helper()
 
@@ -161,12 +164,12 @@ type config struct {
 	maxLength     int
 }
 
-// MaxLength limits a property to inputs whose slices have at most n elements,
-// and strings at most n bytes. If that leaves any out, the result says so:
+// MaxLength limits a property to inputs whose slices and maps have at most n
+// elements, and strings at most n bytes. If that leaves any out, the result says so:
 // "proved for all inputs up to length 5".
 //
-// Without it, ForAll follows slices and strings up to length 8, and fails
-// with "cannot prove" if an input may be longer. Use Given instead for a
+// Without it, ForAll follows slices, strings and maps up to length 8, and
+// fails with "cannot prove" if an input may be longer. Use Given instead for a
 // limit that is part of the code's own rules, or that only one input has.
 func MaxLength(n int) Option {
 	return func(c *config) { c.maxLength = n }
@@ -241,6 +244,14 @@ func unsupportedInput(typ reflect.Type) string {
 			return fmt.Sprintf(", whose elements are %v%s", typ.Elem(), why)
 		}
 		return ""
+	case reflect.Map:
+		if why := unsupportedInput(typ.Key()); why != "" {
+			return fmt.Sprintf(", whose keys are %v%s", typ.Key(), why)
+		}
+		if why := unsupportedInput(typ.Elem()); why != "" {
+			return fmt.Sprintf(", whose values are %v%s", typ.Elem(), why)
+		}
+		return ""
 	}
-	return "; only integers, bools, strings, and structs, arrays and slices of them are supported"
+	return "; only integers, bools, strings, and structs, arrays, slices and maps of them are supported"
 }

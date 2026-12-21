@@ -81,7 +81,7 @@ func TestSameNeedsTwoFunctionsItCanCompare(t *testing.T) {
 		"no result":         {func(int) {}, func(int) {}, "proof.Same: needs functions that return something, got func(int)"},
 		"slice result":      {func(int) []int { return nil }, func(int) []int { return nil }, "proof.Same: can't compare results of type []int; use ForAll and compare them there"},
 		"error result":      {func(int) error { return nil }, func(int) error { return nil }, "proof.Same: can't compare results of type error; use ForAll and compare them there"},
-		"unsupported input": {func(float64) int { return 0 }, func(float64) int { return 0 }, "proof.Same: parameter 1 is float64; only integers, bools, strings, and structs, arrays and slices of them are supported"},
+		"unsupported input": {func(float64) int { return 0 }, func(float64) int { return 0 }, "proof.Same: parameter 1 is float64; only integers, bools, strings, and structs, arrays, slices and maps of them are supported"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {

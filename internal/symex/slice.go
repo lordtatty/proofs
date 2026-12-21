@@ -150,7 +150,13 @@ func (ex *exec) builtin(n *node, in *ssa.Call, name string) value {
 			return ex.copyInto(n, s, t, elem, in.Pos())
 		}
 		return ex.appended(n, in, s, t, elem)
+	case "delete":
+		ex.deleteEntry(n, in)
+		return nil
 	case "len", "cap":
+		if _, ok := arg.Type().Underlying().(*types.Map); ok {
+			return ex.entries(n, ex.value(n, arg).(*pointerVal)).size
+		}
 		if s, ok := ex.value(n, arg).(*sliceVal); ok {
 			if name == "len" {
 				return s.len
@@ -166,6 +172,10 @@ func (ex *exec) builtin(n *node, in *ssa.Call, name string) value {
 			return term.Int(64, size)
 		}
 	case "clear":
+		if _, ok := arg.Type().Underlying().(*types.Map); ok {
+			ex.clearMap(n, ex.value(n, arg).(*pointerVal))
+			return nil
+		}
 		if s, ok := ex.value(n, arg).(*sliceVal); ok {
 			ex.clear(n, s, arg.Type().Underlying().(*types.Slice).Elem(), in.Pos())
 			return nil

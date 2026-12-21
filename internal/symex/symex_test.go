@@ -1033,9 +1033,6 @@ func Fact(n int) int {
 	return n * Fact(n-1)
 }
 
-func Map(m map[int]bool) bool {
-	return m[0]
-}
 
 func Two(x int) (int, int) {
 	return x, x
@@ -1045,10 +1042,6 @@ func Elsewhere(x uint) bool {
 	return bits.OnesCount(x) <= 64
 }
 
-func Maps(x int) bool {
-	m := map[int]int{}
-	return m[x] == 0
-}
 
 func Channels(x int) bool {
 	c := make(chan int, 1)
@@ -1284,6 +1277,13 @@ func SwapsItself(x int) bool {
 	return fmt.Errorf("%v", replaced{1}) != nil
 }
 
+func UnhashableKey(x int) bool {
+	var k any = []int{x}
+	m := map[any]int{}
+	return m[k] == 0
+}
+
+
 // end of unsupported
 `
 
@@ -1298,10 +1298,8 @@ func TestUnsupported(t *testing.T) {
 	}{
 		{"Float", "type float64", "Float(x float64)"},
 		{"Fact", "recursion, as Fact ends up calling itself", "n * Fact(n-1)"},
-		{"Map", "type map[int]bool", "Map(m map"},
 		{"Two", "function must return exactly one value: Two", "Two(x int)"},
 		{"Elsewhere", "calling math/bits.OnesCount, as its Go source isn't available", "bits.OnesCount(x)"},
-		{"Maps", "maps", "map[int]int{}"},
 		{"Channels", "channels", "make(chan int"},
 		{"Deferred", "defer", "defer Two(x)"},
 		{"Goroutine", "goroutines", "go Two(x)"},
@@ -1333,6 +1331,7 @@ func TestUnsupported(t *testing.T) {
 		{"FormattedText", "the text of an error from fmt.Errorf or errors.Join", "err.Error()"},
 		{"AsksForUnwrap", "asking whether an error has an Unwrap method; use errors.Is or errors.As", "err.(interface{ Unwrap"},
 		{"SwapsItself", "fmt.Errorf with a p.replaced, whose Error method may change something", "fmt.Errorf(\"%v\", replaced"},
+		{"UnhashableKey", "maps with a key that may hold any type", "m[k]"},
 		// more cases
 	}
 	for _, c := range cases {
