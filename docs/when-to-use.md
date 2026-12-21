@@ -1,0 +1,112 @@
+# When to use a proof
+
+Each kind of test asks a different question. A proof asks: **does this rule
+hold for every input of this function?**
+
+| Test | Question it answers |
+| --- | --- |
+| Proof | Does this rule hold for every input? |
+| Unit test | Is the answer right for the examples I picked? |
+| Fuzz test | Can lots of generated inputs break it? |
+| Integration test | Does it work with the real database, network, files or clock? |
+| Browser test | Can a person actually do it? |
+| Acceptance test | Did we build what the business meant? |
+
+Proofs add to your other tests. They don't replace them.
+
+## Which test should I write?
+
+- A rule about every input of a pure function: **proof**.
+- An example someone would want to read: **unit test**.
+- Messy input, or code go-proof can't handle: **fuzz test**.
+- Code that touches a database, network, files or time: **integration test**.
+- A person clicks through it, and it matters if it breaks: **browser test**.
+- Someone outside engineering decided how it behaves: **acceptance test**.
+
+Often the answer is two of these. A price calculation might have a proof that
+the total is never negative, and a unit test showing one worked example.
+
+## Where proofs pay off
+
+```go
+func Abs(x int) int {
+	if x < 0 {
+		return -x
+	}
+	return x
+}
+```
+
+`Abs` is never negative, except for one `int` in 2^64: negating the smallest
+one overflows back to itself. Unit tests only find that if you think of it.
+Fuzzing may not find it either: 3 million tries missed it when we ran it. A
+proof finds it in under a second:
+
+```
+counterexample: x = -9223372036854775808
+```
+
+Look for rules like these:
+
+- Nothing overflows: a total of positive prices is positive.
+- Nothing panics: no index out of range, division by zero or nil pointer.
+  Every proof checks this, whatever its rule.
+- Results stay in bounds: a clamped value is between the limits.
+- Two functions agree: the fast version matches the simple one.
+- Round trips: decoding what you encoded gives back what you started with.
+
+A proof saves you writing "what about this value?" tests. Keep the unit tests
+that explain the code. When a proof finds a counterexample, add it as a unit
+test too, so the next reader sees the case that went wrong.
+
+## Limiting the inputs
+
+Start without `proof.Given`. Add one only when a counterexample shows an
+input the function was never meant to handle, and use the check your code
+already has:
+
+```go
+proof.Given(pricing.ValidQty(qty))   // good: a real rule, kept in one place
+proof.Given(qty > 0 && qty <= 10000) // avoid: a guess that can drift from the code
+```
+
+Every `Given` is a promise that callers never pass anything else. The proof
+doesn't check that promise, so something must: usually a test that the
+caller rejects invalid input. Bounds on length, such as
+`proof.Given(len(xs) <= 5)`, are the exception. They limit how much is
+proved, so say so in the test's name or a comment.
+
+## What it can't do yet
+
+If code isn't supported, the test fails with `cannot prove` and the reason.
+It never passes without a proof.
+
+- **Supported:** integers, bools, strings, structs, pointers, arrays, slices,
+  methods and generic functions.
+- **Up to a limit:** slices and strings (8 elements or bytes unless you set
+  `proof.MaxLength`) and loops (16 rounds unless you set
+  `proof.MaxIterations`).
+- **Not supported:** floats, maps, interfaces, channels and goroutines,
+  recursion, closures, `defer`, package-level variables, functions that
+  return several values, and many standard library functions.
+- **Can be slow:** rules that mix several multiplications or divisions, and
+  long slices. A few never finish.
+
+## What it will never do
+
+- **Know what you meant.** It proves the rule you wrote. A discount that
+  rounds the wrong way can still pass "the discount is never negative".
+- **See outside your Go code.** Databases, networks, browsers and other
+  services need other tests.
+- **Vouch for the whole system.** It proves one function's rule, not that the
+  right function is called at the right time.
+
+## Writing code that can be proved
+
+Put decisions in small functions that take values and return values. Keep
+reading, writing and calling other services in a thin layer around them.
+Prove the functions in the middle, and cover the layer around them with
+integration tests.
+
+See the [examples](../examples/) for how to write proofs, and for ones that
+fail on purpose.

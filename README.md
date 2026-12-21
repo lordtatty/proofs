@@ -40,6 +40,16 @@ install: the solver is built in, in pure Go.
 
 See [examples](examples/) for more, including how to see failing proofs.
 
+## When to use a proof
+
+Use one for a rule that should hold for every input of a function, such as
+"the total is never negative" or "this never panics". Proofs work alongside
+your unit, integration and browser tests, and don't replace them. A proof
+only shows that the rule you wrote holds, not that it was the right rule.
+
+[When to use a proof](docs/when-to-use.md) covers which test to write when,
+and the limits.
+
 ## Status
 
 Early. Proving works for integers, bools, strings, structs, pointers, arrays
