@@ -26,6 +26,10 @@ func inUse(frames []frame, mem memory) map[*object]bool {
 			}
 		case *sliceVal:
 			visit(v.array)
+		case *interfaceVal:
+			for _, h := range v.held {
+				visit(h.val)
+			}
 		case *pointerVal:
 			for _, tg := range v.targets {
 				if !found[tg.obj] {

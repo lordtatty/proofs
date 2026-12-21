@@ -83,12 +83,15 @@ It never passes without a proof.
 
 - **Supported:** integers, bools, strings, structs, pointers, arrays, slices,
   methods and generic functions.
+- **Partly supported:** errors and other interfaces. You can return them,
+  check them for nil and compare them, and `errors.New` works. Calling their
+  methods, type assertions, `errors.Is` and `fmt.Errorf` don't yet.
 - **Up to a limit:** slices and strings (8 elements or bytes unless you set
   `proof.MaxLength`) and loops (16 rounds unless you set
   `proof.MaxIterations`).
-- **Not supported:** floats, maps, interfaces, channels and goroutines,
-  recursion, closures, `defer` and package-level variables. That includes
-  functions that return an `error`, which is an interface.
+- **Not supported:** floats, maps, channels and goroutines, recursion,
+  closures, `defer`, and package-level variables, including errors such as
+  `var ErrNotFound = errors.New("not found")`.
 - **Calls to other packages** are followed, including into the standard
   library and other modules, but only work if everything they use is
   supported. `math/bits`, `cmp` and simple functions in `slices` and

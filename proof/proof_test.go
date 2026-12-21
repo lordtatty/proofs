@@ -1,6 +1,7 @@
 package proof_test
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"math/bits"
@@ -1000,4 +1001,34 @@ func TestPlacesInOtherPackagesAreShownByTheShorterPath(t *testing.T) {
 	if assert.Len(t, r.errors, 1) {
 		assert.Regexp(t, `^panics with total = 0: integer divide by zero at \.\./examples/split/split\.go:\d+:\d+$`, r.errors[0])
 	}
+}
+
+func withdraw(balance, amount int) (int, error) {
+	if amount <= 0 {
+		return balance, errors.New("amount must be positive")
+	}
+	if amount > balance {
+		return balance, errors.New("not enough money")
+	}
+	return balance - amount, nil
+}
+
+func TestProvesFunctionsThatReturnErrors(t *testing.T) {
+	// given a function that refuses some amounts with an error
+	r := newRecorder(t)
+	proof.ForAll(r, func(balance, amount int) bool {
+		left, err := withdraw(balance, amount)
+		return err != nil || left >= 0 && left < balance
+	})
+	proof.ForAll(r, func(balance, amount int) bool {
+		left, err := withdraw(balance, amount)
+		return err == nil || left == balance
+	})
+	proof.ForAll(r, func(balance, amount int) bool {
+		_, err := withdraw(balance, amount)
+		return err == nil
+	})
+
+	assert.Equal(t, []string{"proved for all inputs", "proved for all inputs"}, r.logs)
+	assert.Equal(t, []string{"counterexample: balance = 0, amount = 0"}, r.errors)
 }

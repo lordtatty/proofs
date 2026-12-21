@@ -17,6 +17,7 @@ import (
 //   - *compositeVal
 //   - *pointerVal
 //   - *sliceVal, for a slice or string
+//   - *interfaceVal
 //   - *iterator, for a range loop over a string
 //
 // Values are immutable, so they can be shared between paths.
@@ -219,6 +220,8 @@ func zeroValue(fn *ssa.Function, typ types.Type, pos token.Pos) value {
 		return &pointerVal{isNil: term.True()}
 	case *types.Slice:
 		return nilSlice()
+	case *types.Interface:
+		return &interfaceVal{isNil: term.True()}
 	case *types.Struct:
 		v := &compositeVal{}
 		for f := range u.Fields() {
@@ -276,6 +279,8 @@ func ite(cond *term.Term, a, b value) value {
 		return itePointer(cond, a, b.(*pointerVal))
 	case *sliceVal:
 		return iteSlice(cond, a, b.(*sliceVal))
+	case *interfaceVal:
+		return iteInterface(cond, a, b.(*interfaceVal))
 	case *iterator:
 		return a // left over from a loop that has ended, so nothing uses it
 	}
@@ -300,6 +305,8 @@ func (ex *exec) equal(n *node, pos token.Pos, typ types.Type, a, b value) *term.
 			unsupported(ex.fn, pos, "comparing pointers to zero-size variables")
 		}
 		return samePointer(a.(*pointerVal), b.(*pointerVal))
+	case *types.Interface:
+		return ex.sameHeld(n, pos, a.(*interfaceVal), b.(*interfaceVal))
 	case *types.Slice: // Go only compares slices with nil
 		return samePointer(a.(*sliceVal).array, b.(*sliceVal).array)
 	case *types.Struct:

@@ -1068,12 +1068,6 @@ func Closure(x int) bool {
 	return add(1) == x+1
 }
 
-func isNil(v any) bool { return v == nil }
-
-func Interface(x int) bool {
-	return isNil(x)
-}
-
 var limit = 10
 
 func Global(x int) bool {
@@ -1100,9 +1094,23 @@ func Sorted(xs []int) bool {
 
 func NoSource(x int) bool
 
-func NilError(x int) bool {
-	var err error
-	return err == nil
+func Assertion(x int) bool {
+	var v any = x
+	return v.(int) == x
+}
+
+type failure struct{}
+
+func (failure) Error() string { return "failed" }
+
+func Method(x int) bool {
+	var err error = failure{}
+	return err.Error() == "failed"
+}
+
+func Uncomparable(xs []int) bool {
+	var v any = xs
+	return v == v
 }
 
 // end of unsupported
@@ -1127,13 +1135,14 @@ func TestUnsupported(t *testing.T) {
 		{"Deferred", "defer", "defer Two(x)"},
 		{"Goroutine", "goroutines", "go Two(x)"},
 		{"Closure", "a function literal that uses variables from outside it", "func(y int) int"},
-		{"Interface", "interfaces, such as any and error", "return isNil(x)"},
 		{"Global", "package-level variable limit", "return x < limit"},
 		{"FuncValue", "functions used as values", "apply(double, x)"},
 		{"FuncVar", "type func(int) int", "FuncVar(x int)"},
 		{"Sorted", "calling slices.Sort, as its Go source isn't available", "slices.Sort(xs)"},
 		{"NoSource", "calling NoSource, as its Go source isn't available", "NoSource(x int)"},
-		{"NilError", "interfaces, such as any and error", "NilError(x int)"},
+		{"Assertion", "type assertions and type switches", "v.(int)"},
+		{"Method", "calling a method of an interface", "err.Error()"},
+		{"Uncomparable", "comparing interfaces that may hold a []int, which panics", "v == v"},
 		// more cases
 	}
 	for _, c := range cases {

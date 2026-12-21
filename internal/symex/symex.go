@@ -398,8 +398,10 @@ func (ex *exec) instruction(n *node, instr ssa.Instruction) {
 		ex.panicAt(n, term.True(), in.Pos(), panicReason(in))
 	case *ssa.MakeInterface:
 		if !onlyPanics(in) {
-			unsupported(ex.fn, sourcePos(in), feature(in))
+			n.env[in] = holding(in.X.Type(), ex.value(n, in.X))
 		}
+	case *ssa.ChangeInterface:
+		n.env[in] = ex.value(n, in.X)
 	case *ssa.BinOp:
 		n.env[in] = ex.binOp(n, in)
 	case *ssa.UnOp:
@@ -457,8 +459,6 @@ func namesItsFunction(instr ssa.Instruction) bool {
 	return false
 }
 
-const interfaces = "interfaces, such as any and error"
-
 // feature names the part of Go that instr, which isn't translated, belongs to.
 func feature(instr ssa.Instruction) string {
 	switch instr.(type) {
@@ -470,8 +470,8 @@ func feature(instr ssa.Instruction) string {
 		return "defer"
 	case *ssa.Go:
 		return "goroutines"
-	case *ssa.MakeInterface, *ssa.ChangeInterface, *ssa.TypeAssert:
-		return interfaces
+	case *ssa.TypeAssert:
+		return "type assertions and type switches"
 	case *ssa.MakeClosure:
 		return "a function literal that uses variables from outside it"
 	}
@@ -734,8 +734,11 @@ func (ex *exec) call(n *node, in *ssa.Call) {
 		return
 	}
 	callee := in.Call.StaticCallee()
-	if callee == nil || in.Call.IsInvoke() {
-		unsupported(ex.fn, in.Pos(), "calling a function held in a variable, or an interface method")
+	if in.Call.IsInvoke() {
+		unsupported(ex.fn, in.Pos(), "calling a method of an interface")
+	}
+	if callee == nil {
+		unsupported(ex.fn, in.Pos(), "calling a function held in a variable")
 	}
 	args := make([]value, len(in.Call.Args))
 	for i, a := range in.Call.Args {
@@ -839,9 +842,6 @@ func onlyPanics(v ssa.Value) bool {
 
 // sortOf maps a Go type to a formula sort.
 func sortOf(fn *ssa.Function, typ types.Type, pos token.Pos) term.Sort {
-	if types.IsInterface(typ) {
-		unsupported(fn, pos, interfaces)
-	}
 	b, ok := typ.Underlying().(*types.Basic)
 	if !ok {
 		unsupported(fn, pos, "type "+typ.String())
