@@ -1,0 +1,171 @@
+package solve_test
+
+import (
+	"math"
+	"math/rand"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/lordtatty/go-proof/internal/solve"
+	"github.com/lordtatty/go-proof/internal/term"
+)
+
+// abs builds the formula for
+//
+//	func Abs(x int) int {
+//		if x < 0 {
+//			return -x
+//		}
+//		return x
+//	}
+func abs(x *term.Term) *term.Term {
+	zero := term.Int(64, 0)
+	return term.Ite(term.Slt(x, zero), term.Neg(x), x)
+}
+
+// TestAbsCounterexample asks: is there an x where Abs(x) >= 0 is false?
+// There is exactly one, the most negative int64, whose negation overflows
+// back to itself.
+func TestAbsCounterexample(t *testing.T) {
+	x := term.Var("x", term.BV(64))
+	property := term.Sge(abs(x), term.Int(64, 0))
+
+	model, found := solve.Check(term.Not(property))
+
+	require.True(t, found, "expected a counterexample")
+	assert.Equal(t, int64(math.MinInt64), term.Signed(model["x"], 64))
+}
+
+// TestAbsFixedPropertyIsProved asks the same question about the corrected
+// property "x == MinInt64 || Abs(x) >= 0". No x breaks it, so it is proved
+// for all 2^64 inputs.
+func TestAbsFixedPropertyIsProved(t *testing.T) {
+	x := term.Var("x", term.BV(64))
+	property := term.Or(
+		term.Eq(x, term.Int(64, math.MinInt64)),
+		term.Sge(abs(x), term.Int(64, 0)),
+	)
+
+	_, found := solve.Check(term.Not(property))
+
+	assert.False(t, found, "expected no counterexample")
+}
+
+func TestSimpleEquation(t *testing.T) {
+	// x + 3 == 10 has the single answer 7.
+	x := term.Var("x", term.BV(8))
+	model, found := solve.Check(term.Eq(term.Add(x, term.Int(8, 3)), term.Int(8, 10)))
+	require.True(t, found)
+	assert.Equal(t, uint64(7), model["x"])
+}
+
+func TestMultiplicationWraps(t *testing.T) {
+	// Find a non-zero 8-bit x with x * 2 == 0: only 128 works, by overflow.
+	x := term.Var("x", term.BV(8))
+	model, found := solve.Check(
+		term.Not(term.Eq(x, term.Int(8, 0))),
+		term.Eq(term.Mul(x, term.Int(8, 2)), term.Int(8, 0)),
+	)
+	require.True(t, found)
+	assert.Equal(t, uint64(128), model["x"])
+}
+
+func TestContradiction(t *testing.T) {
+	x := term.Var("x", term.BV(16))
+	_, found := solve.Check(
+		term.Slt(x, term.Int(16, 0)),
+		term.Sgt(x, term.Int(16, 0)),
+	)
+	assert.False(t, found)
+}
+
+func TestBooleanVariables(t *testing.T) {
+	p := term.Var("p", term.Bool)
+	q := term.Var("q", term.Bool)
+	model, found := solve.Check(term.Or(p, q), term.Not(p))
+	require.True(t, found)
+	assert.Equal(t, uint64(0), model["p"])
+	assert.Equal(t, uint64(1), model["q"])
+}
+
+func TestPanicsOnBadInput(t *testing.T) {
+	assert.Panics(t, func() { solve.Check(term.Var("x", term.BV(8))) }, "non-boolean assertion")
+	assert.Panics(t, func() {
+		solve.Check(term.Eq(term.Var("x", term.Bool), term.Eq(term.Var("x", term.BV(8)), term.Int(8, 0))))
+	}, "same name, different sorts")
+}
+
+// TestAgreesWithEval is the main correctness check for the circuits. It
+// builds thousands of random formulas, picks random inputs, and works out
+// the right answer with term.Eval. Then it asks the solver two questions:
+// "with these inputs, can the formula equal the right answer?" (must be
+// yes) and "can it equal anything else?" (must be no).
+func TestAgreesWithEval(t *testing.T) {
+	rng := rand.New(rand.NewSource(1))
+	for iter := 0; iter < 2000; iter++ {
+		width := 1 + rng.Intn(8)
+		names := []string{"a", "b", "c"}
+		f := randomTerm(rng, term.BV(width), names, 4)
+
+		env := term.Env{}
+		var fixed []*term.Term
+		for _, n := range names {
+			env[n] = rng.Uint64() & (1<<width - 1)
+			fixed = append(fixed, term.Eq(term.Var(n, term.BV(width)), term.Const(term.BV(width), env[n])))
+		}
+		want := term.Const(term.BV(width), term.Eval(f, env))
+
+		_, found := solve.Check(append(fixed, term.Eq(f, want))...)
+		require.True(t, found, "iteration %d: %v should be able to equal %v with %v", iter, f, want, env)
+
+		_, found = solve.Check(append(fixed, term.Not(term.Eq(f, want)))...)
+		require.False(t, found, "iteration %d: %v should only equal %v with %v", iter, f, want, env)
+	}
+}
+
+// randomTerm builds a random bit-vector formula of sort s over the named
+// variables, all of which have sort s.
+func randomTerm(rng *rand.Rand, s term.Sort, names []string, depth int) *term.Term {
+	if depth <= 0 || rng.Intn(4) == 0 {
+		if rng.Intn(3) == 0 {
+			return term.Const(s, rng.Uint64())
+		}
+		return term.Var(names[rng.Intn(len(names))], s)
+	}
+	x := randomTerm(rng, s, names, depth-1)
+	y := randomTerm(rng, s, names, depth-1)
+	switch rng.Intn(6) {
+	case 0:
+		return term.Add(x, y)
+	case 1:
+		return term.Sub(x, y)
+	case 2:
+		return term.Mul(x, y)
+	case 3:
+		return term.Neg(x)
+	case 4:
+		return term.Ite(randomCondition(rng, s, names, depth-1), x, y)
+	default:
+		return term.Ite(term.Slt(x, y), y, x)
+	}
+}
+
+// randomCondition builds a random boolean formula comparing terms of sort s.
+func randomCondition(rng *rand.Rand, s term.Sort, names []string, depth int) *term.Term {
+	x := randomTerm(rng, s, names, depth-1)
+	y := randomTerm(rng, s, names, depth-1)
+	switch rng.Intn(5) {
+	case 0:
+		return term.Eq(x, y)
+	case 1:
+		return term.Ult(x, y)
+	case 2:
+		return term.Slt(x, y)
+	case 3:
+		return term.And(term.Sle(x, y), term.Not(term.Eq(x, y)))
+	default:
+		return term.Or(term.Ule(x, y), term.Sgt(x, y))
+	}
+}

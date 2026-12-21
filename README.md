@@ -23,4 +23,4 @@ the exact input that breaks it:
 
 Integers follow real Go semantics, overflow included.
 
-Status: early. The in-house SAT solver (`internal/sat`) works; proving Go code does not yet.
+Status: early. The building blocks work: an in-house SAT solver (`internal/sat`) and formulas over Go-style integers (`internal/term`, `internal/solve`) that already find the `Abs` counterexample when the formula is written by hand. Reading Go code directly comes next.
