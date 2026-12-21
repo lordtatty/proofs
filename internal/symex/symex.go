@@ -762,7 +762,7 @@ func notFollowed(fn *ssa.Function) string {
 	if generic := fn.Origin(); generic != nil {
 		fn = generic
 	}
-	return "calling " + fn.String() + ", as only code in the same folder as the test is followed"
+	return "calling " + fn.String() + ", as only code in the same module as the test is followed"
 }
 
 // within returns a called function's sites as they apply to its caller,

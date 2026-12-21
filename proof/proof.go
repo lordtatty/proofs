@@ -38,9 +38,9 @@
 // thing as Given, if you prefer plain Go.
 //
 // Only part of Go can be proved so far: integers, bools, strings, structs,
-// arrays, slices and pointers, and functions built from these. Anything else
-// (maps, interfaces, floats, ...) fails the test with "cannot prove" and the
-// reason, rather than passing without a proof.
+// arrays, slices and pointers, and functions in the same module built from
+// these. Anything else (maps, interfaces, floats, ...) fails the test with
+// "cannot prove" and the reason, rather than passing without a proof.
 package proof
 
 import (
@@ -121,10 +121,10 @@ func verdictOn(prop reflect.Value, file string, line int, cfg config) verdict.Ve
 	return verdict.Of(prop, tr)
 }
 
-// shortPath returns path relative to dir if it is inside it, as go test
-// shows paths, and otherwise unchanged.
+// shortPath returns path relative to dir if that is shorter, as the go
+// command does.
 func shortPath(path, dir string) string {
-	if rel, err := filepath.Rel(dir, path); err == nil && filepath.IsLocal(rel) {
+	if rel, err := filepath.Rel(dir, path); err == nil && len(rel) < len(path) {
 		return rel
 	}
 	return path

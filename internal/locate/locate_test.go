@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/tools/go/ssa"
 
 	"github.com/lordtatty/go-proof/internal/locate"
 )
@@ -17,7 +18,13 @@ import (
 // comment marker, as the place a ForAll call was reported.
 func at(t *testing.T, marker string) (file string, line int) {
 	t.Helper()
-	file, err := filepath.Abs("testdata/calls/calls_test.go")
+	return in(t, "testdata/calls/calls_test.go", marker)
+}
+
+// in is at for another file.
+func in(t *testing.T, path, marker string) (file string, line int) {
+	t.Helper()
+	file, err := filepath.Abs(path)
 	require.NoError(t, err)
 	src, err := os.ReadFile(file)
 	require.NoError(t, err)
@@ -110,4 +117,24 @@ func TestTwoCallsOnOneLineAreAnError(t *testing.T) {
 
 	// then neither is picked, as the other might wrongly pass
 	assert.EqualError(t, err, fmt.Sprintf("%s:%d: more than one call to proof.ForAll on this line; put each on its own line", file, line))
+}
+
+func TestLoadsTheCodeOfOtherPackagesInTheModule(t *testing.T) {
+	// given a property calling two packages, where one imports the other and
+	// has tests of its own that don't compile
+	var f locate.Finder
+
+	fn, err := f.Property(in(t, "testdata/shop/shop_test.go", "fair"))
+
+	// then the code of both is there to follow
+	require.NoError(t, err)
+	var followed []string
+	for _, b := range fn.Blocks {
+		for _, instr := range b.Instrs {
+			if call, ok := instr.(*ssa.Call); ok && len(call.Call.StaticCallee().Blocks) > 0 {
+				followed = append(followed, call.Call.StaticCallee().Name())
+			}
+		}
+	}
+	assert.ElementsMatch(t, []string{"Fair", "Price"}, followed)
 }

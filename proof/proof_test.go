@@ -8,6 +8,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/lordtatty/go-proof/examples/bank"
+	"github.com/lordtatty/go-proof/examples/clamp"
+	"github.com/lordtatty/go-proof/examples/split"
 	"github.com/lordtatty/go-proof/proof"
 )
 
@@ -959,6 +962,28 @@ func TestPropertyFromAnotherPackageCannotBeProved(t *testing.T) {
 	r := newRecorder(t)
 	proof.ForAll(r, unicode.IsUpper)
 	if assert.Len(t, r.errors, 1) {
-		assert.Regexp(t, `^cannot prove: .*unsupported: calling unicode\.IsUpper, as only code in the same folder as the test is followed$`, r.errors[0])
+		assert.Regexp(t, `^cannot prove: .*unsupported: calling unicode\.IsUpper, as only code in the same module as the test is followed$`, r.errors[0])
+	}
+}
+
+func TestFollowsCallsIntoOtherPackagesOfTheModule(t *testing.T) {
+	// given properties that call functions and methods of other packages
+	r := newRecorder(t)
+	proof.ForAll(r, func(x, lo, hi int) bool {
+		proof.Given(clamp.ValidRange(lo, hi))
+		y := clamp.Clamp(x, lo, hi)
+		return lo <= y && y <= hi
+	})
+	proof.ForAll(r, func(a bank.Account) bool { return !a.Valid() || !a.CanPay(-1) })
+
+	assert.Empty(t, r.errors)
+	assert.Equal(t, []string{"proved for all inputs", "proved for all inputs"}, r.logs)
+}
+
+func TestPlacesInOtherPackagesAreShownByTheShorterPath(t *testing.T) {
+	r := newRecorder(t)
+	proof.ForAll(r, func(total int) bool { return split.Share(total, 0) == 0 })
+	if assert.Len(t, r.errors, 1) {
+		assert.Regexp(t, `^panics with total = 0: integer divide by zero at \.\./examples/split/split\.go:\d+:\d+$`, r.errors[0])
 	}
 }

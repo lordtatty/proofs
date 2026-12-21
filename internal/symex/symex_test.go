@@ -1120,7 +1120,7 @@ func TestUnsupported(t *testing.T) {
 		{"Map", "type map[int]bool", "Map(m map"},
 		{"Two", "function must return exactly one value: Two", "Two(x int)"},
 		{"CallsTwo", "calling Two, which returns several values", "a, _ := Two(x)"},
-		{"Elsewhere", "calling math/bits.OnesCount, as only code in the same folder as the test is followed", "bits.OnesCount(x)"},
+		{"Elsewhere", "calling math/bits.OnesCount, as only code in the same module as the test is followed", "bits.OnesCount(x)"},
 		{"Maps", "maps", "map[int]int{}"},
 		{"Channels", "channels", "make(chan int"},
 		{"Deferred", "defer", "defer Two(x)"},
@@ -1130,7 +1130,7 @@ func TestUnsupported(t *testing.T) {
 		{"Global", "package-level variable limit", "return x < limit"},
 		{"FuncValue", "functions used as values", "apply(double, x)"},
 		{"FuncVar", "type func(int) int", "FuncVar(x int)"},
-		{"Sorted", "calling slices.Sort, as only code in the same folder as the test is followed", "slices.Sort(xs)"},
+		{"Sorted", "calling slices.Sort, as only code in the same module as the test is followed", "slices.Sort(xs)"},
 		// more cases
 	}
 	for _, c := range cases {

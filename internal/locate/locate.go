@@ -10,6 +10,7 @@ package locate
 import (
 	"fmt"
 	"go/token"
+	"maps"
 	"path/filepath"
 	"runtime/debug"
 	"sync"
@@ -124,17 +125,49 @@ func (f *Finder) program(dir string) *program {
 
 func load(dir string) *program {
 	cfg := &packages.Config{
-		Mode: packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles |
-			packages.NeedImports | packages.NeedTypes | packages.NeedSyntax |
-			packages.NeedTypesInfo | packages.NeedTypesSizes,
+		Mode:       packages.NeedName | packages.NeedImports | packages.NeedDeps | packages.NeedModule,
 		Dir:        dir,
 		Tests:      true,
 		BuildFlags: buildFlags(),
 	}
-	pkgs, err := packages.Load(cfg, ".")
+	listed, err := packages.Load(cfg, ".")
 	if err != nil {
 		return &program{err: fmt.Errorf("locate: loading %s: %w", dir, err)}
 	}
+	isInDir := map[string]bool{} // by package ID
+	for _, pkg := range listed {
+		isInDir[pkg.ID] = true
+	}
+
+	// Loading source for the standard library too would take a second or
+	// more, so name the module's packages and load only theirs.
+	cfg.Mode = packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles |
+		packages.NeedImports | packages.NeedTypes | packages.NeedSyntax |
+		packages.NeedTypesInfo | packages.NeedTypesSizes
+	paths := []string{"."}
+	isWanted := maps.Clone(isInDir)
+	packages.Visit(listed, nil, func(pkg *packages.Package) {
+		if isInDir[pkg.ID] || pkg.Module == nil || !pkg.Module.Main {
+			return
+		}
+		isWanted[pkg.ID] = true
+		paths = append(paths, pkg.PkgPath)
+		if pkg.ID != pkg.PkgPath {
+			// Go compiles it again for this test, as it imports the package
+			// under test. That copy can't be named, only loaded with all else.
+			cfg.Mode |= packages.NeedDeps
+		}
+	})
+	loaded, err := packages.Load(cfg, paths...)
+	if err != nil {
+		return &program{err: fmt.Errorf("locate: loading %s: %w", dir, err)}
+	}
+	var pkgs []*packages.Package
+	packages.Visit(loaded, nil, func(pkg *packages.Package) {
+		if isWanted[pkg.ID] {
+			pkgs = append(pkgs, pkg)
+		}
+	})
 	for _, pkg := range pkgs {
 		if len(pkg.Errors) > 0 {
 			return &program{err: fmt.Errorf("locate: loading %s: %v", dir, pkg.Errors[0])}
@@ -145,8 +178,8 @@ func load(dir string) *program {
 	prog.Build()
 
 	inDir := map[*ssa.Package]bool{}
-	for _, p := range ssaPkgs {
-		if p != nil {
+	for i, p := range ssaPkgs {
+		if p != nil && isInDir[pkgs[i].ID] {
 			inDir[p] = true
 		}
 	}

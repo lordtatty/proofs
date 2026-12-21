@@ -89,8 +89,8 @@ It never passes without a proof.
 - **Not supported:** floats, maps, interfaces, channels and goroutines,
   recursion, closures, `defer`, package-level variables, and functions that
   return several values.
-- **Not followed:** calls to other packages, including the standard library.
-  Only code in the same folder as the test is.
+- **Not followed:** calls outside your module, including to the standard
+  library.
 - **Can be slow:** rules that mix several multiplications or divisions, and
   long slices. A few never finish.
 
