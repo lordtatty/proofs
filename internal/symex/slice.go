@@ -165,9 +165,47 @@ func (ex *exec) builtin(n *node, in *ssa.Call, name string) value {
 		if size, ok := arrayLenBehind(arg.Type()); ok {
 			return term.Int(64, size)
 		}
+	case "clear":
+		if s, ok := ex.value(n, arg).(*sliceVal); ok {
+			ex.clear(n, s, arg.Type().Underlying().(*types.Slice).Elem(), in.Pos())
+			return nil
+		}
+	case "min", "max":
+		return ex.extreme(n, in, name == "min")
 	}
 	unsupported(ex.fn, in.Pos(), fmt.Sprintf("built-in function %s on type %v", name, arg.Type()))
 	return nil
+}
+
+// clear handles clear(s).
+func (ex *exec) clear(n *node, s *sliceVal, elem types.Type, pos token.Pos) {
+	zeros := ex.elements(n, s, elem, pos)
+	for i := range zeros {
+		zeros[i] = zeroValue(ex.fn, elem, pos)
+	}
+	ex.write(n, s, term.Int(64, 0), zeros, s.len)
+}
+
+// extreme handles min(...), if least holds, and otherwise max(...).
+func (ex *exec) extreme(n *node, in *ssa.Call, least bool) value {
+	best := ex.value(n, in.Call.Args[0])
+	for _, arg := range in.Call.Args[1:] {
+		v := ex.value(n, arg)
+		if least {
+			best = ite(ex.less(n, in, v, best), v, best)
+		} else {
+			best = ite(ex.less(n, in, best, v), v, best)
+		}
+	}
+	return best
+}
+
+// less is a < b, for two of the arguments of in.
+func (ex *exec) less(n *node, in *ssa.Call, a, b value) *term.Term {
+	if isString(in.Type()) {
+		return ex.sortsBefore(n, a.(*sliceVal), b.(*sliceVal), in.Pos())
+	}
+	return pick(isUnsigned(in.Type()), term.Ult, term.Slt)(a.(*term.Term), b.(*term.Term))
 }
 
 // arrayLenBehind returns the length of an array type, or of the array a

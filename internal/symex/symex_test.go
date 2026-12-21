@@ -1038,11 +1038,6 @@ func Two(x int) (int, int) {
 	return x, x
 }
 
-func CallsTwo(x int) bool {
-	a, _ := Two(x)
-	return a == x
-}
-
 func Elsewhere(x uint) bool {
 	return bits.OnesCount(x) <= 64
 }
@@ -1105,11 +1100,9 @@ func Sorted(xs []int) bool {
 
 func NoSource(x int) bool
 
-func twice[T any](x T) (T, T) { return x, x }
-
-func CallsGeneric(x int) bool {
-	a, _ := twice(x)
-	return a == x
+func NilError(x int) bool {
+	var err error
+	return err == nil
 }
 
 // end of unsupported
@@ -1128,7 +1121,6 @@ func TestUnsupported(t *testing.T) {
 		{"Fact", "recursion, as Fact ends up calling itself", "n * Fact(n-1)"},
 		{"Map", "type map[int]bool", "Map(m map"},
 		{"Two", "function must return exactly one value: Two", "Two(x int)"},
-		{"CallsTwo", "calling Two, which returns several values", "a, _ := Two(x)"},
 		{"Elsewhere", "calling math/bits.OnesCount, as its Go source isn't available", "bits.OnesCount(x)"},
 		{"Maps", "maps", "map[int]int{}"},
 		{"Channels", "channels", "make(chan int"},
@@ -1141,7 +1133,7 @@ func TestUnsupported(t *testing.T) {
 		{"FuncVar", "type func(int) int", "FuncVar(x int)"},
 		{"Sorted", "calling slices.Sort, as its Go source isn't available", "slices.Sort(xs)"},
 		{"NoSource", "calling NoSource, as its Go source isn't available", "NoSource(x int)"},
-		{"CallsGeneric", "calling twice, which returns several values", "twice(x)"},
+		{"NilError", "interfaces, such as any and error", "NilError(x int)"},
 		// more cases
 	}
 	for _, c := range cases {

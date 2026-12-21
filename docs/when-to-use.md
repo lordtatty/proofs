@@ -87,8 +87,8 @@ It never passes without a proof.
   `proof.MaxLength`) and loops (16 rounds unless you set
   `proof.MaxIterations`).
 - **Not supported:** floats, maps, interfaces, channels and goroutines,
-  recursion, closures, `defer`, package-level variables, and functions that
-  return several values.
+  recursion, closures, `defer` and package-level variables. That includes
+  functions that return an `error`, which is an interface.
 - **Calls to other packages** are followed, including into the standard
   library and other modules, but only work if everything they use is
   supported. `math/bits`, `cmp` and simple functions in `slices` and

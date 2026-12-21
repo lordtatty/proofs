@@ -205,7 +205,7 @@ func (t *translator) spareCapacity() *term.Term {
 
 // outcome is everything a function call can lead to.
 type outcome struct {
-	result  value  // nil if the function returns nothing
+	result  value  // nil if the function returns nothing; a compositeVal if it returns several values
 	mem     memory // what each variable holds afterwards
 	assume  *term.Term
 	panics  []Site
@@ -263,13 +263,13 @@ type exec struct {
 // leave works out the call's result and final memory by combining those of
 // every return. mem is the memory the call started with.
 func (ex *exec) leave(mem memory) {
-	results := ex.fn.Signature.Results()
 	if len(ex.returns) == 0 {
 		// It always panics or loops too long, so any result will do.
-		ex.out.mem = mem
-		if results.Len() == 1 {
-			ex.out.result = zeroValue(ex.fn, results.At(0).Type(), ex.fn.Pos())
+		var zeros []value
+		for r := range ex.fn.Signature.Results().Variables() {
+			zeros = append(zeros, zeroValue(ex.fn, r.Type(), ex.fn.Pos()))
 		}
+		ex.out.mem, ex.out.result = mem, asOne(zeros)
 		return
 	}
 	var conds []*term.Term
@@ -278,15 +278,25 @@ func (ex *exec) leave(mem memory) {
 	for _, n := range ex.returns {
 		conds = append(conds, n.reach)
 		mems = append(mems, n.mem)
-		if results.Len() == 1 {
-			ret := n.block.Instrs[len(n.block.Instrs)-1].(*ssa.Return)
-			vals = append(vals, ex.value(n, ret.Results[0]))
+		var results []value
+		for _, r := range n.block.Instrs[len(n.block.Instrs)-1].(*ssa.Return).Results {
+			results = append(results, ex.value(n, r))
 		}
+		vals = append(vals, asOne(results))
 	}
 	ex.out.mem = mergedMemory(conds, mems)
-	if results.Len() == 1 {
-		ex.out.result = firstWhere(conds, vals)
+	ex.out.result = firstWhere(conds, vals)
+}
+
+// asOne returns a function's results as the single value a call to it has.
+func asOne(results []value) value {
+	switch len(results) {
+	case 0:
+		return nil
+	case 1:
+		return results[0]
 	}
+	return &compositeVal{parts: results}
 }
 
 // run handles one node: works out when it is reached and with which
@@ -447,6 +457,8 @@ func namesItsFunction(instr ssa.Instruction) bool {
 	return false
 }
 
+const interfaces = "interfaces, such as any and error"
+
 // feature names the part of Go that instr, which isn't translated, belongs to.
 func feature(instr ssa.Instruction) string {
 	switch instr.(type) {
@@ -459,7 +471,7 @@ func feature(instr ssa.Instruction) string {
 	case *ssa.Go:
 		return "goroutines"
 	case *ssa.MakeInterface, *ssa.ChangeInterface, *ssa.TypeAssert:
-		return "interfaces, such as any and error"
+		return interfaces
 	case *ssa.MakeClosure:
 		return "a function literal that uses variables from outside it"
 	}
@@ -741,9 +753,6 @@ func (ex *exec) call(n *node, in *ssa.Call) {
 	if !hasSource(callee) {
 		panic(noSource(callee, ex.fn, in.Pos()))
 	}
-	if callee.Signature.Results().Len() > 1 {
-		unsupported(ex.fn, in.Pos(), "calling "+nameIn(ex.fn, callee)+", which returns several values")
-	}
 
 	ex.t.callers = append(ex.t.callers, frame{n, in})
 	sub := ex.t.call(callee, args, n.mem)
@@ -830,6 +839,9 @@ func onlyPanics(v ssa.Value) bool {
 
 // sortOf maps a Go type to a formula sort.
 func sortOf(fn *ssa.Function, typ types.Type, pos token.Pos) term.Sort {
+	if types.IsInterface(typ) {
+		unsupported(fn, pos, interfaces)
+	}
 	b, ok := typ.Underlying().(*types.Basic)
 	if !ok {
 		unsupported(fn, pos, "type "+typ.String())
