@@ -72,7 +72,7 @@ func TestAbsEndToEnd(t *testing.T) {
 	pkg := build(t, absSrc)
 
 	tr := translate(t, pkg, "AbsNonNegative")
-	assert.Equal(t, []string{"x"}, tr.Params)
+	assert.Equal(t, []symex.Input{{Name: "x", Var: term.Var("x", term.BV(64))}}, tr.Params)
 	model, found := solve.Check(term.Not(tr.Result))
 	require.True(t, found)
 	assert.Equal(t, int64(math.MinInt64), term.Signed(model["x"], 64))
@@ -313,7 +313,7 @@ func TestMatchesGo(t *testing.T) {
 				for b := 0; b < 256; b += step {
 					env := term.Env{}
 					for i, p := range tr.Params {
-						env[p] = uint64([]int{a, b}[i])
+						env[p.Var.Name()] = uint64([]int{a, b}[i])
 					}
 					want, panicked := run(c.goFn, uint8(a), uint8(b))
 					if fires := anyFires(tr.Panics, env); fires != panicked {
@@ -1056,6 +1056,46 @@ func TestUnsupported(t *testing.T) {
 			assert.Equal(t, c.line, u.Pos.Line, "reported at %v", u.Pos)
 		})
 	}
+}
+
+const inputsSrc = `package p
+
+type Order struct {
+	Paid bool
+	Tags []string
+}
+
+func Property(o Order, pair [2]int8) bool { return true }
+`
+
+func TestParametersAreDescribedByTheVariablesThatMakeThemUp(t *testing.T) {
+	// given a property taking a struct with a slice of strings, and an array
+	pkg := build(t, inputsSrc)
+
+	// when at most 1 element of each slice and string is kept
+	tr, err := symex.Translate(pkg.Func("Property"), symex.Options{MaxLength: 1})
+	require.NoError(t, err)
+
+	// then each part is described by its own variables
+	assert.Equal(t, []symex.Input{
+		{Name: "o", Parts: []symex.Input{
+			{Name: "o.Paid", Var: term.Var("o.Paid", term.Bool)},
+			{
+				Name:  "o.Tags",
+				Len:   term.Var("len(o.Tags)", term.BV(64)),
+				IsNil: term.Var("o.Tags==nil", term.Bool),
+				Parts: []symex.Input{{
+					Name:  "o.Tags[0]",
+					Len:   term.Var("len(o.Tags[0])", term.BV(64)),
+					Parts: []symex.Input{{Name: "o.Tags[0][0]", Var: term.Var("o.Tags[0][0]", term.BV(8))}},
+				}},
+			},
+		}},
+		{Name: "pair", Parts: []symex.Input{
+			{Name: "pair[0]", Var: term.Var("pair[0]", term.BV(8))},
+			{Name: "pair[1]", Var: term.Var("pair[1]", term.BV(8))},
+		}},
+	}, tr.Params)
 }
 
 const loopSrc = `package p

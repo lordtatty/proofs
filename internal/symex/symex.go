@@ -60,11 +60,8 @@ type Options struct {
 
 // Translation is a function turned into a formula.
 type Translation struct {
-	// Params holds the parameters' names. An integer or bool parameter is
-	// the variable of that name; a struct or array has one variable per field
-	// or element, named like "o.Addr.Zip" or "a[2]", and so does a slice
-	// or string. Those also have "len(xs)", and a slice has "xs==nil".
-	Params []string
+	// Params describes the parameters, in order.
+	Params []Input
 	// Vars holds every variable, whether or not the formulas below use it.
 	Vars []*term.Term
 	// Result is the function's return value in terms of those variables. It is
@@ -88,6 +85,21 @@ type Translation struct {
 	// such as an append finding spare capacity. The formulas cover every
 	// way, so what they say may not be what running the code does.
 	Guesses []Site
+}
+
+// Input describes an unknown value given to the function, by the variables
+// that make it up.
+type Input struct {
+	Name string // what to call it to the user, such as "o.Addr.Zip" or "a[2]"
+
+	// Var is the value itself, if it is an integer or bool.
+	Var *term.Term
+	// Parts describes a struct's fields or an array's elements, in order. For
+	// a slice or string, it is the elements or bytes it has room for, of
+	// which the first Len are real.
+	Parts []Input
+	Len   *term.Term // a slice's or string's length
+	IsNil *term.Term // whether a slice is nil
 }
 
 // Site is a place in the code where something can happen, and when.
@@ -141,11 +153,11 @@ func Translate(fn *ssa.Function, opts Options) (tr *Translation, err error) {
 	}
 
 	in := &inputs{fn: fn, maxLength: opts.MaxLength, mem: memory{}, exists: term.True(), assume: term.True()}
-	var names []string
+	var params []Input
 	var args []value
 	for _, p := range fn.Params {
-		names = append(names, p.Name())
-		args = append(args, in.value(p.Name(), p.Type(), p.Pos()))
+		arg, param := in.value(p.Name(), p.Type(), p.Pos())
+		args, params = append(args, arg), append(params, param)
 	}
 	t := &translator{opts: opts}
 	if fn.Signature.Results().Len() != 1 {
@@ -157,7 +169,7 @@ func Translate(fn *ssa.Function, opts Options) (tr *Translation, err error) {
 		unsupported(fn, fn.Pos(), "function must return an integer or bool: "+fn.Name())
 	}
 	return &Translation{
-		Params:      names,
+		Params:      params,
 		Vars:        append(in.vars, t.vars...),
 		Result:      result,
 		Assumptions: term.And(in.assume, out.assume),

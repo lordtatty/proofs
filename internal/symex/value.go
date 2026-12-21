@@ -129,53 +129,61 @@ type inputs struct {
 }
 
 // value returns a value of type typ in which every integer and bool is an
-// unknown, named after where it is, as in "o.Addr.Zip" or "a[2]".
-func (in *inputs) value(name string, typ types.Type, pos token.Pos) value {
+// unknown, and the description of those unknowns.
+func (in *inputs) value(name string, typ types.Type, pos token.Pos) (value, Input) {
 	switch u := typ.Underlying().(type) {
 	case *types.Struct:
-		v := &compositeVal{}
+		v, desc := &compositeVal{}, Input{Name: name}
 		for f := range u.Fields() {
-			v.parts = append(v.parts, in.value(name+"."+f.Name(), f.Type(), pos))
+			part, partDesc := in.value(name+"."+f.Name(), f.Type(), pos)
+			v.parts, desc.Parts = append(v.parts, part), append(desc.Parts, partDesc)
 		}
-		return v
+		return v, desc
 	case *types.Slice:
 		return in.slice(name, u.Elem(), pos)
 	case *types.Array:
-		v := &compositeVal{}
+		v, desc := &compositeVal{}, Input{Name: name}
 		for i := range arrayLen(in.fn, u, pos) {
-			v.parts = append(v.parts, in.value(fmt.Sprintf("%s[%d]", name, i), u.Elem(), pos))
+			part, partDesc := in.value(fmt.Sprintf("%s[%d]", name, i), u.Elem(), pos)
+			v.parts, desc.Parts = append(v.parts, part), append(desc.Parts, partDesc)
 		}
-		return v
+		return v, desc
 	}
 	if isString(typ) {
 		return in.text(name, pos)
 	}
-	return in.variable(name, sortOf(in.fn, typ, pos))
+	v := in.variable(name, sortOf(in.fn, typ, pos))
+	return v, Input{Name: name, Var: v}
 }
 
-// slice returns an unknown slice, which is nil when "name==nil" is true.
-func (in *inputs) slice(name string, elem types.Type, pos token.Pos) *sliceVal {
+// slice returns an unknown slice.
+func (in *inputs) slice(name string, elem types.Type, pos token.Pos) (*sliceVal, Input) {
 	array := &object{name: name, grows: true}
-	length, elems := in.sequence(array, "slice", "elements", elem, pos)
+	elems, desc := in.sequence(array, "slice", "elements", elem, pos)
 	in.mem[array] = elems
 
-	isNil := in.variable(name+"==nil", term.Bool)
-	in.assume = term.And(in.assume, term.Implies(isNil, term.Eq(length, term.Int(64, 0))))
-	return &sliceVal{array: nilWhen(isNil, array), off: term.Int(64, 0), len: length, cap: length, capIsMin: term.Not(isNil)}
+	desc.IsNil = in.variable(name+"==nil", term.Bool)
+	in.assume = term.And(in.assume, term.Implies(desc.IsNil, term.Eq(desc.Len, term.Int(64, 0))))
+	return &sliceVal{
+		array: nilWhen(desc.IsNil, array), off: term.Int(64, 0),
+		len: desc.Len, cap: desc.Len, capIsMin: term.Not(desc.IsNil),
+	}, desc
 }
 
 // text returns an unknown string.
-func (in *inputs) text(name string, pos token.Pos) *sliceVal {
+func (in *inputs) text(name string, pos token.Pos) (*sliceVal, Input) {
 	array := &object{name: name}
-	length, bytes := in.sequence(array, "string", "bytes", byteType, pos)
+	bytes, desc := in.sequence(array, "string", "bytes", byteType, pos)
 	array.fixed = bytes
-	return &sliceVal{array: pointerTo(array), off: term.Int(64, 0), len: length, cap: length, capIsMin: term.False()}
+	return &sliceVal{
+		array: pointerTo(array), off: term.Int(64, 0),
+		len: desc.Len, cap: desc.Len, capIsMin: term.False(),
+	}, desc
 }
 
-// sequence returns an unknown length, which is the variable "len(name)" for
-// array's name, and the first maxLength elements of array. kind and unit
-// describe it to the user.
-func (in *inputs) sequence(array *object, kind, unit string, elem types.Type, pos token.Pos) (*term.Term, *compositeVal) {
+// sequence returns the first maxLength elements of array, and describes it
+// with an unknown length. kind and unit are what to call it to the user.
+func (in *inputs) sequence(array *object, kind, unit string, elem types.Type, pos token.Pos) (*compositeVal, Input) {
 	name := array.name
 	length := in.variable("len("+name+")", term.BV(64))
 	in.assume = term.And(in.assume, term.Sge(length, term.Int(64, 0)))
@@ -187,14 +195,15 @@ func (in *inputs) sequence(array *object, kind, unit string, elem types.Type, po
 		Remedy: maxLengthRemedy,
 	})
 
-	elems := &compositeVal{}
+	elems, desc := &compositeVal{}, Input{Name: name, Len: length}
 	exists := in.exists
 	defer func() { in.exists = exists }()
 	for i := range in.maxLength {
 		in.exists = term.And(exists, term.Slt(term.Int(64, int64(i)), length))
-		elems.parts = append(elems.parts, in.value(fmt.Sprintf("%s[%d]", name, i), elem, pos))
+		part, partDesc := in.value(fmt.Sprintf("%s[%d]", name, i), elem, pos)
+		elems.parts, desc.Parts = append(elems.parts, part), append(desc.Parts, partDesc)
 	}
-	return length, elems
+	return elems, desc
 }
 
 func (in *inputs) variable(name string, s term.Sort) *term.Term {

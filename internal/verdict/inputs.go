@@ -20,10 +20,10 @@ func goArgs(tr *symex.Translation, prop reflect.Value, model term.Env) []reflect
 }
 
 // described lists each parameter's name and value.
-func described(params []string, args []reflect.Value) string {
+func described(params []symex.Input, args []reflect.Value) string {
 	parts := make([]string, len(args))
 	for i, p := range params {
-		parts[i] = p + " = " + shown(args[i])
+		parts[i] = p.Name + " = " + shown(args[i])
 	}
 	return strings.Join(parts, ", ")
 }
@@ -52,37 +52,34 @@ func shown(v reflect.Value) string {
 	return fmt.Sprint(v)
 }
 
-// goValue builds the Go value of type typ that the solver chose for the
-// variable called name, or for a struct or array, for the variables of its
-// parts, named as symex.Translation.Params says.
-func goValue(typ reflect.Type, name string, model term.Env) reflect.Value {
+// goValue builds the Go value of type typ that the solver chose for in.
+func goValue(typ reflect.Type, in symex.Input, model term.Env) reflect.Value {
 	v := reflect.New(typ).Elem()
 	switch typ.Kind() {
 	case reflect.Struct:
-		for i := 0; i < typ.NumField(); i++ {
-			f := typ.Field(i)
-			v.Field(i).Set(goValue(f.Type, name+"."+f.Name, model))
+		for i := range v.NumField() {
+			v.Field(i).Set(goValue(typ.Field(i).Type, in.Parts[i], model))
 		}
 	case reflect.Array, reflect.Slice:
-		if typ.Kind() == reflect.Slice && model[name+"==nil"] == 0 {
-			length := int(model["len("+name+")"])
+		if typ.Kind() == reflect.Slice && term.Eval(in.IsNil, model) == 0 {
+			length := int(term.Eval(in.Len, model))
 			v.Set(reflect.MakeSlice(typ, length, length))
 		}
-		for i := 0; i < v.Len(); i++ {
-			v.Index(i).Set(goValue(typ.Elem(), fmt.Sprintf("%s[%d]", name, i), model))
+		for i := range v.Len() {
+			v.Index(i).Set(goValue(typ.Elem(), in.Parts[i], model))
 		}
 	case reflect.String:
-		bytes := make([]byte, model["len("+name+")"])
+		bytes := make([]byte, term.Eval(in.Len, model))
 		for i := range bytes {
-			bytes[i] = byte(model[fmt.Sprintf("%s[%d]", name, i)])
+			bytes[i] = byte(term.Eval(in.Parts[i].Var, model))
 		}
 		v.SetString(string(bytes))
 	case reflect.Bool:
-		v.SetBool(model[name] == 1)
+		v.SetBool(term.Eval(in.Var, model) == 1)
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		v.SetInt(term.Signed(model[name], typ.Bits()))
+		v.SetInt(term.Signed(term.Eval(in.Var, model), typ.Bits()))
 	default:
-		v.SetUint(model[name])
+		v.SetUint(term.Eval(in.Var, model))
 	}
 	return v
 }

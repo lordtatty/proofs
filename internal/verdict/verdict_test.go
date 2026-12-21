@@ -21,7 +21,7 @@ var x = term.Var("x", term.BV(64))
 // result and has nothing else to report.
 func translated(result *term.Term) *symex.Translation {
 	return &symex.Translation{
-		Params:      []string{"x"},
+		Params:      []symex.Input{{Name: "x", Var: x}},
 		Vars:        []*term.Term{x},
 		Result:      result,
 		Assumptions: term.True(),
@@ -170,4 +170,41 @@ func TestVerdictReadsAsAMessage(t *testing.T) {
 	for want, v := range cases {
 		assert.Equal(t, want, v.String())
 	}
+}
+
+func TestInputsAreBuiltFromTheirDescriptionWhateverTheVariablesAreCalled(t *testing.T) {
+	type order struct {
+		Paid bool
+		Tags []string
+		Refs []int8
+	}
+	// given an order described by variables with unrelated names
+	paid, tags, noTags := term.Var("p", term.Bool), term.Var("q", term.BV(64)), term.Var("r", term.Bool)
+	tag, char := term.Var("s", term.BV(64)), term.Var("t", term.BV(8))
+	refs, noRefs := term.Var("u", term.BV(64)), term.Var("v", term.Bool)
+	described := symex.Input{Name: "o", Parts: []symex.Input{
+		{Name: "o.Paid", Var: paid},
+		{Name: "o.Tags", Len: tags, IsNil: noTags, Parts: []symex.Input{
+			{Name: "o.Tags[0]", Len: tag, Parts: []symex.Input{{Name: "o.Tags[0][0]", Var: char}}},
+		}},
+		{Name: "o.Refs", Len: refs, IsNil: noRefs},
+	}}
+
+	// when the property is false only for a paid order tagged "a"
+	same := term.And(paid, term.And(term.Eq(tags, term.Int(64, 1)), term.Not(noTags)))
+	same = term.And(same, term.And(term.Eq(tag, term.Int(64, 1)), term.Eq(char, term.Int(8, 'a'))))
+	same = term.And(same, term.And(term.Eq(refs, term.Int(64, 0)), noRefs))
+	got := verdict.Of(reflect.ValueOf(func(o order) bool {
+		return !reflect.DeepEqual(o, order{Paid: true, Tags: []string{"a"}})
+	}), &symex.Translation{
+		Params:      []symex.Input{described},
+		Vars:        []*term.Term{paid, tags, noTags, tag, char, refs, noRefs},
+		Result:      term.Not(same),
+		Assumptions: term.True(),
+	})
+
+	// then that order is the counterexample
+	assert.Equal(t, verdict.Verdict{
+		Outcome: verdict.Counterexample, Inputs: `o = {Paid:true Tags:["a"] Refs:nil}`,
+	}, got)
 }
