@@ -15,6 +15,9 @@ import (
 //	go test -tags demo ./examples/pricing
 func TestTotalIsPositive(t *testing.T) {
 	proof.ForAll(t, func(qty, unitPrice int) bool {
-		return !(qty > 0 && unitPrice > 0) || pricing.Total(qty, unitPrice) > 0
+		proof.Assume(qty > 0)
+		proof.Assume(unitPrice > 0)
+
+		return pricing.Total(qty, unitPrice) > 0
 	})
 }

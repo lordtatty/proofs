@@ -21,6 +21,17 @@ the exact input that breaks it:
     abs_demo_test.go:16: counterexample: x = -9223372036854775808
 ```
 
+To limit which inputs a property covers, use `proof.Assume`:
+
+```go
+proof.ForAll(t, func(qty, unitPrice int) bool {
+	proof.Assume(qty > 0 && qty <= 1_000_000)
+	proof.Assume(unitPrice > 0 && unitPrice <= 1_000_000_000)
+
+	return pricing.Total(qty, unitPrice) > 0
+})
+```
+
 Integers follow real Go semantics, overflow included. There is nothing to
 install: the solver is built in, in pure Go.
 

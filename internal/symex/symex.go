@@ -42,7 +42,17 @@ type Translation struct {
 	Params []*term.Term
 	// Result is the function's return value in terms of Params.
 	Result *term.Term
+	// Assumptions holds when every proof.Assume the code reached was
+	// given true. Inputs that break an assumption are not counted.
+	Assumptions *term.Term
 }
+
+// The proof.Assume function, recognised by name so this package needn't
+// import package proof.
+const (
+	assumePkg  = "github.com/lordtatty/go-proof/proof"
+	assumeName = "Assume"
+)
 
 // UnsupportedError reports Go code that symex can't translate yet.
 type UnsupportedError struct {
@@ -75,8 +85,8 @@ func Translate(fn *ssa.Function) (tr *Translation, err error) {
 	for _, p := range fn.Params {
 		params = append(params, term.Var(p.Name(), sortOf(fn, p.Type(), p.Pos())))
 	}
-	result := (&translator{}).call(fn, params)
-	return &Translation{Params: params, Result: result}, nil
+	result, assume := (&translator{}).call(fn, params)
+	return &Translation{Params: params, Result: result, Assumptions: assume}, nil
 }
 
 // translator holds state shared across one Translate, including inlined calls.
@@ -88,12 +98,13 @@ type translator struct {
 // code, but holding formulas instead of values.
 type frame struct {
 	fn     *ssa.Function
+	assume *term.Term // all assumptions so far, each guarded by its block being reached
 	values map[ssa.Value]*term.Term
 	reach  map[*ssa.BasicBlock]*term.Term // when control reaches each block
 }
 
 // call translates fn applied to args and returns its result formula.
-func (t *translator) call(fn *ssa.Function, args []*term.Term) *term.Term {
+func (t *translator) call(fn *ssa.Function, args []*term.Term) (result, assumptions *term.Term) {
 	for _, f := range t.stack {
 		if f == fn {
 			unsupported(fn, fn.Pos(), "recursive call to "+fn.Name())
@@ -114,6 +125,7 @@ func (t *translator) call(fn *ssa.Function, args []*term.Term) *term.Term {
 
 	f := &frame{
 		fn:     fn,
+		assume: term.True(),
 		values: map[ssa.Value]*term.Term{},
 		reach:  map[*ssa.BasicBlock]*term.Term{},
 	}
@@ -124,7 +136,6 @@ func (t *translator) call(fn *ssa.Function, args []*term.Term) *term.Term {
 	// Blocks are handled in an order where every block comes after all the
 	// blocks that can jump to it, so its reach condition and incoming
 	// values are always ready.
-	var result *term.Term
 	for _, b := range topoOrder(fn) {
 		f.reach[b] = f.reachCondition(b)
 		for _, instr := range b.Instrs {
@@ -142,7 +153,7 @@ func (t *translator) call(fn *ssa.Function, args []*term.Term) *term.Term {
 			t.instruction(f, instr)
 		}
 	}
-	return result
+	return result, f.assume
 }
 
 // reachCondition is when control arrives at b: entering the function, or
@@ -193,7 +204,7 @@ func (t *translator) instruction(f *frame, instr ssa.Instruction) {
 	case *ssa.Phi:
 		f.values[in] = f.phi(in)
 	case *ssa.Call:
-		f.values[in] = f.call(t, in)
+		f.call(t, in)
 	default:
 		unsupported(f.fn, instr.Pos(), fmt.Sprintf("instruction %q", instr))
 	}
@@ -280,7 +291,10 @@ func (f *frame) phi(in *ssa.Phi) *term.Term {
 
 // call inlines a call to another function: its formula is built with the
 // arguments' formulas in place of its parameters.
-func (f *frame) call(t *translator, in *ssa.Call) *term.Term {
+//
+// A call to proof.Assume adds its condition to the assumptions instead.
+// Either way, assumptions only count when the call is actually reached.
+func (f *frame) call(t *translator, in *ssa.Call) {
 	callee := in.Call.StaticCallee()
 	if callee == nil || in.Call.IsInvoke() {
 		unsupported(f.fn, in.Pos(), "call through a function value or interface")
@@ -289,7 +303,15 @@ func (f *frame) call(t *translator, in *ssa.Call) *term.Term {
 	for i, a := range in.Call.Args {
 		args[i] = f.value(a)
 	}
-	return t.call(callee, args)
+	reached := f.reach[in.Block()]
+
+	if callee.Pkg != nil && callee.Pkg.Pkg.Path() == assumePkg && callee.Name() == assumeName {
+		f.assume = term.And(f.assume, term.Implies(reached, args[0]))
+		return
+	}
+	result, assume := t.call(callee, args)
+	f.values[in] = result
+	f.assume = term.And(f.assume, term.Implies(reached, assume))
 }
 
 // topoOrder returns fn's reachable blocks so that each block comes after

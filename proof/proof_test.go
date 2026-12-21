@@ -2,6 +2,7 @@ package proof_test
 
 import (
 	"fmt"
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -110,5 +111,60 @@ func TestBadSignatures(t *testing.T) {
 			proof.ForAll(r, prop)
 			assert.True(t, r.fatal)
 		})
+	}
+}
+
+func TestAssumeExcludesInputs(t *testing.T) {
+	r := newRecorder(t)
+	proof.ForAll(r, func(x int) bool {
+		proof.Assume(x != math.MinInt)
+		return abs(x) >= 0
+	})
+	assert.Empty(t, r.errors)
+	assert.Equal(t, []string{"proved for all inputs"}, r.logs)
+}
+
+func TestGuardClauseExcludesInputs(t *testing.T) {
+	r := newRecorder(t)
+	proof.ForAll(r, func(x int) bool {
+		if x == math.MinInt {
+			return true // not covered by this property
+		}
+		return abs(x) >= 0
+	})
+	assert.Empty(t, r.errors)
+}
+
+func TestAssumeOnlyCountsWhenReached(t *testing.T) {
+	r := newRecorder(t)
+	proof.ForAll(r, func(x int8) bool {
+		if x > 0 {
+			proof.Assume(x > 100) // leaves out 1..100
+		}
+		return x <= 0 || x > 100
+	})
+	assert.Empty(t, r.errors)
+
+	r = newRecorder(t)
+	proof.ForAll(r, func(x int8) bool {
+		if x > 0 {
+			proof.Assume(x > 100)
+		}
+		return x >= 0 // still fails for negative x, where Assume isn't reached
+	})
+	if assert.Len(t, r.errors, 1) {
+		assert.Contains(t, r.errors[0], "counterexample: x = -")
+	}
+}
+
+func TestImpossibleAssumptionsAreReported(t *testing.T) {
+	r := newRecorder(t)
+	proof.ForAll(r, func(x int) bool {
+		proof.Assume(x > 10)
+		proof.Assume(x < 5)
+		return false
+	})
+	if assert.Len(t, r.errors, 1) {
+		assert.Contains(t, r.errors[0], "assumptions can never all be true")
 	}
 }

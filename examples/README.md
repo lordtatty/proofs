@@ -12,8 +12,8 @@ Every property here is proved, so `-v` shows `proved for all inputs` for each.
 | Folder | What it shows |
 | --- | --- |
 | `abs` | The classic `Abs` bug, and how to state the exception openly |
-| `clamp` | Several inputs, calls between functions, and a precondition |
-| `pricing` | Overflow in business logic, and proving safety within realistic limits |
+| `clamp` | Several inputs, calls between functions, `proof.Assume` and a guard clause |
+| `pricing` | Overflow in business logic, and proving safety within realistic limits using `proof.Assume` |
 
 ## Watching proofs fail
 
@@ -42,8 +42,9 @@ reported, `ForAll` runs the real property on it to confirm.
 - Its parameters can be any integer type or `bool`. The proof covers every
   value of each.
 - It can't capture variables from the test. Pass everything as a parameter.
-- To state a precondition, write `!(condition) || claim`, read as "if
-  condition, then claim".
+- To limit which inputs are covered, call `proof.Assume(condition)` at the
+  top of the property. A guard clause that returns `true` early does the
+  same thing.
 - Supported so far: `+ - *`, comparisons, `if`/`else`, `&&`, `||`, `!`, and
   calls to other such functions in this module. Anything else, such as loops
   or division, fails the test with `cannot prove` and the reason.

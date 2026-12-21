@@ -20,6 +20,17 @@
 // Integers behave exactly as they do in Go, overflow included, and int is
 // assumed to be 64 bits.
 //
+// To limit which inputs a property covers, call Assume at the top of it:
+//
+//	proof.ForAll(t, func(qty, unitPrice int) bool {
+//		proof.Assume(qty > 0 && qty <= 1_000_000)
+//		proof.Assume(unitPrice > 0 && unitPrice <= 1_000_000_000)
+//		return pricing.Total(qty, unitPrice) > 0
+//	})
+//
+// A guard clause that returns true for out-of-range inputs means the same
+// thing, if you prefer plain Go.
+//
 // Only a small part of Go can be proved so far: integer and boolean
 // parameters, + - * and comparisons, if/else, && and ||, and calls to other
 // such functions in the same module. Anything else (loops, division,
@@ -75,8 +86,13 @@ func ForAll(t testing.TB, prop any) {
 		return
 	}
 
-	model, found := solve.Check(term.Not(tr.Result))
+	model, found := solve.Check(tr.Assumptions, term.Not(tr.Result))
 	if !found {
+		// A proof that covers no inputs at all proves nothing, so say so.
+		if _, covered := solve.Check(tr.Assumptions); !covered {
+			t.Errorf("cannot prove: the assumptions can never all be true, so no input is covered")
+			return
+		}
 		t.Logf("proved for all inputs")
 		return
 	}
@@ -96,6 +112,14 @@ func ForAll(t testing.TB, prop any) {
 	}
 	t.Errorf("counterexample: %s", strings.Join(shown, ", "))
 }
+
+// Assume limits a property to inputs where cond is true. Inputs that make
+// cond false are left out of the proof rather than counted as failures.
+//
+// Call it inside the function given to ForAll, usually at the top. Outside
+// a proof, and when ForAll re-runs a property to confirm a counterexample,
+// it does nothing.
+func Assume(cond bool) {}
 
 func checkSignature(fv reflect.Value) error {
 	if fv.Kind() != reflect.Func {

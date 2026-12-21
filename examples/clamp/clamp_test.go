@@ -15,20 +15,24 @@ func TestMaxIsAnUpperBound(t *testing.T) {
 	})
 }
 
-// Whenever lo <= hi, the result lies within lo..hi.
-//
-// "!(lo <= hi) || ..." reads as "if lo <= hi then ...": a precondition.
-// Cases where it doesn't hold are excused.
+// Whenever lo <= hi, the result lies within lo..hi. Clamp documents that
+// it needs lo <= hi, so the proof assumes it too.
 func TestClampStaysInRange(t *testing.T) {
 	proof.ForAll(t, func(x, lo, hi int) bool {
+		proof.Assume(lo <= hi)
+
 		c := clamp.Clamp(x, lo, hi)
-		return !(lo <= hi) || (lo <= c && c <= hi)
+		return lo <= c && c <= hi
 	})
 }
 
-// Values already in range are left alone.
+// Values already in range are left alone. This one uses a guard clause
+// instead of proof.Assume; the two mean the same thing.
 func TestClampKeepsValuesInRange(t *testing.T) {
 	proof.ForAll(t, func(x, lo, hi int) bool {
-		return !(lo <= x && x <= hi) || clamp.Clamp(x, lo, hi) == x
+		if x < lo || x > hi {
+			return true // only in-range values are covered
+		}
+		return clamp.Clamp(x, lo, hi) == x
 	})
 }

@@ -25,10 +25,12 @@ func TestAbsIsSymmetric(t *testing.T) {
 }
 
 // Abs never returns a negative number, except for math.MinInt, which the
-// property states openly. (See abs_demo_test.go for what happens without
-// that exception.)
+// property leaves out openly. (See abs_demo_test.go for what happens
+// without that exception.)
 func TestAbsNonNegativeExceptMinInt(t *testing.T) {
 	proof.ForAll(t, func(x int) bool {
-		return x == math.MinInt || abs.Abs(x) >= 0
+		proof.Assume(x != math.MinInt)
+
+		return abs.Abs(x) >= 0
 	})
 }
