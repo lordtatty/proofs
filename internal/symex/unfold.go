@@ -28,6 +28,7 @@ type node struct {
 
 	reach *term.Term // when control reaches this node
 	env   env        // values when it does
+	mem   memory     // what each variable holds when it does
 }
 
 // edge is control flowing from one node to the next block.
@@ -44,7 +45,7 @@ func (e *edge) cond() *term.Term {
 	if !isIf || b.Succs[0] == b.Succs[1] {
 		return e.from.reach
 	}
-	c := e.from.env[ifInstr.Cond]
+	c, _ := e.from.env[ifInstr.Cond].(*term.Term)
 	if k, ok := ifInstr.Cond.(*ssa.Const); ok {
 		c = term.Const(term.Bool, boolBit(constant.BoolVal(k.Value)))
 	}

@@ -271,3 +271,211 @@ func TestLoopLimitInsideGivenIsReported(t *testing.T) {
 		assert.Contains(t, r.errors[0], "loop runs more than 5 times")
 	}
 }
+
+type Order struct {
+	Qty, UnitPrice int8
+}
+
+func TestStructParameterCounterexampleShowsItsFields(t *testing.T) {
+	// given a property taking a struct
+	r := newRecorder(t)
+
+	// when it is false for exactly one combination of fields
+	proof.ForAll(r, func(o Order) bool {
+		return !(o.Qty == 3 && o.UnitPrice == -5)
+	})
+
+	// then the counterexample names each field
+	assert.Equal(t, []string{"counterexample: o = {Qty:3 UnitPrice:-5}"}, r.errors)
+}
+
+type sealedOrder struct {
+	Qty   int8
+	price int8
+}
+
+func TestStructParameterWithUnexportedFieldIsRejected(t *testing.T) {
+	// given a struct that ForAll cannot fill in
+	r := newRecorder(t)
+
+	// when a property takes it
+	proof.ForAll(r, func(o sealedOrder) bool {
+		return o.Qty == o.Qty+o.price-o.price
+	})
+
+	// then ForAll names the field in the way
+	assert.True(t, r.fatal)
+	assert.Equal(t, []string{"proof.ForAll: property parameter 1 is proof_test.sealedOrder, " +
+		"whose field price is unexported; take its fields as parameters and build it in the property"}, r.errors)
+}
+
+func TestEqualStructsHaveEqualFields(t *testing.T) {
+	// given two structs
+	r := newRecorder(t)
+
+	// when compared with ==
+	proof.ForAll(r, func(a, b Order) bool {
+		return (a == b) == (a.Qty == b.Qty && a.UnitPrice == b.UnitPrice)
+	})
+
+	// then it means the same as comparing every field
+	assert.Equal(t, []string{"proved for all inputs"}, r.logs)
+	assert.Empty(t, r.errors)
+}
+
+type account struct{ balance int }
+
+func (a *account) deposit(amount int) { a.balance += amount }
+
+func TestMethodThroughPointerChangesTheCallersStruct(t *testing.T) {
+	// given a method that changes its receiver and returns nothing
+	r := newRecorder(t)
+
+	// when the property calls it
+	proof.ForAll(r, func(start, amount int) bool {
+		a := account{balance: start}
+		a.deposit(amount)
+		return a.balance == start+amount
+	})
+
+	// then the caller sees the change
+	assert.Equal(t, []string{"proved for all inputs"}, r.logs)
+	assert.Empty(t, r.errors)
+}
+
+func poorer(a, b *account) *account {
+	if a.balance < b.balance {
+		return a
+	}
+	return b
+}
+
+func TestStoreThroughPointerChangesOnlyTheVariableItPointsAt(t *testing.T) {
+	// given a pointer to one of two accounts, depending on the inputs
+	r := newRecorder(t)
+
+	// when the property writes through it
+	proof.ForAll(r, func(x, y int) bool {
+		a, b := account{balance: x}, account{balance: y}
+		poorer(&a, &b).balance = 0
+		if x < y {
+			return a.balance == 0 && b.balance == y
+		}
+		return a.balance == x && b.balance == 0
+	})
+
+	// then only the chosen account changes
+	assert.Equal(t, []string{"proved for all inputs"}, r.logs)
+	assert.Empty(t, r.errors)
+}
+
+func newAccount(balance int) *account { return &account{balance: balance} }
+
+func TestVariableCreatedOnOnePathKeepsItsValue(t *testing.T) {
+	// given a pointer that is swapped for a new account on one path only
+	r := newRecorder(t)
+
+	// when the paths join and the property reads through it
+	proof.ForAll(r, func(x int) bool {
+		a := newAccount(x)
+		if x < 0 {
+			a = newAccount(0)
+		}
+		return a.balance >= 0
+	})
+
+	// then it reads the account from the path taken
+	assert.Equal(t, []string{"proved for all inputs"}, r.logs)
+	assert.Empty(t, r.errors)
+}
+
+func findAccount(id int) *account {
+	if id == 7 {
+		return nil
+	}
+	return &account{balance: id}
+}
+
+func TestReadThroughNilPointerIsReportedAsPanic(t *testing.T) {
+	// given a function that returns nil for one input
+	r := newRecorder(t)
+
+	// when the property reads through the result without checking it
+	proof.ForAll(r, func(id int) bool {
+		return findAccount(id).balance == id
+	})
+
+	// then ForAll finds that input and says where it panics
+	if assert.Len(t, r.errors, 1) {
+		assert.Regexp(t, `^panics with id = 7: nil pointer dereference at .*proof_test\.go:\d+:\d+$`, r.errors[0])
+	}
+}
+
+func (a account) isEmpty() bool { return a.balance == 0 }
+
+func TestNilPointerCopiedForAMethodCallIsReportedWithItsPosition(t *testing.T) {
+	// given a method with a value receiver, called on a pointer
+	r := newRecorder(t)
+
+	// when the pointer can be nil
+	proof.ForAll(r, func(id int) bool {
+		return findAccount(id).isEmpty() == (id == 0)
+	})
+
+	// then the panic still points at a line of code
+	if assert.Len(t, r.errors, 1) {
+		assert.Regexp(t, `^panics with id = 7: nil pointer dereference at .*proof_test\.go:\d+:\d+$`, r.errors[0])
+	}
+}
+
+func TestPointersAreEqualWhenTheyPointAtTheSameVariable(t *testing.T) {
+	// given two accounts holding the same balance
+	r := newRecorder(t)
+
+	// when pointers to them are compared
+	proof.ForAll(r, func(x, y int) bool {
+		a, b := account{balance: x}, account{balance: x}
+		p := &a
+		if y > 0 {
+			p = &b
+		}
+		return (p == &b) == (y > 0) && (p != &a) == (y > 0) && p != nil
+	})
+
+	// then only pointers to the same one are equal, and neither is nil
+	assert.Equal(t, []string{"proved for all inputs"}, r.logs)
+	assert.Empty(t, r.errors)
+}
+
+func TestComparingPointersToEmptyStructsCannotBeProved(t *testing.T) {
+	// given variables that take no space, which Go may place together
+	r := newRecorder(t)
+
+	// when a property relies on their addresses differing
+	proof.ForAll(r, func(x int) bool {
+		a, b := struct{}{}, struct{}{}
+		return &a != &b
+	})
+
+	// then ForAll refuses, as Go doesn't say either way
+	if assert.Len(t, r.errors, 1) {
+		assert.Regexp(t, `^cannot prove: .*proof_test\.go:\d+:\d+: unsupported: comparing pointers to zero-size variables$`, r.errors[0])
+	}
+}
+
+func mustNotBeCalled(x int) int { panic("not implemented") }
+
+func TestFunctionThatAlwaysPanicsIsReported(t *testing.T) {
+	// given a function with no way to return
+	r := newRecorder(t)
+
+	// when the property uses its result
+	proof.ForAll(r, func(x int8) bool {
+		return x != 3 || mustNotBeCalled(int(x)) == 0
+	})
+
+	// then the panic is reported for the input that calls it
+	if assert.Len(t, r.errors, 1) {
+		assert.Contains(t, r.errors[0], "panics with x = 3: panic: not implemented")
+	}
+}

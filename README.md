@@ -42,10 +42,11 @@ See [examples](examples/) for more, including how to see failing proofs.
 
 ## Status
 
-Early. Proving works for integers and bools: arithmetic including `/` and
-`%` (with divide-by-zero detection), bitwise operators, shifts, integer
-conversions, `if`/`else`, `&&`, `||`, loops (unrolled up to a limit),
-`panic`, and calls between such functions. Anything else is reported as
+Early. Proving works for integers, bools, structs and pointers: arithmetic
+including `/` and `%` (with divide-by-zero detection), bitwise operators,
+shifts, integer conversions, `if`/`else`, `&&`, `||`, loops (unrolled up to a
+limit), reading and writing through pointers (with nil detection), `panic`,
+and calls between such functions. Anything else is reported as
 "cannot prove", never passed silently.
 
 ## Layout

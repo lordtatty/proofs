@@ -16,6 +16,7 @@ Every property here is proved, so `-v` shows `proved for all inputs` for each.
 | `pricing` | Overflow in business logic, made provably safe by the app's own validation |
 | `split` | Division, and the divide-by-zero panic that validation prevents |
 | `digits` | Loops |
+| `bank` | Structs, methods that change them through pointers, and nil pointers |
 
 ## Writing a property
 
@@ -38,18 +39,20 @@ someone loosens them later, the proof is checked again against the new
 rules.
 
 - The property is a function literal (or named function) returning `bool`.
-- Its parameters can be any integer type or `bool`. The proof covers every
-  value of each, apart from those ruled out by `proof.Given`.
+- Its parameters can be any integer type, `bool`, or a struct of these whose
+  fields are all exported. The proof covers every value of each, apart from
+  those ruled out by `proof.Given`.
+- It can't take a pointer. Take the struct, and pass its address on.
 - It can't capture variables from the test. Pass everything as a parameter.
 - A guard clause that returns `true` early means the same as `proof.Given`.
 - Loops are unrolled 16 times by default. If some input needs more, the test
   fails with `cannot prove` and an example input. Narrow the inputs with
   `proof.Given`, or pass `proof.MaxIterations(n)` to `ForAll`.
-- Supported so far: integers and bools, arithmetic including `/` and `%`,
-  bitwise operators and shifts, conversions between integer types,
-  comparisons, `if`/`else`, `&&`, `||`, loops, `panic`, and calls to other
-  such functions in this module. Anything else fails the test with
-  `cannot prove` and the reason.
+- Supported so far: integers, bools, structs and pointers, arithmetic
+  including `/` and `%`, bitwise operators and shifts, conversions between
+  integer types, comparisons, `if`/`else`, `&&`, `||`, loops, `panic`, and
+  calls to other such functions in this module that return at most one
+  value. Anything else fails the test with `cannot prove` and the reason.
 
 ## Watching proofs fail
 
@@ -60,6 +63,8 @@ build tag, so they don't break the normal test run. To see them fail:
 $ go test -tags demo ./examples/...
 --- FAIL: TestAbsIsNeverNegative
     abs_demo_test.go:16: counterexample: x = -9223372036854775808
+--- FAIL: TestPayerCanAlwaysPay
+    bank_demo_test.go:17: panics with main = {Balance:767114999 Overdraft:306758154}, savings = {Balance:688309610 Overdraft:939212288}, amount = 4611686018553217022: nil pointer dereference at bank_demo_test.go:20:52
 --- FAIL: TestFourDigitNumbersWithTooFewIterations
     digits_demo_test.go:18: cannot prove: digits.go:7:8: loop runs more than 3 times, for example with n = 3309; limit the inputs with proof.Given, or raise the limit with proof.MaxIterations
 --- FAIL: TestTotalIsPositiveForAnyPositiveOrder

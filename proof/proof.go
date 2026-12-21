@@ -37,11 +37,10 @@
 // rules. A guard clause that returns true for other inputs means the same
 // thing as Given, if you prefer plain Go.
 //
-// Only a small part of Go can be proved so far: integer and boolean
-// parameters, + - * and comparisons, if/else, && and ||, and calls to other
-// such functions in the same module. Anything else (loops, division,
-// slices, ...) fails the test with "cannot prove" and the reason, rather
-// than passing without a proof.
+// Only part of Go can be proved so far: integers, bools, structs and
+// pointers to them, and functions built from these. Anything else (strings,
+// slices, interfaces, ...) fails the test with "cannot prove" and the
+// reason, rather than passing without a proof.
 package proof
 
 import (
@@ -59,8 +58,9 @@ import (
 
 // ForAll proves that prop returns true for every possible input.
 //
-// prop must be a function taking any number of integer or bool parameters
-// and returning a bool, written as a function literal or a named function.
+// prop must be a function returning a bool, written as a function literal or
+// a named function. It can take any number of parameters, each an integer, a
+// bool, or a struct whose fields are all exported and of these types.
 // It must not capture variables from the surrounding test.
 //
 // ForAll passes silently when the property is proved (go test -v shows
@@ -68,7 +68,7 @@ import (
 //
 //   - a counterexample: inputs for which prop returns false;
 //   - a panic: inputs for which prop, or code it calls, panics, such as
-//     dividing by zero;
+//     dividing by zero or following a nil pointer;
 //   - "cannot prove", with the reason, such as code that isn't supported
 //     yet, or a loop that may run more times than ForAll unrolls it
 //     (see MaxIterations).
@@ -177,7 +177,7 @@ func call(fv reflect.Value, args []reflect.Value) (result bool, panicked any) {
 func goArgs(tr *symex.Translation, fv reflect.Value, model term.Env) []reflect.Value {
 	args := make([]reflect.Value, len(tr.Params))
 	for i, p := range tr.Params {
-		args[i] = goValue(fv.Type().In(i), model[p.Name()])
+		args[i] = goValue(fv.Type().In(i), p, model)
 	}
 	return args
 }
@@ -186,7 +186,7 @@ func show(tr *symex.Translation, fv reflect.Value, model term.Env) string {
 	args := goArgs(tr, fv, model)
 	parts := make([]string, len(args))
 	for i, p := range tr.Params {
-		parts[i] = fmt.Sprintf("%s = %v", p.Name(), args[i])
+		parts[i] = fmt.Sprintf("%s = %+v", p, args[i])
 	}
 	return strings.Join(parts, ", ")
 }
@@ -230,27 +230,52 @@ func checkSignature(fv reflect.Value) error {
 		return fmt.Errorf("property must not be variadic, got %v", ft)
 	}
 	for i := 0; i < ft.NumIn(); i++ {
-		switch ft.In(i).Kind() {
-		case reflect.Bool,
-			reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-		default:
-			return fmt.Errorf("property parameter %d is %v; only integers and bools are supported", i+1, ft.In(i))
+		if why := unsupportedInput(ft.In(i)); why != "" {
+			return fmt.Errorf("property parameter %d is %v%s", i+1, ft.In(i), why)
 		}
 	}
 	return nil
 }
 
-// goValue turns a solver value (raw bits) into a Go value of type typ.
-func goValue(typ reflect.Type, bits uint64) reflect.Value {
+// unsupportedInput says why a property can't take a parameter of type typ,
+// worded to follow the type's name, or returns "" if it can.
+func unsupportedInput(typ reflect.Type) string {
+	switch typ.Kind() {
+	case reflect.Bool,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return ""
+	case reflect.Struct:
+		for i := 0; i < typ.NumField(); i++ {
+			f := typ.Field(i)
+			if !f.IsExported() {
+				return fmt.Sprintf(", whose field %s is unexported; take its fields as parameters and build it in the property", f.Name)
+			}
+			if why := unsupportedInput(f.Type); why != "" {
+				return fmt.Sprintf(", whose field %s is %v%s", f.Name, f.Type, why)
+			}
+		}
+		return ""
+	}
+	return "; only integers, bools and structs of them are supported"
+}
+
+// goValue builds the Go value of type typ that the solver chose for the
+// variable called name, or for a struct, for the variables of its fields.
+func goValue(typ reflect.Type, name string, model term.Env) reflect.Value {
 	v := reflect.New(typ).Elem()
 	switch typ.Kind() {
+	case reflect.Struct:
+		for i := 0; i < typ.NumField(); i++ {
+			f := typ.Field(i)
+			v.Field(i).Set(goValue(f.Type, name+"."+f.Name, model))
+		}
 	case reflect.Bool:
-		v.SetBool(bits == 1)
+		v.SetBool(model[name] == 1)
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		v.SetInt(term.Signed(bits, typ.Bits()))
+		v.SetInt(term.Signed(model[name], typ.Bits()))
 	default:
-		v.SetUint(bits)
+		v.SetUint(model[name])
 	}
 	return v
 }

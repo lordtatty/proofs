@@ -72,7 +72,7 @@ func TestAbsEndToEnd(t *testing.T) {
 	pkg := build(t, absSrc)
 
 	tr := translate(t, pkg, "AbsNonNegative")
-	require.Len(t, tr.Params, 1)
+	assert.Equal(t, []string{"x"}, tr.Params)
 	model, found := solve.Check(term.Not(tr.Result))
 	require.True(t, found)
 	assert.Equal(t, int64(math.MinInt64), term.Signed(model["x"], 64))
@@ -176,11 +176,63 @@ func Check(a, b int8) int8 {
 }
 `
 
+// structsSrc is appended to shapesSrc.
+const structsSrc = `
+type point struct{ x, y int8 }
+
+type line struct {
+	from, to point
+	next     *line
+}
+
+func (p *point) add(d int8) { p.x += d; p.y -= d }
+
+func (l line) width() int8 { return l.to.x - l.from.x }
+
+func StructCopy(a, b int8) int8 {
+	l := line{from: point{a, b}, to: point{y: a}}
+	copied := l
+	copied.from.add(b)
+	l.to = copied.from
+	copied.from.x = 1
+	return l.width() ^ copied.from.x + l.to.y
+}
+
+func LinkedList(a, b int8) int8 {
+	var head *line
+	for i := int8(0); i < a%5; i++ {
+		head = &line{from: point{x: i * b}, next: head}
+	}
+	sum := int8(0)
+	for l := head; l != nil; l = l.next {
+		sum = sum*3 + l.from.x
+	}
+	return sum + head.from.x
+}
+
+func Aliases(a, b int8) int8 {
+	p, q := point{a, b}, point{b, a}
+	r := &p
+	if a > b {
+		r = &q
+	}
+	f := &r.x
+	if b == 3 {
+		f = &p.y
+	}
+	*f += 7
+	if p == q || *r == p {
+		return p.x - q.y
+	}
+	return *f + q.x
+}
+`
+
 // TestMatchesGo translates small functions and checks the formulas, via
 // term.Eval, against the same functions compiled by Go, for every pair of
 // 8-bit inputs.
 func TestMatchesGo(t *testing.T) {
-	pkg := build(t, shapesSrc)
+	pkg := build(t, shapesSrc+structsSrc)
 	cases := []struct {
 		name string
 		goFn func(a, b uint8) uint64 // the same function, compiled by Go
@@ -197,20 +249,24 @@ func TestMatchesGo(t *testing.T) {
 		{"Conv", func(a, b uint8) uint64 { return u(int8(int16(int8(a)) * int16(b) >> 4)) }},
 		{"SumTo", func(a, b uint8) uint64 { return u(sumTo(int8(a), int8(b))) }},
 		{"Nested", func(a, b uint8) uint64 { return u(nested(int8(a), int8(b))) }},
+		{"StructCopy", func(a, b uint8) uint64 { return u(structCopy(int8(a), int8(b))) }},
+		{"LinkedList", func(a, b uint8) uint64 { return u(linkedList(int8(a), int8(b))) }},
+		{"Aliases", func(a, b uint8) uint64 { return u(aliases(int8(a), int8(b))) }},
 		{"Check", func(a, b uint8) uint64 { return u(check(int8(a), int8(b))) }},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			tr := translate(t, pkg, c.name)
 			step := 1
-			if c.name == "Nested" {
-				step = 5 // big unrolled formula: check a spread of inputs, not all
+			if c.name == "Nested" || c.name == "LinkedList" {
+				step = 7 // big unrolled formula: check a spread of inputs, not all
 			}
 			for a := 0; a < 256; a += step {
 				for b := 0; b < 256; b += step {
 					env := term.Env{}
 					for i, p := range tr.Params {
-						env[p.Name()] = uint64([]int{a, b}[i])
+						env[p] = uint64([]int{a, b}[i])
 					}
 					want, panicked := run(c.goFn, uint8(a), uint8(b))
 					if fires := anyFires(tr.Panics, env); fires != panicked {
@@ -296,6 +352,55 @@ func bit(b bool) uint64 {
 		return 1
 	}
 	return 0
+}
+
+type point struct{ x, y int8 }
+
+type line struct {
+	from, to point
+	next     *line
+}
+
+func (p *point) add(d int8) { p.x += d; p.y -= d }
+
+func (l line) width() int8 { return l.to.x - l.from.x }
+
+func structCopy(a, b int8) int8 {
+	l := line{from: point{a, b}, to: point{y: a}}
+	copied := l
+	copied.from.add(b)
+	l.to = copied.from
+	copied.from.x = 1
+	return l.width() ^ copied.from.x + l.to.y
+}
+
+func linkedList(a, b int8) int8 {
+	var head *line
+	for i := int8(0); i < a%5; i++ {
+		head = &line{from: point{x: i * b}, next: head}
+	}
+	sum := int8(0)
+	for l := head; l != nil; l = l.next {
+		sum = sum*3 + l.from.x
+	}
+	return sum + head.from.x
+}
+
+func aliases(a, b int8) int8 {
+	p, q := point{a, b}, point{b, a}
+	r := &p
+	if a > b {
+		r = &q
+	}
+	f := &r.x
+	if b == 3 {
+		f = &p.y
+	}
+	*f += 7
+	if p == q || *r == p {
+		return p.x - q.y
+	}
+	return *f + q.x
 }
 
 const unsupportedSrc = `package p
