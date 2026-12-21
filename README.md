@@ -23,4 +23,4 @@ the exact input that breaks it:
 
 Integers follow real Go semantics, overflow included.
 
-Status: design stage. Nothing works yet.
+Status: early. The in-house SAT solver (`internal/sat`) works; proving Go code does not yet.
