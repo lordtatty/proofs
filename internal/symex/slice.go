@@ -161,7 +161,7 @@ func (ex *exec) builtin(n *node, in *ssa.Call, name string) value {
 		return nil
 	case "len", "cap":
 		if _, ok := arg.Type().Underlying().(*types.Map); ok {
-			return ex.entries(n, ex.value(n, arg).(*pointerVal)).size
+			return n.mem.mapAt(ex.value(n, arg).(*pointerVal)).size
 		}
 		if s, ok := ex.value(n, arg).(*sliceVal); ok {
 			if name == "len" {

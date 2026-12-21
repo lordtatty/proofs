@@ -34,6 +34,48 @@ func fact(n uint8) int {
 	return int(n) * fact(n-1)
 }
 
+// isLongAfter takes n calls to report whether s has more than 8 bytes.
+func isLongAfter(s string, n int) bool {
+	if n > 0 {
+		return isLongAfter(s, n-1)
+	}
+	return len(s) > 8 && isLongAfterAll(s, 1)
+}
+
+func isLongAfterAll(s string, n int) bool { return n == 0 || isLongAfterAll(s, n-1) }
+
+func TestInputsTooLongToFollowAreNotRuledOutByGiven(t *testing.T) {
+	r := newRecorder(t)
+	provably.ForAll(r, func(s string) bool {
+		provably.Given(s == "" || isLongAfter(s, 2))
+		return s == "" // wrong for every other string that Given lets through
+	})
+	provably.ForAll(r, func(m map[int8]bool) bool {
+		entries := 0
+		for range m {
+			entries++
+		}
+		provably.Given(len(m) == 0 || entries > 8)
+		return len(m) == 0
+	})
+	provably.ForAll(r, func(m map[int8]bool) bool {
+		found := 0
+		for i := range int8(9) {
+			if m[i] {
+				found++
+			}
+		}
+		provably.Given(len(m) == 0 || found > 8)
+		return len(m) == 0
+	})
+	assert.Empty(t, r.logs)
+	if assert.Len(t, r.errors, 3) {
+		assert.Regexp(t, `^cannot prove: func_test\.go:\d+:\d+: string s may have more than 8 bytes; `, r.errors[0])
+		assert.Regexp(t, `^cannot prove: func_test\.go:\d+:\d+: map m may have more than 8 entries; `, r.errors[1])
+		assert.Regexp(t, `^cannot prove: func_test\.go:\d+:\d+: map m may have more than 8 entries; `, r.errors[2])
+	}
+}
+
 func TestRecursionIsFollowedAsDeepAsLoops(t *testing.T) {
 	r := newRecorder(t)
 	provably.ForAll(r, func(n uint8) bool {

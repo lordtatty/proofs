@@ -867,6 +867,12 @@ func (ex *exec) result(n *node, in ssa.CallInstruction, c closure, args []value)
 	callee := c.fn
 	depth := ex.t.depth(callee)
 	if (depth > 0 || isNearRecursion(ex.fn)) && !ex.canHappen(n) {
+		// Inputs that are too long may still get here.
+		ex.limitAt(n, term.True(), Site{
+			Pos:    position(ex.fn, instrPos(in)),
+			Reason: callee.Name() + " calls itself for longer inputs than are covered",
+			Remedy: maxLengthRemedy,
+		})
 		n.reach = term.False()
 		return zeroResult(ex.fn, callee.Signature, in.Pos())
 	}

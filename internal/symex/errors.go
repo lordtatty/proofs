@@ -40,7 +40,7 @@ func (ex *exec) modelled(n *node, in ssa.CallInstruction, callee *ssa.Function, 
 	}
 	switch callee.String() {
 	case "maps.clone": // behind maps.Clone, and not written in Go
-		return ex.clonedMap(n, args[0].(*interfaceVal)), true
+		return ex.clonedMap(n, args[0].(*interfaceVal), in.Pos()), true
 	case "errors.New":
 		return newError(&errorVal{text: args[0].(*sliceVal)}), true
 	case "fmt.Errorf":

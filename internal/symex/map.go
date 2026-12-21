@@ -1,6 +1,7 @@
 package symex
 
 import (
+	"fmt"
 	"go/token"
 	"go/types"
 
@@ -51,12 +52,27 @@ func iteMap(cond *term.Term, a, b *mapVal) *mapVal {
 	return m
 }
 
-// entries returns what the map ref holds, which is nothing if it is nil.
-func (ex *exec) entries(n *node, ref *pointerVal) *mapVal {
+// entries returns what the map ref holds, for the code at pos to use. Doing so
+// goes past a limit if not all of it was kept.
+func (ex *exec) entries(n *node, ref *pointerVal, pos token.Pos) *mapVal {
+	for _, tg := range ref.targets {
+		if tg.obj.cutOff != nil {
+			ex.limitAt(n, term.And(tg.when, tg.obj.cutOff), Site{
+				Pos:    position(ex.fn, pos),
+				Reason: fmt.Sprintf("map has more than %d entries", tg.obj.kept),
+				Remedy: maxLengthRemedy,
+			})
+		}
+	}
+	return n.mem.mapAt(ref)
+}
+
+// mapAt returns what the map ref holds, which is nothing if it is nil.
+func (m memory) mapAt(ref *pointerVal) *mapVal {
 	if len(ref.targets) == 0 {
 		return emptyMap()
 	}
-	return ite(ref.isNil, emptyMap(), n.mem.load(ref)).(*mapVal)
+	return ite(ref.isNil, emptyMap(), m.load(ref)).(*mapVal)
 }
 
 func mapType(typ types.Type) *types.Map { return typ.Underlying().(*types.Map) }
@@ -90,7 +106,7 @@ func holdsInterface(typ types.Type) bool {
 
 // lookup handles m[key], and m[key] with a second result.
 func (ex *exec) lookup(n *node, in *ssa.Lookup) value {
-	m := ex.entries(n, ex.value(n, in.X).(*pointerVal))
+	m := ex.entries(n, ex.value(n, in.X).(*pointerVal), in.Pos())
 	key, typ := ex.hashableKey(n, in.Index, in.Pos()), mapType(in.X.Type())
 	found, val := term.False(), zeroValue(ex.fn, typ.Elem(), in.Pos())
 	for _, s := range m.slots {
@@ -117,7 +133,7 @@ func (ex *exec) setEntry(n *node, in *ssa.MapUpdate) {
 	ex.panicAt(n, ref.isNil, in.Pos(), "assignment to entry in nil map")
 	key, val := ex.hashableKey(n, in.Key, in.Pos()), ex.value(n, in.Value)
 
-	old, found := ex.entries(n, ref), term.False()
+	old, found := ex.entries(n, ref, in.Pos()), term.False()
 	m := &mapVal{}
 	for _, s := range old.slots {
 		here := ex.holds(n, s, key, mapType(in.Map.Type()), in.Pos())
@@ -133,7 +149,7 @@ func (ex *exec) setEntry(n *node, in *ssa.MapUpdate) {
 
 // deleteEntry handles delete(m, key).
 func (ex *exec) deleteEntry(n *node, ref *pointerVal, key value, typ *types.Map, pos token.Pos) {
-	old, found := ex.entries(n, ref), term.False()
+	old, found := ex.entries(n, ref, pos), term.False()
 	m := &mapVal{}
 	for _, s := range old.slots {
 		here := ex.holds(n, s, key, typ, pos)
@@ -147,7 +163,7 @@ func (ex *exec) deleteEntry(n *node, ref *pointerVal, key value, typ *types.Map,
 // clearMap handles clear(m).
 func (ex *exec) clearMap(n *node, ref *pointerVal) {
 	m := emptyMap()
-	for _, s := range ex.entries(n, ref).slots {
+	for _, s := range n.mem.mapAt(ref).slots {
 		s.used = term.False()
 		m.slots = append(m.slots, s)
 	}
@@ -167,7 +183,7 @@ type mapIterator struct {
 
 func (ex *exec) rangeOverMap(n *node, in *ssa.Range) value {
 	ref := ex.value(n, in.X).(*pointerVal)
-	m := ex.entries(n, ref)
+	m := ex.entries(n, ref, in.Pos())
 	at := &object{name: "range"}
 	n.mem[at] = &compositeVal{parts: []value{term.Int(64, 0)}}
 	it := &mapIterator{ref: ref, typ: mapType(in.X.Type()), pos: in.Pos(), at: at}
@@ -180,7 +196,7 @@ func (ex *exec) rangeOverMap(n *node, in *ssa.Range) value {
 // nextEntry handles one step of a range loop: whether there is another entry,
 // its key and its value.
 func (ex *exec) nextEntry(n *node, in *ssa.Next, it *mapIterator) value {
-	slots := ex.entries(n, it.ref).slots
+	slots := ex.entries(n, it.ref, it.pos).slots
 	state := n.mem[it.at].(*compositeVal).parts
 	steps, visited := state[0].(*term.Term), state[1:]
 
@@ -244,9 +260,9 @@ func (ex *exec) nextEntry(n *node, in *ssa.Next, it *mapIterator) value {
 }
 
 // clonedMap returns a copy of the map that v holds, which isn't nil.
-func (ex *exec) clonedMap(n *node, v *interfaceVal) value {
+func (ex *exec) clonedMap(n *node, v *interfaceVal, pos token.Pos) value {
 	ref := v.held[0].val.(*pointerVal)
 	obj := &object{name: "map"}
-	n.mem[obj] = ex.entries(n, ref)
+	n.mem[obj] = ex.entries(n, ref, pos)
 	return holding(v.held[0].typ, pointerTo(obj))
 }
