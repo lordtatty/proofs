@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"go/token"
 	"reflect"
+	"slices"
 	"time"
 
 	"github.com/lordtatty/go-proof/internal/solve"
@@ -95,7 +96,7 @@ func Of(prop reflect.Value, tr *symex.Translation, deadline time.Time) (Verdict,
 		return Verdict{}, err
 	}
 	if found {
-		return broken(prop, tr, model), nil
+		return q.broken(prop, model)
 	}
 
 	// Then: is there an input past the limits?
@@ -138,7 +139,8 @@ func Of(prop reflect.Value, tr *symex.Translation, deadline time.Time) (Verdict,
 
 // broken returns the verdict for a model that breaks the property, after
 // running the real property on it to confirm.
-func broken(prop reflect.Value, tr *symex.Translation, model term.Env) Verdict {
+func (q question) broken(prop reflect.Value, model term.Env) (Verdict, error) {
+	tr := q.tr
 	args := goArgs(tr, prop, model)
 	inputs := described(tr.Params, args)
 	returned, panicked := call(prop, args)
@@ -149,17 +151,43 @@ func broken(prop reflect.Value, tr *symex.Translation, model term.Env) Verdict {
 		confirmed = panicked != nil
 	}
 	guess := firing(tr.Guesses, model)
-	switch {
-	case !confirmed && guess != nil:
-		v := cannotProve(guess)
-		v.Inputs = inputs
-		return v
-	case !confirmed:
-		return Verdict{Outcome: InternalError, Inputs: inputs}
-	case site != nil:
-		return Verdict{Outcome: Panics, Inputs: inputs, Pos: site.Pos, Reason: site.Reason}
+	if guess != nil {
+		varies, err := q.varies(model)
+		if err != nil {
+			return Verdict{}, err
+		}
+		if varies || !confirmed {
+			v := cannotProve(guess)
+			v.Inputs = inputs
+			return v, nil
+		}
 	}
-	return Verdict{Outcome: Counterexample, Inputs: inputs}
+	switch {
+	case !confirmed:
+		return Verdict{Outcome: InternalError, Inputs: inputs}, nil
+	case site != nil:
+		return Verdict{Outcome: Panics, Inputs: inputs, Pos: site.Pos, Reason: site.Reason}, nil
+	}
+	return Verdict{Outcome: Counterexample, Inputs: inputs}, nil
+}
+
+// varies reports whether the inputs in model, which break the property, could
+// have led to anything else if Go had chosen differently. What a run of the
+// property shows is then down to luck.
+func (q question) varies(model term.Env) (bool, error) {
+	sameInputs := term.True()
+	for _, v := range q.tr.Vars {
+		if !slices.Contains(q.tr.Choices, v) {
+			sameInputs = term.And(sameInputs, term.Eq(v, term.Const(v.Sort(), model[v.Name()])))
+		}
+	}
+	panics := anyOf(q.tr.Panics)
+	otherwise := term.Not(panics)
+	if firing(q.tr.Panics, model) == nil {
+		otherwise = term.Or(panics, q.tr.Result)
+	}
+	_, found, err := q.solution(nil, sameInputs, term.Or(otherwise, anyOf(q.tr.Limits)))
+	return found, err
 }
 
 func cannotProve(site *symex.Site) Verdict {

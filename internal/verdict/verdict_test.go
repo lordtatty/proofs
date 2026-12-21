@@ -132,6 +132,23 @@ func TestGivensThatRuleOutEveryInputProveNothing(t *testing.T) {
 	}, got)
 }
 
+func TestInputThatPanicsOnlyBySomeChoicesCannotBeProved(t *testing.T) {
+	// given a property that is false for 7, or panics if Go chooses to
+	choice := term.Var("order#0", term.Bool)
+	tr := translated(term.Not(is(7)))
+	tr.Vars, tr.Choices = append(tr.Vars, choice), []*term.Term{choice}
+	tr.Panics = []symex.Site{{When: term.And(is(7), choice), Pos: at(3), Reason: "too big"}}
+	tr.Guesses = []symex.Site{{When: is(7), Pos: at(8), Reason: "depends on the order"}}
+
+	// when running it happens not to panic
+	got := of(func(x int) bool { return x != 7 }, tr)
+
+	// then that isn't what the verdict rests on
+	assert.Equal(t, verdict.Verdict{
+		Outcome: verdict.CannotProve, Inputs: "x = 7", Pos: at(8), Reason: "depends on the order",
+	}, got)
+}
+
 func TestResultThatRestsOnAGuessCannotBeProved(t *testing.T) {
 	// given formulas that are false for 7 only by a guess about Go
 	tr := translated(term.Not(is(7)))

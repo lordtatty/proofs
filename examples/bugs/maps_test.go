@@ -44,8 +44,7 @@ func TestWinnerIsAlwaysTheSame(t *testing.T) {
 		first, second := f(scores), f(scores)
 		return first == second
 	}
-	// The message depends on the order Go picks when it runs the bug.
-	proves(t, "a = 0, b = -1, score = 0",
+	proves(t, "the order in which range visits a map",
 		func(t testing.TB) {
 			proof.ForAll(t, func(a, b, score int) bool { return rule(bugs.Winner, a, b, score) })
 		},

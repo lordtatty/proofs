@@ -33,7 +33,56 @@ func TestResultThatDependsOnTheOrderOfAMapIsNotProved(t *testing.T) {
 		})
 		assert.Empty(t, r.logs)
 		if assert.Len(t, r.errors, 1) {
-			assert.Regexp(t, `^counterexample: a = |the result depends on the order in which range visits a map`, r.errors[0])
+			assert.Regexp(t, `^cannot prove: .*: the result depends on the order in which range visits a map, .* for example with a = `, r.errors[0])
+		}
+	}
+}
+
+func TestBugInEveryOrderOfAMapIsACounterexample(t *testing.T) {
+	r := newRecorder(t)
+	proof.ForAll(r, func(a, b int8) bool {
+		proof.Given(a < b)
+		last := lastKey(map[int8]bool{a: true, b: true})
+		return a >= 0 || last != a && last != b
+	})
+	assert.Empty(t, r.logs)
+	assert.Equal(t, []string{"counterexample: a = -1, b = 0"}, r.errors)
+}
+
+func TestPanicInOnlySomeOrdersOfAMapIsAlwaysReportedTheSameWay(t *testing.T) {
+	for range 20 {
+		r := newRecorder(t)
+		proof.ForAll(r, func(a, b int8) bool {
+			proof.Given(a < b)
+			if lastKey(map[int8]bool{a: true, b: true}) == a {
+				panic("a is last")
+			}
+			return false
+		})
+		assert.Empty(t, r.logs)
+		if assert.Len(t, r.errors, 1) {
+			assert.Regexp(t, `^cannot prove: .*: the result depends on the order in which range visits a map, .* for example with a = `, r.errors[0])
+		}
+	}
+}
+
+func TestLongLoopInOnlySomeOrdersOfAMapIsAlwaysReportedTheSameWay(t *testing.T) {
+	for range 20 {
+		r := newRecorder(t)
+		proof.ForAll(r, func(a, b int8) bool {
+			proof.Given(a < b)
+			if lastKey(map[int8]bool{a: true, b: true}) == b {
+				return false
+			}
+			n := 0
+			for n < 20 {
+				n++
+			}
+			return n == 20
+		})
+		assert.Empty(t, r.logs)
+		if assert.Len(t, r.errors, 1) {
+			assert.Regexp(t, `^cannot prove: .*: the result depends on the order in which range visits a map, .* for example with a = `, r.errors[0])
 		}
 	}
 }
@@ -128,7 +177,7 @@ func TestLoopThatAddsToItsMapIsNotProved(t *testing.T) {
 		})
 		assert.Empty(t, r.logs)
 		if assert.Len(t, r.errors, 1) {
-			assert.Regexp(t, `^counterexample: a = |the result depends on the order in which range visits a map`, r.errors[0])
+			assert.Regexp(t, `^cannot prove: .*: the result depends on the order in which range visits a map, .* for example with a = `, r.errors[0])
 		}
 	}
 }

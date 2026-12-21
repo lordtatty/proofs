@@ -69,6 +69,9 @@ type Translation struct {
 	Params []Input
 	// Vars holds every variable, whether or not the formulas below use it.
 	Vars []*term.Term
+	// Choices holds those of Vars that aren't part of the input, but say which
+	// way the code goes where Go doesn't promise one. See Guesses.
+	Choices []*term.Term
 	// Result is the function's return value in terms of those variables. It is
 	// meaningless for inputs where the function panics or a loop runs too
 	// long.
@@ -214,6 +217,7 @@ func (t *translator) translation(params []Input, in *inputs, out outcome, result
 	return &Translation{
 		Params:      params,
 		Vars:        append(in.vars, t.vars...),
+		Choices:     t.vars,
 		Result:      result,
 		Assumptions: term.And(in.assume, out.assume),
 		Panics:      out.panics,
