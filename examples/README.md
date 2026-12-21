@@ -7,7 +7,8 @@ Each folder holds a small package and ordinary tests that use
 go test -v ./examples/...
 ```
 
-Every property here is proved, so `-v` shows `proved for all inputs` for each.
+Apart from the bugs in `bugs`, every property here is proved, so `-v` shows
+`proved for all inputs` for each.
 
 | Folder | What it shows |
 | --- | --- |
@@ -23,6 +24,7 @@ Every property here is proved, so `-v` shows `proved for all inputs` for each.
 | `discounts` | Functions that take and return functions |
 | `rollback` | `defer`, and recovering from a panic |
 | `stock` | Maps, and loops over them in every possible order |
+| [`bugs`](bugs/README.md) | Classic Go bugs, each caught by a proof that its fixed version passes |
 
 ## Writing a property
 
