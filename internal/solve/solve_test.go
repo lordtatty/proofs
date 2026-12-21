@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/lordtatty/go-proof/internal/solve"
-	"github.com/lordtatty/go-proof/internal/term"
+	"github.com/lordtatty/provably/internal/solve"
+	"github.com/lordtatty/provably/internal/term"
 )
 
 // abs builds the formula for

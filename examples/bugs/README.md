@@ -4,7 +4,7 @@
 The tests hold both to the same rule. The proof for the bug must fail for the
 right reason, and the one for the fixed version must pass.
 
-They also show whether a change to go-proof makes it slower:
+They also show whether a change to provably makes it slower:
 
 ```
 go test -count=1 -v ./examples/bugs
@@ -50,5 +50,5 @@ other rather than with yours. The first proof in a run also loads the source.
 | `recover` called one level too deep | `errs.go` | `Safely` | 0.00 | 0.00 |
 | A method changes a copy of its receiver | `errs.go` | `Add` | 0.00 | 0.00 |
 
-`gaps_test.go` has 19 more bugs that go-proof can't see yet, and the reason it
+`gaps_test.go` has 19 more bugs that provably can't see yet, and the reason it
 gives for each.

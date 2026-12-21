@@ -1,4 +1,4 @@
-package proof_test
+package provably_test
 
 import (
 	"cmp"
@@ -8,21 +8,21 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/lordtatty/go-proof/proof"
+	"github.com/lordtatty/provably"
 )
 
 type person struct{ Age, ID int8 }
 
 func TestShortListsAreSorted(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(people []person) bool {
+	provably.ForAll(r, func(people []person) bool {
 		slices.SortFunc(people, func(a, b person) int { return cmp.Compare(a.Age, b.Age) })
 		return slices.IsSortedFunc(people, func(a, b person) int { return cmp.Compare(a.Age, b.Age) })
-	}, proof.MaxLength(3))
-	proof.ForAll(r, func(people []person) bool {
+	}, provably.MaxLength(3))
+	provably.ForAll(r, func(people []person) bool {
 		slices.SortFunc(people, func(a, b person) int { return cmp.Compare(a.Age, b.Age) })
 		return len(people) < 2 || people[0].ID <= people[1].ID
-	}, proof.MaxLength(2))
+	}, provably.MaxLength(2))
 	assert.Equal(t, []string{"proved for all inputs up to length 3"}, r.logs)
 	assert.Equal(t, []string{"counterexample: people = [{Age:0 ID:0} {Age:0 ID:-1}]"}, r.errors)
 }
@@ -36,26 +36,26 @@ func fact(n uint8) int {
 
 func TestRecursionIsFollowedAsDeepAsLoops(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(n uint8) bool {
-		proof.Given(n > 0 && n <= 15)
+	provably.ForAll(r, func(n uint8) bool {
+		provably.Given(n > 0 && n <= 15)
 		return fact(n) == int(n)*fact(n-1)
 	})
-	proof.ForAll(r, func(n uint8) bool { return fact(n) > 0 })
-	proof.ForAll(r, func(n uint8) bool {
-		proof.Given(n <= 20)
+	provably.ForAll(r, func(n uint8) bool { return fact(n) > 0 })
+	provably.ForAll(r, func(n uint8) bool {
+		provably.Given(n <= 20)
 		return fact(n) > 0
-	}, proof.MaxIterations(21))
-	proof.ForAll(r, func(n uint8) bool { return fact(n) != 120 })
+	}, provably.MaxIterations(21))
+	provably.ForAll(r, func(n uint8) bool { return fact(n) != 120 })
 	assert.Equal(t, []string{"proved for all inputs", "proved for all inputs"}, r.logs)
 	assert.Equal(t, "counterexample: n = 5", r.errors[len(r.errors)-1])
 	if assert.Len(t, r.errors, 2) {
-		assert.Regexp(t, `^cannot prove: func_test\.go:\d+:\d+: fact calls itself more than 16 deep, for example with n = \d+; limit the inputs with proof\.Given, or raise the limit with proof\.MaxIterations$`, r.errors[0])
+		assert.Regexp(t, `^cannot prove: func_test\.go:\d+:\d+: fact calls itself more than 16 deep, for example with n = \d+; limit the inputs with provably\.Given, or raise the limit with provably\.MaxIterations$`, r.errors[0])
 	}
 }
 
 func TestClonedMapIsItsOwn(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(m map[int8]int8) bool {
+	provably.ForAll(r, func(m map[int8]int8) bool {
 		c := maps.Clone(m)
 		if m == nil {
 			return c == nil
@@ -63,7 +63,7 @@ func TestClonedMapIsItsOwn(t *testing.T) {
 		same := maps.Equal(m, c)
 		c[1]++
 		return same && c[1] == m[1]+1
-	}, proof.MaxLength(2))
+	}, provably.MaxLength(2))
 	assert.Equal(t, []string{"proved for all inputs up to length 2"}, r.logs)
 	assert.Empty(t, r.errors)
 }
@@ -72,12 +72,12 @@ func TestPropertyUsesFixedVariablesAroundIt(t *testing.T) {
 	r := newRecorder(t)
 	limit := int8(10)
 	capped := func(x int8) int8 { return min(x, limit) }
-	proof.ForAll(r, func(x int8) bool { return capped(x) <= limit })
-	proof.ForAll(r, func(x int8) bool { return capped(x) < limit })
+	provably.ForAll(r, func(x int8) bool { return capped(x) <= limit })
+	provably.ForAll(r, func(x int8) bool { return capped(x) < limit })
 	t.Run("in a subtest", func(t *testing.T) {
 		offset := int8(1)
-		proof.ForAll(r, func(x int8) bool { return capped(x)-offset < limit })
-		proof.Same(r, func(x int8) int8 { return capped(x) }, func(x int8) int8 { return min(limit, x) })
+		provably.ForAll(r, func(x int8) bool { return capped(x)-offset < limit })
+		provably.Same(r, func(x int8) int8 { return capped(x) }, func(x int8) int8 { return min(limit, x) })
 	})
 	assert.Equal(t, []string{"proved for all inputs", "proved for all inputs"}, r.logs)
 	assert.Equal(t, []string{"counterexample: x = 10", "counterexample: x = -128"}, r.errors)
@@ -88,21 +88,21 @@ func TestPropertyUsingVariablesThatMayChangeIsNotProved(t *testing.T) {
 	var setSometimes int
 	computed := len(t.Name())
 	r := newRecorder(t)
-	proof.ForAll(r, func(x int) bool { return setTwice == 1 })
+	provably.ForAll(r, func(x int) bool { return setTwice == 1 })
 	setTwice = 2
 	func() { setInClosure = 2 }()
-	proof.ForAll(r, func(x int) bool { return setInClosure == 1 })
+	provably.ForAll(r, func(x int) bool { return setInClosure == 1 })
 	p := &addressTaken
 	*p = 2
-	proof.ForAll(r, func(x int) bool { return addressTaken == 1 })
+	provably.ForAll(r, func(x int) bool { return addressTaken == 1 })
 	if t.Name() == "" {
 		setSometimes = 1
 	}
-	proof.ForAll(r, func(x int) bool { return setSometimes == 1 })
-	proof.ForAll(r, func(x int) bool { return computed > 0 })
-	proof.ForAll(r, func(x int) bool { changedByProperty++; return changedByProperty == 2 })
+	provably.ForAll(r, func(x int) bool { return setSometimes == 1 })
+	provably.ForAll(r, func(x int) bool { return computed > 0 })
+	provably.ForAll(r, func(x int) bool { changedByProperty++; return changedByProperty == 2 })
 	for i := range 2 {
-		proof.ForAll(r, func(x int) bool { return i == 0 })
+		provably.ForAll(r, func(x int) bool { return i == 0 })
 	}
 	assert.Empty(t, r.logs)
 	assert.Len(t, r.errors, 8)
@@ -113,7 +113,7 @@ func TestPropertyUsingVariablesThatMayChangeIsNotProved(t *testing.T) {
 
 func TestSliceHeldByAClosureMayShareMemoryWhenAppendedToTwice(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(a, b int8) bool {
+	provably.ForAll(r, func(a, b int8) bool {
 		grow := grower(append([]int8{a, a}, b))
 		first := grow(1)
 		second := grow(2)
@@ -136,8 +136,8 @@ func TestPropertyMayUseAHelperThatCallsItself(t *testing.T) {
 		}
 		return countdown(n - 1)
 	}
-	proof.ForAll(r, func(n int8) bool {
-		proof.Given(n <= 0)
+	provably.ForAll(r, func(n int8) bool {
+		provably.Given(n <= 0)
 		return countdown(n) == 0
 	})
 	assert.Equal(t, []string{"proved for all inputs"}, r.logs)
@@ -146,11 +146,11 @@ func TestPropertyMayUseAHelperThatCallsItself(t *testing.T) {
 
 func TestSortingFollowsOnlyLengthsThatWereGiven(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(xs []int8) bool {
-		proof.Given(len(xs) <= 2)
+	provably.ForAll(r, func(xs []int8) bool {
+		provably.Given(len(xs) <= 2)
 		slices.Sort(xs)
 		return slices.IsSorted(xs)
-	}, proof.MaxLength(13)) // one more than Go sorts without recursion
+	}, provably.MaxLength(13)) // one more than Go sorts without recursion
 	assert.Equal(t, []string{"proved for all inputs"}, r.logs)
 	assert.Empty(t, r.errors)
 }
@@ -166,7 +166,7 @@ func layer(inner endless) endless {
 
 func TestClosuresNestedWithoutEndAreNotProved(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(x int) bool { return x != 5 || layer(nil)(nil) == 0 })
+	provably.ForAll(r, func(x int) bool { return x != 5 || layer(nil)(nil) == 0 })
 	assert.Empty(t, r.logs)
 	assert.Len(t, r.errors, 1)
 }

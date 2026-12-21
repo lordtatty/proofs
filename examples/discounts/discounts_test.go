@@ -3,12 +3,12 @@ package discounts_test
 import (
 	"testing"
 
-	"github.com/lordtatty/go-proof/examples/discounts"
-	"github.com/lordtatty/go-proof/proof"
+	"github.com/lordtatty/provably"
+	"github.com/lordtatty/provably/examples/discounts"
 )
 
 func TestBestIsNeverMoreThanThePriceOrAnyOffer(t *testing.T) {
-	proof.ForAll(t, func(price, amount, minimum int) bool {
+	provably.ForAll(t, func(price, amount, minimum int) bool {
 		sale := discounts.PercentOff(20)
 		voucher := discounts.MoneyOff(amount, minimum)
 
@@ -22,8 +22,8 @@ func TestVoucherNeverGoesBelowZero(t *testing.T) {
 	isAllowed := func(amount, minimum int) bool {
 		return amount >= 0 && amount <= most && amount <= minimum
 	}
-	proof.ForAll(t, func(price, amount, minimum int) bool {
-		proof.Given(price >= 0 && isAllowed(amount, minimum))
+	provably.ForAll(t, func(price, amount, minimum int) bool {
+		provably.Given(price >= 0 && isAllowed(amount, minimum))
 
 		return discounts.Best(price, discounts.MoneyOff(amount, minimum)) >= 0
 	})

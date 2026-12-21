@@ -3,36 +3,36 @@ package calls
 import (
 	"testing"
 
-	"github.com/lordtatty/go-proof/proof"
+	"github.com/lordtatty/provably"
 )
 
 func isSmall(x int) bool { return x < 10 }
 
 func TestLiteral(t *testing.T) {
-	proof.ForAll(t, func(x int) bool { return x == x }) // literal
+	provably.ForAll(t, func(x int) bool { return x == x }) // literal
 }
 
 func TestNamed(t *testing.T) {
-	proof.ForAll(t, isSmall) // named
+	provably.ForAll(t, isSmall) // named
 }
 
 func TestSpread(t *testing.T) {
-	proof.ForAll(t,
+	provably.ForAll(t,
 		func(x int) bool {
 			return x > 0
 		},
-		proof.MaxLength(3), // spread
+		provably.MaxLength(3), // spread
 	)
 }
 
 func TestTwo(t *testing.T) {
-	proof.ForAll(t, func(a int) bool { return a > 1 })
-	proof.ForAll(t, func(b int) bool { return b > 2 }) // second
+	provably.ForAll(t, func(a int) bool { return a > 1 })
+	provably.ForAll(t, func(b int) bool { return b > 2 }) // second
 }
 
 func TestCaptures(t *testing.T) {
 	limit := len(t.Name())
-	proof.ForAll(t, func(x int) bool { return x < limit }) // captures
+	provably.ForAll(t, func(x int) bool { return x < limit }) // captures
 }
 
 func TestVariable(t *testing.T) {
@@ -40,10 +40,10 @@ func TestVariable(t *testing.T) {
 	if t.Name() == "" {
 		prop = nil
 	}
-	proof.ForAll(t, prop) // variable
+	provably.ForAll(t, prop) // variable
 }
 
 func TestShared(t *testing.T) {
-	both := func() { proof.ForAll(t, isSmall); proof.ForAll(t, func(x int) bool { return x > 3 }) } // shared
+	both := func() { provably.ForAll(t, isSmall); provably.ForAll(t, func(x int) bool { return x > 3 }) } // shared
 	both()
 }

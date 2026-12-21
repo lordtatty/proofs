@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/tools/go/ssa"
 
-	"github.com/lordtatty/go-proof/internal/term"
+	"github.com/lordtatty/provably/internal/term"
 )
 
 // unfolded is a function's control flow with every loop unrolled, so it

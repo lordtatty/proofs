@@ -5,8 +5,8 @@ package names_test
 import (
 	"testing"
 
-	"github.com/lordtatty/go-proof/examples/names"
-	"github.com/lordtatty/go-proof/proof"
+	"github.com/lordtatty/provably"
+	"github.com/lordtatty/provably/examples/names"
 )
 
 // Forgetting that some characters take several bytes: Shorten can cut one
@@ -14,8 +14,8 @@ import (
 //
 //	go test -tags demo ./examples/names
 func TestShorteningKeepsTextReadable(t *testing.T) {
-	proof.ForAll(t, func(s string) bool {
-		proof.Given(len(s) <= 4 && names.Readable(s))
+	provably.ForAll(t, func(s string) bool {
+		provably.Given(len(s) <= 4 && names.Readable(s))
 
 		return names.Readable(names.Shorten(s, 3))
 	})

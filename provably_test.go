@@ -1,4 +1,4 @@
-package proof_test
+package provably_test
 
 import (
 	"errors"
@@ -14,10 +14,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/lordtatty/go-proof/examples/bank"
-	"github.com/lordtatty/go-proof/examples/clamp"
-	"github.com/lordtatty/go-proof/examples/split"
-	"github.com/lordtatty/go-proof/proof"
+	"github.com/lordtatty/provably"
+	"github.com/lordtatty/provably/examples/bank"
+	"github.com/lordtatty/provably/examples/clamp"
+	"github.com/lordtatty/provably/examples/split"
 )
 
 // recorder stands in for *testing.T, so these tests can check what
@@ -53,7 +53,7 @@ func abs(x int) int {
 
 func TestProvesTrueProperty(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(x int) bool {
+	provably.ForAll(r, func(x int) bool {
 		return abs(x) == abs(-x)
 	})
 	assert.Empty(t, r.errors)
@@ -62,7 +62,7 @@ func TestProvesTrueProperty(t *testing.T) {
 
 func TestReportsCounterexample(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(x int) bool {
+	provably.ForAll(r, func(x int) bool {
 		return abs(x) >= 0
 	})
 	assert.Equal(t, []string{"counterexample: x = -9223372036854775808"}, r.errors)
@@ -70,7 +70,7 @@ func TestReportsCounterexample(t *testing.T) {
 
 func TestSeveralParameters(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(a int8, b uint8, flag bool) bool {
+	provably.ForAll(r, func(a int8, b uint8, flag bool) bool {
 		// Fails only for one exact combination of all three.
 		return !(a == -3 && b == 200 && flag)
 	})
@@ -83,13 +83,13 @@ func nonNegativeSquareish(x int16) bool {
 
 func TestNamedFunctionProperty(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, nonNegativeSquareish)
+	provably.ForAll(r, nonNegativeSquareish)
 	assert.Empty(t, r.errors)
 }
 
 func TestUnsupportedCodeFailsWithReason(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(x int) bool {
+	provably.ForAll(r, func(x int) bool {
 		return float64(x) > 0 || x <= 0
 	})
 	if assert.Len(t, r.errors, 1) {
@@ -100,7 +100,7 @@ func TestUnsupportedCodeFailsWithReason(t *testing.T) {
 
 func TestDivisionCounterexample(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(x int) bool {
+	provably.ForAll(r, func(x int) bool {
 		return x/2 <= x // false for negative odd... and every negative x
 	})
 	if assert.Len(t, r.errors, 1) {
@@ -114,21 +114,21 @@ func half(total, parts int) int {
 
 func TestReportsPanics(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(total, parts int) bool {
+	provably.ForAll(r, func(total, parts int) bool {
 		return half(total, parts) <= total || total < 0
 	})
 	if assert.Len(t, r.errors, 1) {
 		assert.Contains(t, r.errors[0], "panics with")
 		assert.Contains(t, r.errors[0], "parts = 0")
 		assert.Contains(t, r.errors[0], "integer divide by zero at")
-		assert.Contains(t, r.errors[0], "proof_test.go:")
+		assert.Contains(t, r.errors[0], "provably_test.go:")
 	}
 }
 
 func TestGivenRulesOutPanics(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(total, parts int) bool {
-		proof.Given(parts > 0 && total >= 0)
+	provably.ForAll(r, func(total, parts int) bool {
+		provably.Given(parts > 0 && total >= 0)
 		return half(total, parts) <= total
 	})
 	assert.Empty(t, r.errors)
@@ -144,30 +144,30 @@ func sumTo(n int) int {
 
 func TestLoopLimitIsReported(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(n int) bool {
-		proof.Given(n >= 0)
+	provably.ForAll(r, func(n int) bool {
+		provably.Given(n >= 0)
 		return sumTo(n) >= 0
 	})
 	if assert.Len(t, r.errors, 1) {
 		assert.Contains(t, r.errors[0], "cannot prove")
 		assert.Contains(t, r.errors[0], "loop runs more than 16 times")
-		assert.Contains(t, r.errors[0], "proof.MaxIterations")
+		assert.Contains(t, r.errors[0], "provably.MaxIterations")
 	}
 }
 
 func TestLoopProvedWithinGivenRange(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(n int) bool {
-		proof.Given(n >= 0 && n <= 20)
+	provably.ForAll(r, func(n int) bool {
+		provably.Given(n >= 0 && n <= 20)
 		return sumTo(n)*2 == n*(n+1)
-	}, proof.MaxIterations(21))
+	}, provably.MaxIterations(21))
 	assert.Empty(t, r.errors)
 	assert.Equal(t, []string{"proved for all inputs"}, r.logs)
 }
 
 func TestLoopCounterexampleWithinLimit(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(n int8) bool {
+	provably.ForAll(r, func(n int8) bool {
 		return sumTo(int(n)) != 10 // false at n = 4
 	})
 	assert.Equal(t, []string{"counterexample: n = 4"}, r.errors)
@@ -182,7 +182,7 @@ func TestBadSignatures(t *testing.T) {
 	for name, prop := range cases {
 		t.Run(name, func(t *testing.T) {
 			r := newRecorder(t)
-			proof.ForAll(r, prop)
+			provably.ForAll(r, prop)
 			assert.True(t, r.fatal)
 		})
 	}
@@ -190,8 +190,8 @@ func TestBadSignatures(t *testing.T) {
 
 func TestGivenExcludesInputs(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(x int) bool {
-		proof.Given(x != math.MinInt)
+	provably.ForAll(r, func(x int) bool {
+		provably.Given(x != math.MinInt)
 		return abs(x) >= 0
 	})
 	assert.Empty(t, r.errors)
@@ -200,7 +200,7 @@ func TestGivenExcludesInputs(t *testing.T) {
 
 func TestGuardClauseExcludesInputs(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(x int) bool {
+	provably.ForAll(r, func(x int) bool {
 		if x == math.MinInt {
 			return true // not covered by this property
 		}
@@ -211,18 +211,18 @@ func TestGuardClauseExcludesInputs(t *testing.T) {
 
 func TestGivenOnlyCountsWhenReached(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(x int8) bool {
+	provably.ForAll(r, func(x int8) bool {
 		if x > 0 {
-			proof.Given(x > 100) // leaves out 1..100
+			provably.Given(x > 100) // leaves out 1..100
 		}
 		return x <= 0 || x > 100
 	})
 	assert.Empty(t, r.errors)
 
 	r = newRecorder(t)
-	proof.ForAll(r, func(x int8) bool {
+	provably.ForAll(r, func(x int8) bool {
 		if x > 0 {
-			proof.Given(x > 100)
+			provably.Given(x > 100)
 		}
 		return x >= 0 // still fails for negative x, where Given isn't reached
 	})
@@ -233,9 +233,9 @@ func TestGivenOnlyCountsWhenReached(t *testing.T) {
 
 func TestImpossibleGivensAreReported(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(x int) bool {
-		proof.Given(x > 10)
-		proof.Given(x < 5)
+	provably.ForAll(r, func(x int) bool {
+		provably.Given(x > 10)
+		provably.Given(x < 5)
 		return false
 	})
 	if assert.Len(t, r.errors, 1) {
@@ -246,8 +246,8 @@ func TestImpossibleGivensAreReported(t *testing.T) {
 func TestPanicInsideGivenIsReported(t *testing.T) {
 	// given a precondition that itself panics for x = 0
 	r := newRecorder(t)
-	proof.ForAll(r, func(x int8) bool {
-		proof.Given(10/x > 0)
+	provably.ForAll(r, func(x int8) bool {
+		provably.Given(10/x > 0)
 		return x > 0
 	})
 
@@ -260,10 +260,10 @@ func TestPanicInsideGivenIsReported(t *testing.T) {
 func TestLoopLimitInsideGivenIsReported(t *testing.T) {
 	// given a precondition whose loop runs too long for large n
 	r := newRecorder(t)
-	proof.ForAll(r, func(n int8) bool {
-		proof.Given(sumTo(int(n)) == 10)
+	provably.ForAll(r, func(n int8) bool {
+		provably.Given(sumTo(int(n)) == 10)
 		return n == 4
-	}, proof.MaxIterations(5))
+	}, provably.MaxIterations(5))
 
 	// then the inputs it couldn't follow are reported, not left out
 	if assert.Len(t, r.errors, 1) {
@@ -280,7 +280,7 @@ func TestStructParameterCounterexampleShowsItsFields(t *testing.T) {
 	r := newRecorder(t)
 
 	// when it is false for exactly one combination of fields
-	proof.ForAll(r, func(o Order) bool {
+	provably.ForAll(r, func(o Order) bool {
 		return !(o.Qty == 3 && o.UnitPrice == -5)
 	})
 
@@ -298,13 +298,13 @@ func TestStructParameterWithUnexportedFieldIsRejected(t *testing.T) {
 	r := newRecorder(t)
 
 	// when a property takes it
-	proof.ForAll(r, func(o sealedOrder) bool {
+	provably.ForAll(r, func(o sealedOrder) bool {
 		return o.Qty == o.Qty+o.price-o.price
 	})
 
 	// then ForAll names the field in the way
 	assert.True(t, r.fatal)
-	assert.Equal(t, []string{"proof.ForAll: property parameter 1 is proof_test.sealedOrder, " +
+	assert.Equal(t, []string{"provably.ForAll: property parameter 1 is provably_test.sealedOrder, " +
 		"whose field price is unexported; take its fields as parameters and build it in the property"}, r.errors)
 }
 
@@ -313,7 +313,7 @@ func TestEqualStructsHaveEqualFields(t *testing.T) {
 	r := newRecorder(t)
 
 	// when compared with ==
-	proof.ForAll(r, func(a, b Order) bool {
+	provably.ForAll(r, func(a, b Order) bool {
 		return (a == b) == (a.Qty == b.Qty && a.UnitPrice == b.UnitPrice)
 	})
 
@@ -331,7 +331,7 @@ func TestMethodThroughPointerChangesTheCallersStruct(t *testing.T) {
 	r := newRecorder(t)
 
 	// when the property calls it
-	proof.ForAll(r, func(start, amount int) bool {
+	provably.ForAll(r, func(start, amount int) bool {
 		a := account{balance: start}
 		a.deposit(amount)
 		return a.balance == start+amount
@@ -354,7 +354,7 @@ func TestStoreThroughPointerChangesOnlyTheVariableItPointsAt(t *testing.T) {
 	r := newRecorder(t)
 
 	// when the property writes through it
-	proof.ForAll(r, func(x, y int) bool {
+	provably.ForAll(r, func(x, y int) bool {
 		a, b := account{balance: x}, account{balance: y}
 		poorer(&a, &b).balance = 0
 		if x < y {
@@ -375,7 +375,7 @@ func TestVariableCreatedOnOnePathKeepsItsValue(t *testing.T) {
 	r := newRecorder(t)
 
 	// when the paths join and the property reads through it
-	proof.ForAll(r, func(x int) bool {
+	provably.ForAll(r, func(x int) bool {
 		a := newAccount(x)
 		if x < 0 {
 			a = newAccount(0)
@@ -400,13 +400,13 @@ func TestReadThroughNilPointerIsReportedAsPanic(t *testing.T) {
 	r := newRecorder(t)
 
 	// when the property reads through the result without checking it
-	proof.ForAll(r, func(id int) bool {
+	provably.ForAll(r, func(id int) bool {
 		return findAccount(id).balance == id
 	})
 
 	// then ForAll finds that input and says where it panics
 	if assert.Len(t, r.errors, 1) {
-		assert.Regexp(t, `^panics with id = 7: nil pointer dereference at .*proof_test\.go:\d+:\d+$`, r.errors[0])
+		assert.Regexp(t, `^panics with id = 7: nil pointer dereference at .*provably_test\.go:\d+:\d+$`, r.errors[0])
 	}
 }
 
@@ -417,13 +417,13 @@ func TestNilPointerCopiedForAMethodCallIsReportedWithItsPosition(t *testing.T) {
 	r := newRecorder(t)
 
 	// when the pointer can be nil
-	proof.ForAll(r, func(id int) bool {
+	provably.ForAll(r, func(id int) bool {
 		return findAccount(id).isEmpty() == (id == 0)
 	})
 
 	// then the panic still points at a line of code
 	if assert.Len(t, r.errors, 1) {
-		assert.Regexp(t, `^panics with id = 7: nil pointer dereference at .*proof_test\.go:\d+:\d+$`, r.errors[0])
+		assert.Regexp(t, `^panics with id = 7: nil pointer dereference at .*provably_test\.go:\d+:\d+$`, r.errors[0])
 	}
 }
 
@@ -432,7 +432,7 @@ func TestPointersAreEqualWhenTheyPointAtTheSameVariable(t *testing.T) {
 	r := newRecorder(t)
 
 	// when pointers to them are compared
-	proof.ForAll(r, func(x, y int) bool {
+	provably.ForAll(r, func(x, y int) bool {
 		a, b := account{balance: x}, account{balance: x}
 		p := &a
 		if y > 0 {
@@ -451,14 +451,14 @@ func TestComparingPointersToEmptyStructsCannotBeProved(t *testing.T) {
 	r := newRecorder(t)
 
 	// when a property relies on their addresses differing
-	proof.ForAll(r, func(x int) bool {
+	provably.ForAll(r, func(x int) bool {
 		a, b := struct{}{}, struct{}{}
 		return &a != &b
 	})
 
 	// then ForAll refuses, as Go doesn't say either way
 	if assert.Len(t, r.errors, 1) {
-		assert.Regexp(t, `^cannot prove: .*proof_test\.go:\d+:\d+: unsupported: comparing pointers to zero-size variables$`, r.errors[0])
+		assert.Regexp(t, `^cannot prove: .*provably_test\.go:\d+:\d+: unsupported: comparing pointers to zero-size variables$`, r.errors[0])
 	}
 }
 
@@ -469,7 +469,7 @@ func TestFunctionThatAlwaysPanicsIsReported(t *testing.T) {
 	r := newRecorder(t)
 
 	// when the property uses its result
-	proof.ForAll(r, func(x int8) bool {
+	provably.ForAll(r, func(x int8) bool {
 		return x != 3 || mustNotBeCalled(int(x)) == 0
 	})
 
@@ -484,7 +484,7 @@ func TestPropertyThatAlwaysPanicsIsReported(t *testing.T) {
 	r := newRecorder(t)
 
 	// when it is checked
-	proof.ForAll(r, func(x int8) bool {
+	provably.ForAll(r, func(x int8) bool {
 		return mustNotBeCalled(10/int(x)) == 0
 	})
 
@@ -499,7 +499,7 @@ func TestArrayParameterCounterexampleShowsItsElements(t *testing.T) {
 	r := newRecorder(t)
 
 	// when it is false for exactly one combination of elements
-	proof.ForAll(r, func(a [3]int8) bool {
+	provably.ForAll(r, func(a [3]int8) bool {
 		return a != [3]int8{4, -5, 6}
 	})
 
@@ -514,14 +514,14 @@ func TestIndexOutsideAnArrayIsReportedAsPanic(t *testing.T) {
 	r := newRecorder(t)
 
 	// when the property allows 7 itself
-	proof.ForAll(r, func(names [7]int8, day int) bool {
-		proof.Given(day >= 0 && day <= 7)
+	provably.ForAll(r, func(names [7]int8, day int) bool {
+		provably.Given(day >= 0 && day <= 7)
 		return dayName(names, day) == names[day]
 	})
 
 	// then ForAll finds the index one past the end
 	if assert.Len(t, r.errors, 1) {
-		assert.Regexp(t, `^panics with names = \[.*\], day = 7: index out of range at .*proof_test\.go:\d+:\d+$`, r.errors[0])
+		assert.Regexp(t, `^panics with names = \[.*\], day = 7: index out of range at .*provably_test\.go:\d+:\d+$`, r.errors[0])
 	}
 }
 
@@ -549,8 +549,8 @@ func TestSliceParameterCounterexampleShowsItsElements(t *testing.T) {
 	r := newRecorder(t)
 
 	// when the property covers every slice of one element
-	proof.ForAll(r, func(xs []int8) bool {
-		proof.Given(len(xs) == 1 && xs[0] >= -1)
+	provably.ForAll(r, func(xs []int8) bool {
+		provably.Given(len(xs) == 1 && xs[0] >= -1)
 		return contains(xs, largest(xs))
 	})
 
@@ -563,9 +563,9 @@ func TestMaxLengthLeavesOutLongerInputsAndSaysSo(t *testing.T) {
 	r := newRecorder(t)
 
 	// when it is only claimed for those lengths
-	proof.ForAll(r, func(xs []int8, s string) bool {
+	provably.ForAll(r, func(xs []int8, s string) bool {
 		return len(xs) <= 3 && len(s) <= 3
-	}, proof.MaxLength(3))
+	}, provably.MaxLength(3))
 
 	// then it is proved, and the result says how far
 	assert.Equal(t, []string{"proved for all inputs up to length 3"}, r.logs)
@@ -574,11 +574,11 @@ func TestMaxLengthLeavesOutLongerInputsAndSaysSo(t *testing.T) {
 
 func TestMaxLengthThatLeavesNothingOutIsNotMentioned(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(xs []int8, x int8) bool {
-		proof.Given(len(xs) <= 2)
+	provably.ForAll(r, func(xs []int8, x int8) bool {
+		provably.Given(len(xs) <= 2)
 		return len(xs) <= 2
-	}, proof.MaxLength(3))
-	proof.ForAll(r, func(x int8) bool { return x == x+0 }, proof.MaxLength(3))
+	}, provably.MaxLength(3))
+	provably.ForAll(r, func(x int8) bool { return x == x+0 }, provably.MaxLength(3))
 	assert.Equal(t, []string{"proved for all inputs", "proved for all inputs"}, r.logs)
 	assert.Empty(t, r.errors)
 }
@@ -588,21 +588,21 @@ func TestSlicesOfUnlimitedLengthCannotBeProved(t *testing.T) {
 	r := newRecorder(t)
 
 	// when it is checked without saying how long to cover
-	proof.ForAll(r, func(xs []int8) bool {
+	provably.ForAll(r, func(xs []int8) bool {
 		return contains(xs, largest(xs)) || largest(xs) == 0
 	})
 
 	// then ForAll says which lengths it did not cover
 	if assert.Len(t, r.errors, 1) {
-		assert.Regexp(t, `^cannot prove: .*proof_test\.go:\d+:\d+: slice xs may have more than 8 elements; `+
-			`say how long to cover with proof\.MaxLength, or limit the length with proof\.Given$`, r.errors[0])
+		assert.Regexp(t, `^cannot prove: .*provably_test\.go:\d+:\d+: slice xs may have more than 8 elements; `+
+			`say how long to cover with provably\.MaxLength, or limit the length with provably\.Given$`, r.errors[0])
 	}
 }
 
 func TestSliceIsProvedForEveryLengthWithinTheGivenLimit(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(xs []int8) bool {
-		proof.Given(len(xs) <= 4)
+	provably.ForAll(r, func(xs []int8) bool {
+		provably.Given(len(xs) <= 4)
 		return contains(xs, largest(xs)) || largest(xs) == 0
 	})
 	assert.Equal(t, []string{"proved for all inputs"}, r.logs)
@@ -614,10 +614,10 @@ func TestGivenReadingPastTheMaximumLengthDoesNotHideInputs(t *testing.T) {
 	r := newRecorder(t)
 
 	// when it is only met by slices ForAll can't follow
-	proof.ForAll(r, func(xs []int8) bool {
-		proof.Given(len(xs) == 5 && xs[4] == 7)
+	provably.ForAll(r, func(xs []int8) bool {
+		provably.Given(len(xs) == 5 && xs[4] == 7)
 		return false
-	}, proof.MaxLength(3))
+	}, provably.MaxLength(3))
 
 	// then it isn't proved
 	if assert.Len(t, r.errors, 1) {
@@ -627,8 +627,8 @@ func TestGivenReadingPastTheMaximumLengthDoesNotHideInputs(t *testing.T) {
 
 func TestNilSliceIsAnInputToo(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(xs []int8) bool {
-		proof.Given(len(xs) == 0)
+	provably.ForAll(r, func(xs []int8) bool {
+		provably.Given(len(xs) == 0)
 		return xs != nil
 	})
 	assert.Equal(t, []string{"counterexample: xs = nil"}, r.errors)
@@ -636,8 +636,8 @@ func TestNilSliceIsAnInputToo(t *testing.T) {
 
 func TestSpareCapacityOfASliceInputCannotBeReliedOn(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(xs []int8) bool {
-		proof.Given(len(xs) == 2)
+	provably.ForAll(r, func(xs []int8) bool {
+		provably.Given(len(xs) == 2)
 		return cap(xs) == 2
 	})
 	if assert.Len(t, r.errors, 1) {
@@ -647,8 +647,8 @@ func TestSpareCapacityOfASliceInputCannotBeReliedOn(t *testing.T) {
 
 func TestNestedSliceLengthsOnlyMatterWhereTheSliceExists(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(rows [][]int8) bool {
-		proof.Given(len(rows) == 1 && len(rows[0]) <= 2)
+	provably.ForAll(r, func(rows [][]int8) bool {
+		provably.Given(len(rows) == 1 && len(rows[0]) <= 2)
 		return len(rows[0]) != 2 || rows[0][1] != 9
 	})
 	if assert.Len(t, r.errors, 1) {
@@ -661,8 +661,8 @@ func TestSlicesInsideASliceAreProvedOnceEveryLengthIsLimited(t *testing.T) {
 	r := newRecorder(t)
 
 	// when the property holds for all of them
-	proof.ForAll(r, func(rows [][]int8) bool {
-		proof.Given(len(rows) == 1 && len(rows[0]) <= 2)
+	provably.ForAll(r, func(rows [][]int8) bool {
+		provably.Given(len(rows) == 1 && len(rows[0]) <= 2)
 		return len(rows[0]) < 3
 	})
 
@@ -684,8 +684,8 @@ func TestSliceMadeWithTheLengthOfAnInputIsFollowed(t *testing.T) {
 	r := newRecorder(t)
 
 	// when the property compares the two
-	proof.ForAll(r, func(xs []int8, i int) bool {
-		proof.Given(len(xs) <= 3 && i >= 0 && i < len(xs))
+	provably.ForAll(r, func(xs []int8, i int) bool {
+		provably.Given(len(xs) <= 3 && i >= 0 && i < len(xs))
 		out := doubled(xs)
 		return len(out) == len(xs) && out[i] == xs[i]+xs[i]
 	})
@@ -697,12 +697,12 @@ func TestSliceMadeWithTheLengthOfAnInputIsFollowed(t *testing.T) {
 
 func TestMakeWithANegativeLengthIsReportedAsPanic(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(n int8) bool {
-		proof.Given(n <= 3)
+	provably.ForAll(r, func(n int8) bool {
+		provably.Given(n <= 3)
 		return len(make([]int8, n)) == int(n)
 	})
 	if assert.Len(t, r.errors, 1) {
-		assert.Regexp(t, `^panics with n = -\d+: makeslice: len out of range at .*proof_test\.go:\d+:\d+$`, r.errors[0])
+		assert.Regexp(t, `^panics with n = -\d+: makeslice: len out of range at .*provably_test\.go:\d+:\d+$`, r.errors[0])
 	}
 }
 
@@ -711,8 +711,8 @@ func TestAppendingTwiceToTheSameSliceMayShareMemory(t *testing.T) {
 	r := newRecorder(t)
 
 	// when the property expects the first to keep its value
-	proof.ForAll(r, func(xs []int8) bool {
-		proof.Given(len(xs) <= 2)
+	provably.ForAll(r, func(xs []int8) bool {
+		provably.Given(len(xs) <= 2)
 		a := append(xs, 1)
 		b := append(a, 2)
 		c := append(a, 3)
@@ -739,14 +739,14 @@ func TestRelyingOnTheCapacityAppendLeavesCannotBeProved(t *testing.T) {
 	r := newRecorder(t)
 
 	// when the property expects Go to choose the same every time
-	proof.ForAll(r, func(x int) bool {
+	provably.ForAll(r, func(x int) bool {
 		once, again := secondAppendShows(x), secondAppendShows(x)
 		return once == again
 	})
 
 	// then ForAll says it depends on append, rather than blaming an input
 	if assert.Len(t, r.errors, 1) {
-		assert.Regexp(t, `^cannot prove: .*proof_test\.go:\d+:\d+: the result depends on how much spare capacity append leaves, `+
+		assert.Regexp(t, `^cannot prove: .*provably_test\.go:\d+:\d+: the result depends on how much spare capacity append leaves, `+
 			`which Go doesn't promise, for example with x = -?\d+; copy the slice before appending to it twice$`, r.errors[0])
 	}
 }
@@ -756,8 +756,8 @@ func TestPanicIsReportedRatherThanALimitPassedAfterIt(t *testing.T) {
 	r := newRecorder(t)
 
 	// when the loop would go past its limit, had the code got that far
-	proof.ForAll(r, func(n int) bool {
-		proof.Given(n == 100)
+	provably.ForAll(r, func(n int) bool {
+		provably.Given(n == 100)
 		total := 0
 		for _, x := range []int{1, 2, 3}[:n] {
 			total += x
@@ -776,9 +776,9 @@ func TestAppendToASliceThatIsTooLongDoesNotHideInputs(t *testing.T) {
 	r := newRecorder(t)
 
 	// when the property is false for those slices only
-	proof.ForAll(r, func(xs []int8) bool {
+	provably.ForAll(r, func(xs []int8) bool {
 		clipped := xs[:len(xs):len(xs)] // no spare capacity
-		proof.Given(len(xs) < 9 || len(xs) == 9 && append(clipped, 1)[9] == 1)
+		provably.Given(len(xs) < 9 || len(xs) == 9 && append(clipped, 1)[9] == 1)
 		return len(xs) < 9
 	})
 
@@ -790,12 +790,12 @@ func TestAppendToASliceThatIsTooLongDoesNotHideInputs(t *testing.T) {
 
 func TestLimitOfARangeLoopIsReportedWithItsPosition(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(xs []int8) bool {
-		proof.Given(len(xs) <= 5)
+	provably.ForAll(r, func(xs []int8) bool {
+		provably.Given(len(xs) <= 5)
 		return contains(xs, 0) || !contains(xs, 0)
-	}, proof.MaxIterations(3))
+	}, provably.MaxIterations(3))
 	if assert.Len(t, r.errors, 1) {
-		assert.Regexp(t, `^cannot prove: .*proof_test\.go:\d+:\d+: loop runs more than 3 times`, r.errors[0])
+		assert.Regexp(t, `^cannot prove: .*provably_test\.go:\d+:\d+: loop runs more than 3 times`, r.errors[0])
 	}
 }
 
@@ -813,8 +813,8 @@ func TestStringParameterCounterexampleIsQuoted(t *testing.T) {
 	r := newRecorder(t)
 
 	// when it is false for exactly one string
-	proof.ForAll(r, func(s string) bool {
-		proof.Given(len(s) == 3)
+	provably.ForAll(r, func(s string) bool {
+		provably.Given(len(s) == 3)
 		return !isBlank(s)
 	})
 
@@ -828,8 +828,8 @@ func TestStringsInsideStructsAndSlicesAreQuotedToo(t *testing.T) {
 		Codes []string
 	}
 	r := newRecorder(t)
-	proof.ForAll(r, func(g tag) bool {
-		proof.Given(len(g.Codes) == 1)
+	provably.ForAll(r, func(g tag) bool {
+		provably.Given(len(g.Codes) == 1)
 		return g.Name != "a b" || g.Codes[0] != "\x00"
 	})
 	assert.Equal(t, []string{`counterexample: g = {Name:"a b" Codes:["\x00"]}`}, r.errors)
@@ -837,8 +837,8 @@ func TestStringsInsideStructsAndSlicesAreQuotedToo(t *testing.T) {
 
 func TestComparingWithAKnownStringLimitsTheLength(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(s string) bool {
-		proof.Given(s == "ok" || s == "no")
+	provably.ForAll(r, func(s string) bool {
+		provably.Given(s == "ok" || s == "no")
 		return len(s) == 2
 	})
 	assert.Equal(t, []string{"proved for all inputs"}, r.logs)
@@ -850,20 +850,20 @@ func TestGivenReadingPastTheMaximumLengthOfAStringDoesNotHideInputs(t *testing.T
 	// when the usual 8 bytes are covered
 	cases := map[string]func(t testing.TB){
 		"index": func(t testing.TB) {
-			proof.ForAll(t, func(s string) bool {
-				proof.Given(len(s) < 9 || s[8] == 'x')
+			provably.ForAll(t, func(s string) bool {
+				provably.Given(len(s) < 9 || s[8] == 'x')
 				return len(s) != 9
 			})
 		},
 		"order": func(t testing.TB) {
-			proof.ForAll(t, func(s string) bool {
-				proof.Given(len(s) < 9 || s > "abcdefghw" && s < "abcdefghy")
+			provably.ForAll(t, func(s string) bool {
+				provably.Given(len(s) < 9 || s > "abcdefghw" && s < "abcdefghy")
 				return len(s) != 9
 			})
 		},
 		"join": func(t testing.TB) {
-			proof.ForAll(t, func(s string) bool {
-				proof.Given(len(s) < 9 || s+"y" == "abcdefghxy")
+			provably.ForAll(t, func(s string) bool {
+				provably.Given(len(s) < 9 || s+"y" == "abcdefghxy")
 				return len(s) != 9
 			})
 		},
@@ -897,8 +897,8 @@ func TestLoopThatAppendsIsProvedForEverySliceUpToTheDefaultLength(t *testing.T) 
 	r := newRecorder(t)
 
 	// when a second loop goes over those it kept
-	proof.ForAll(r, func(xs []int, min int) bool {
-		proof.Given(len(xs) <= 8)
+	provably.ForAll(r, func(xs []int, min int) bool {
+		provably.Given(len(xs) <= 8)
 		for _, x := range atLeast(xs, min) {
 			if x < min {
 				return false
@@ -914,33 +914,33 @@ func TestLoopThatAppendsIsProvedForEverySliceUpToTheDefaultLength(t *testing.T) 
 
 func TestCounterexampleUsesTheNumbersNearestZero(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(a, b int, c uint8) bool { return a < 100 || b > -20 || c < 3 })
+	provably.ForAll(r, func(a, b int, c uint8) bool { return a < 100 || b > -20 || c < 3 })
 	assert.Equal(t, []string{"counterexample: a = 100, b = -20, c = 3"}, r.errors)
 }
 
 func TestCounterexampleUsesTheShortestSlice(t *testing.T) {
 	r := newRecorder(t)
 	// [0 0] breaks this too, with smaller numbers.
-	proof.ForAll(r, func(xs []int) bool { return len(xs) == 0 || len(xs) == 1 && xs[0] < 100 })
+	provably.ForAll(r, func(xs []int) bool { return len(xs) == 0 || len(xs) == 1 && xs[0] < 100 })
 	assert.Equal(t, []string{"counterexample: xs = [100]"}, r.errors)
 }
 
 func TestCounterexampleUsesPlainLetters(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(s string) bool { return len(s) != 3 || s[1] != '-' })
+	provably.ForAll(r, func(s string) bool { return len(s) != 3 || s[1] != '-' })
 	assert.Equal(t, []string{`counterexample: s = "a-a"`}, r.errors)
 }
 
 func TestCounterexampleIsOnlyNegativeOrTrueWhereItMatters(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(a, b int8, c, d bool) bool { return a >= 0 || !c })
+	provably.ForAll(r, func(a, b int8, c, d bool) bool { return a >= 0 || !c })
 	assert.Equal(t, []string{"counterexample: a = -1, b = 0, c = true, d = false"}, r.errors)
 }
 
 func TestCounterexampleIsShownEvenWhenSimplifyingItTakesTooLong(t *testing.T) {
 	// given a product that is slow to simplify, and an input nothing uses
 	r := newRecorder(t)
-	proof.ForAll(r, func(a, b, unused int) bool { return a <= 1 || b <= 1 || a*b != 7000021 })
+	provably.ForAll(r, func(a, b, unused int) bool { return a <= 1 || b <= 1 || a*b != 7000021 })
 
 	// then the first counterexample found is reported
 	if assert.Len(t, r.errors, 1) {
@@ -950,13 +950,13 @@ func TestCounterexampleIsShownEvenWhenSimplifyingItTakesTooLong(t *testing.T) {
 
 func TestPropertyWithNoInputsIsReportedAsFalse(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func() bool { return abs(-2) == 3 })
+	provably.ForAll(r, func() bool { return abs(-2) == 3 })
 	assert.Equal(t, []string{"the property is false"}, r.errors)
 }
 
 func TestPropertyWithNoInputsThatPanicsIsReported(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func() bool {
+	provably.ForAll(r, func() bool {
 		var p *int
 		return *p == 0
 	})
@@ -968,29 +968,29 @@ func TestPropertyWithNoInputsThatPanicsIsReported(t *testing.T) {
 func TestPlacesInTheCodeAreShownRelativeToTheTest(t *testing.T) {
 	// given one property that panics, and one with code that isn't supported
 	r := newRecorder(t)
-	proof.ForAll(r, func(x int) bool { return 1/x < 2 })
-	proof.ForAll(r, func(x int) bool { return float64(x) < 2 })
+	provably.ForAll(r, func(x int) bool { return 1/x < 2 })
+	provably.ForAll(r, func(x int) bool { return float64(x) < 2 })
 
 	if assert.Len(t, r.errors, 2) {
-		assert.Regexp(t, `^panics with x = 0: integer divide by zero at proof_test\.go:\d+:\d+$`, r.errors[0])
-		assert.Regexp(t, `^cannot prove: proof_test\.go:\d+:\d+: unsupported: type float64$`, r.errors[1])
+		assert.Regexp(t, `^panics with x = 0: integer divide by zero at provably_test\.go:\d+:\d+$`, r.errors[0])
+		assert.Regexp(t, `^cannot prove: provably_test\.go:\d+:\d+: unsupported: type float64$`, r.errors[1])
 	}
 }
 
 func TestFollowsCallsIntoTheStandardLibrary(t *testing.T) {
 	// given properties that call it, or are part of it
 	r := newRecorder(t)
-	proof.ForAll(r, func(x uint16) bool { return bits.Len16(x) <= 16 })
-	proof.ForAll(r, func(s string) bool {
-		proof.Given(len(s) <= 4)
+	provably.ForAll(r, func(x uint16) bool { return bits.Len16(x) <= 16 })
+	provably.ForAll(r, func(s string) bool {
+		provably.Given(len(s) <= 4)
 		return strings.HasPrefix("go"+s, "go") && strings.TrimPrefix("go"+s, "go") == s
 	})
-	proof.ForAll(r, func(xs []int, x int) bool {
-		proof.Given(len(xs) <= 4)
+	provably.ForAll(r, func(xs []int, x int) bool {
+		provably.Given(len(xs) <= 4)
 		i := slices.Index(xs, x)
 		return slices.Contains(xs, x) == (i >= 0) && (i < 0 || xs[i] == x)
 	})
-	proof.ForAll(r, utf8.ValidRune)
+	provably.ForAll(r, utf8.ValidRune)
 
 	assert.Equal(t, []string{"counterexample: r = -1"}, r.errors)
 	assert.Len(t, r.logs, 3)
@@ -999,12 +999,12 @@ func TestFollowsCallsIntoTheStandardLibrary(t *testing.T) {
 func TestFollowsCallsIntoOtherPackagesOfTheModule(t *testing.T) {
 	// given properties that call functions and methods of other packages
 	r := newRecorder(t)
-	proof.ForAll(r, func(x, lo, hi int) bool {
-		proof.Given(clamp.ValidRange(lo, hi))
+	provably.ForAll(r, func(x, lo, hi int) bool {
+		provably.Given(clamp.ValidRange(lo, hi))
 		y := clamp.Clamp(x, lo, hi)
 		return lo <= y && y <= hi
 	})
-	proof.ForAll(r, func(a bank.Account) bool { return !a.Valid() || !a.CanPay(-1) })
+	provably.ForAll(r, func(a bank.Account) bool { return !a.Valid() || !a.CanPay(-1) })
 
 	assert.Empty(t, r.errors)
 	assert.Equal(t, []string{"proved for all inputs", "proved for all inputs"}, r.logs)
@@ -1012,9 +1012,9 @@ func TestFollowsCallsIntoOtherPackagesOfTheModule(t *testing.T) {
 
 func TestPlacesInOtherPackagesAreShownByTheShorterPath(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(total int) bool { return split.Share(total, 0) == 0 })
+	provably.ForAll(r, func(total int) bool { return split.Share(total, 0) == 0 })
 	if assert.Len(t, r.errors, 1) {
-		assert.Regexp(t, `^panics with total = 0: integer divide by zero at \.\./examples/split/split\.go:\d+:\d+$`, r.errors[0])
+		assert.Regexp(t, `^panics with total = 0: integer divide by zero at examples/split/split\.go:\d+:\d+$`, r.errors[0])
 	}
 }
 
@@ -1031,15 +1031,15 @@ func withdraw(balance, amount int) (int, error) {
 func TestProvesFunctionsThatReturnErrors(t *testing.T) {
 	// given a function that refuses some amounts with an error
 	r := newRecorder(t)
-	proof.ForAll(r, func(balance, amount int) bool {
+	provably.ForAll(r, func(balance, amount int) bool {
 		left, err := withdraw(balance, amount)
 		return err != nil || left >= 0 && left < balance
 	})
-	proof.ForAll(r, func(balance, amount int) bool {
+	provably.ForAll(r, func(balance, amount int) bool {
 		left, err := withdraw(balance, amount)
 		return err == nil || left == balance
 	})
-	proof.ForAll(r, func(balance, amount int) bool {
+	provably.ForAll(r, func(balance, amount int) bool {
 		_, err := withdraw(balance, amount)
 		return err == nil
 	})
@@ -1063,11 +1063,11 @@ func spend(balance, amount int) (int, error) {
 func TestProvesWhichErrorAFunctionReturns(t *testing.T) {
 	// given a function that wraps a shared error
 	r := newRecorder(t)
-	proof.ForAll(r, func(balance, amount int) bool {
+	provably.ForAll(r, func(balance, amount int) bool {
 		_, err := spend(balance, amount)
 		return errors.Is(err, errTooMuch) == (amount > 0 && amount > balance)
 	})
-	proof.ForAll(r, func(balance, amount int) bool {
+	provably.ForAll(r, func(balance, amount int) bool {
 		_, err := spend(balance, amount)
 		return err == nil || errors.Is(err, errTooMuch)
 	})
@@ -1085,7 +1085,7 @@ func readByte(left int) error {
 
 func TestProvesFunctionsThatReturnTheLibrarysErrors(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(left int) bool {
+	provably.ForAll(r, func(left int) bool {
 		return (readByte(left) == io.EOF) == (left == 0)
 	})
 
@@ -1099,7 +1099,7 @@ func replaceShortBuffer() { io.ErrShortBuffer = nil }
 func TestCannotProveWithAnErrorThatAnotherPackageMayChange(t *testing.T) {
 	_ = replaceShortBuffer
 	r := newRecorder(t)
-	proof.ForAll(r, func(x int) bool { return io.ErrShortBuffer != nil })
+	provably.ForAll(r, func(x int) bool { return io.ErrShortBuffer != nil })
 
 	assert.Empty(t, r.logs)
 	require.Len(t, r.errors, 1)

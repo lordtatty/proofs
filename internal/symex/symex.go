@@ -21,7 +21,7 @@
 //
 // Besides the result, symex records when the code would panic (dividing by
 // zero, a negative shift, an explicit panic call), the conditions given to
-// proof.Given, and, for loops, when the code would need more iterations
+// provably.Given, and, for loops, when the code would need more iterations
 // than it was allowed to unroll.
 //
 // Code outside the supported subset is reported as an *UnsupportedError
@@ -38,9 +38,9 @@ import (
 
 	"golang.org/x/tools/go/ssa"
 
-	"github.com/lordtatty/go-proof/internal/sat"
-	"github.com/lordtatty/go-proof/internal/solve"
-	"github.com/lordtatty/go-proof/internal/term"
+	"github.com/lordtatty/provably/internal/sat"
+	"github.com/lordtatty/provably/internal/solve"
+	"github.com/lordtatty/provably/internal/term"
 )
 
 // DefaultMaxIterations is how many times each loop is unrolled unless
@@ -76,7 +76,7 @@ type Translation struct {
 	// meaningless for inputs where the function panics or a loop runs too
 	// long.
 	Result *term.Term
-	// Assumptions holds when every proof.Given the code reached was
+	// Assumptions holds when every provably.Given the code reached was
 	// given true. Inputs that break an assumption are not counted.
 	Assumptions *term.Term
 	// Panics lists every place the code can panic, each with the formula
@@ -129,15 +129,15 @@ type Site struct {
 }
 
 const (
-	longInputRemedy      = "say how long to cover with proof.MaxLength, or limit the length with proof.Given"
-	moreIterationsRemedy = "limit the inputs with proof.Given, or raise the limit with proof.MaxIterations"
-	maxLengthRemedy      = "limit the length with proof.Given, or raise the limit with proof.MaxLength"
+	longInputRemedy      = "say how long to cover with provably.MaxLength, or limit the length with provably.Given"
+	moreIterationsRemedy = "limit the inputs with provably.Given, or raise the limit with provably.MaxIterations"
+	maxLengthRemedy      = "limit the length with provably.Given, or raise the limit with provably.MaxLength"
 )
 
-// The proof.Given function, recognised by name so this package needn't
-// import package proof.
+// The provably.Given function, recognised by name so this package needn't
+// import package provably.
 const (
-	assumePkg  = "github.com/lordtatty/go-proof/proof"
+	assumePkg  = "github.com/lordtatty/provably"
 	assumeName = "Given"
 )
 
@@ -236,7 +236,7 @@ type translator struct {
 	vars    []*term.Term                  // unknowns that aren't part of the input
 	shared  map[*ssa.Global]*interfaceVal // see sharedError
 	defers  int                           // how many functions in stack use defer
-	covered *term.Term                    // which inputs a proof has to cover, before any proof.Given
+	covered *term.Term                    // which inputs a proof has to cover, before any provably.Given
 }
 
 // giveUpIfLate unwinds, for returnGivingUp, if the deadline has passed.
@@ -689,7 +689,7 @@ func (ex *exec) panicValue(n *node, in *ssa.Panic) *interfaceVal {
 
 // arrivesAt is when the code gets as far as the current instruction in n
 // without having panicked or gone past a limit. Values computed after
-// either are made up, so a proof.Given must not rule inputs out by them.
+// either are made up, so a provably.Given must not rule inputs out by them.
 func (ex *exec) arrivesAt(n *node) *term.Term { return ex.unlessStopped(n.reach) }
 
 // unlessStopped is when cond holds and no panic or limit so far has.
@@ -844,7 +844,7 @@ func (ex *exec) followed(n *node, in ssa.CallInstruction, callee value, args []v
 	return ex.calledValue(n, in, callee.(*funcVal), args)
 }
 
-// applied handles a call to c, as part of in: one to proof.Given adds its
+// applied handles a call to c, as part of in: one to provably.Given adds its
 // condition to the assumptions, and any other is followed.
 func (ex *exec) applied(n *node, in ssa.CallInstruction, c closure, args []value) value {
 	callee := c.fn

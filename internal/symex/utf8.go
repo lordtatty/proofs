@@ -3,7 +3,7 @@ package symex
 import (
 	"golang.org/x/tools/go/ssa"
 
-	"github.com/lordtatty/go-proof/internal/term"
+	"github.com/lordtatty/provably/internal/term"
 )
 
 // iterator is where a range loop over a string has got to.

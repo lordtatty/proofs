@@ -5,8 +5,8 @@ package digits_test
 import (
 	"testing"
 
-	"github.com/lordtatty/go-proof/examples/digits"
-	"github.com/lordtatty/go-proof/proof"
+	"github.com/lordtatty/provably"
+	"github.com/lordtatty/provably/examples/digits"
 )
 
 // Here loops are only unrolled 3 times, but a four-digit n goes round 4
@@ -15,9 +15,9 @@ import (
 //
 //	go test -tags demo ./examples/digits
 func TestFourDigitNumbersWithTooFewIterations(t *testing.T) {
-	proof.ForAll(t, func(n int) bool {
-		proof.Given(n >= 0 && n <= 9999)
+	provably.ForAll(t, func(n int) bool {
+		provably.Given(n >= 0 && n <= 9999)
 
 		return digits.SumDigits(n) <= 36
-	}, proof.MaxIterations(3))
+	}, provably.MaxIterations(3))
 }

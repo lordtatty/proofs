@@ -4,8 +4,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/lordtatty/go-proof/examples/abs"
-	"github.com/lordtatty/go-proof/proof"
+	"github.com/lordtatty/provably"
+	"github.com/lordtatty/provably/examples/abs"
 )
 
 // A normal unit test. It passes, and so would a thousand more like it.
@@ -18,7 +18,7 @@ func TestAbsExamples(t *testing.T) {
 }
 
 func TestAbsIsTheSameForXAndMinusX(t *testing.T) {
-	proof.ForAll(t, func(x int) bool {
+	provably.ForAll(t, func(x int) bool {
 		return abs.Abs(x) == abs.Abs(-x)
 	})
 }
@@ -26,8 +26,8 @@ func TestAbsIsTheSameForXAndMinusX(t *testing.T) {
 // math.MinInt is left out openly. See abs_demo_test.go for what happens
 // without that.
 func TestAbsIsNeverNegativeExceptForMinInt(t *testing.T) {
-	proof.ForAll(t, func(x int) bool {
-		proof.Given(x != math.MinInt)
+	provably.ForAll(t, func(x int) bool {
+		provably.Given(x != math.MinInt)
 
 		return abs.Abs(x) >= 0
 	})

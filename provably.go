@@ -1,10 +1,10 @@
-// Package proof proves properties of Go code from ordinary tests.
+// Package provably proves properties of Go code from ordinary tests.
 //
 // A property is a plain Go function that returns true when things are
 // right:
 //
 //	func TestAbsNeverNegative(t *testing.T) {
-//		proof.ForAll(t, func(x int) bool {
+//		provably.ForAll(t, func(x int) bool {
 //			return Abs(x) >= 0
 //		})
 //	}
@@ -24,9 +24,9 @@
 // It reads best with the validation your code already has:
 //
 //	func TestTotalIsPositiveForValidOrders(t *testing.T) {
-//		proof.ForAll(t, func(qty, unitPrice int) bool {
-//			proof.Given(pricing.ValidQty(qty))
-//			proof.Given(pricing.ValidPrice(unitPrice))
+//		provably.ForAll(t, func(qty, unitPrice int) bool {
+//			provably.Given(pricing.ValidQty(qty))
+//			provably.Given(pricing.ValidPrice(unitPrice))
 //
 //			return pricing.Total(qty, unitPrice) > 0
 //		})
@@ -44,7 +44,7 @@
 // these, in any package.
 // Anything else (floats, channels, goroutines, ...) fails the test with "cannot
 // prove" and the reason, rather than passing without a proof.
-package proof
+package provably
 
 import (
 	"errors"
@@ -55,10 +55,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lordtatty/go-proof/internal/locate"
-	"github.com/lordtatty/go-proof/internal/solve"
-	"github.com/lordtatty/go-proof/internal/symex"
-	"github.com/lordtatty/go-proof/internal/verdict"
+	"github.com/lordtatty/provably/internal/locate"
+	"github.com/lordtatty/provably/internal/solve"
+	"github.com/lordtatty/provably/internal/symex"
+	"github.com/lordtatty/provably/internal/verdict"
 )
 
 // ForAll proves that prop returns true for every possible input.
@@ -89,12 +89,12 @@ func ForAll(t testing.TB, prop any, opts ...Option) {
 
 	fv := reflect.ValueOf(prop)
 	if err := checkSignature(fv); err != nil {
-		t.Fatalf("proof.ForAll: %v", err)
+		t.Fatalf("provably.ForAll: %v", err)
 		return
 	}
 	_, file, line, ok := runtime.Caller(1)
 	if !ok {
-		t.Fatalf("proof.ForAll: cannot find the calling test")
+		t.Fatalf("provably.ForAll: cannot find the calling test")
 		return
 	}
 	report(t, file, verdictOn(fv, configured(opts), func(f *locate.Finder) (translator, error) {
@@ -127,7 +127,7 @@ func verdictOn(prop reflect.Value, cfg config, find func(*locate.Finder) (transl
 		return verdict.Verdict{
 			Outcome: verdict.CannotProve,
 			Reason:  fmt.Sprintf("gave up after %v s", cfg.timeout.Seconds()),
-			Remedy:  "limit the inputs with proof.Given, or allow more time with proof.Timeout",
+			Remedy:  "limit the inputs with provably.Given, or allow more time with provably.Timeout",
 		}
 	case errors.As(err, &unsupported):
 		return verdict.Verdict{Outcome: verdict.CannotProve, Pos: unsupported.Pos, Reason: "unsupported: " + unsupported.What}

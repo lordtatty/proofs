@@ -6,7 +6,7 @@ import (
 
 	"golang.org/x/tools/go/ssa"
 
-	"github.com/lordtatty/go-proof/internal/term"
+	"github.com/lordtatty/provably/internal/term"
 )
 
 // mapVal is what a map holds. The map itself is a pointer to it, as copies of

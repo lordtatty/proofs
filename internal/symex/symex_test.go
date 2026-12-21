@@ -16,9 +16,9 @@ import (
 	"golang.org/x/tools/go/ssa"
 	"golang.org/x/tools/go/ssa/ssautil"
 
-	"github.com/lordtatty/go-proof/internal/solve"
-	"github.com/lordtatty/go-proof/internal/symex"
-	"github.com/lordtatty/go-proof/internal/term"
+	"github.com/lordtatty/provably/internal/solve"
+	"github.com/lordtatty/provably/internal/symex"
+	"github.com/lordtatty/provably/internal/term"
 )
 
 // build type-checks Go source for a package named p and returns it in SSA form.

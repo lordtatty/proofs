@@ -3,12 +3,12 @@ package bank_test
 import (
 	"testing"
 
-	"github.com/lordtatty/go-proof/examples/bank"
-	"github.com/lordtatty/go-proof/proof"
+	"github.com/lordtatty/provably"
+	"github.com/lordtatty/provably/examples/bank"
 )
 
 func TestTransferNeverCreatesOrLosesMoney(t *testing.T) {
-	proof.ForAll(t, func(from, to bank.Account, amount int) bool {
+	provably.ForAll(t, func(from, to bank.Account, amount int) bool {
 		before := from.Balance + to.Balance
 		bank.Transfer(&from, &to, amount)
 
@@ -17,8 +17,8 @@ func TestTransferNeverCreatesOrLosesMoney(t *testing.T) {
 }
 
 func TestTransferNeverBreaksTheOverdraftLimit(t *testing.T) {
-	proof.ForAll(t, func(from, to bank.Account, amount int) bool {
-		proof.Given(from.Valid())
+	provably.ForAll(t, func(from, to bank.Account, amount int) bool {
+		provably.Given(from.Valid())
 		bank.Transfer(&from, &to, amount)
 
 		return from.Balance >= -from.Overdraft
@@ -26,7 +26,7 @@ func TestTransferNeverBreaksTheOverdraftLimit(t *testing.T) {
 }
 
 func TestRefusedTransferChangesNothing(t *testing.T) {
-	proof.ForAll(t, func(from, to bank.Account, amount int) bool {
+	provably.ForAll(t, func(from, to bank.Account, amount int) bool {
 		fromBefore, toBefore := from, to
 		moved := bank.Transfer(&from, &to, amount)
 
@@ -35,7 +35,7 @@ func TestRefusedTransferChangesNothing(t *testing.T) {
 }
 
 func TestPayerCanPayWheneverThereIsOne(t *testing.T) {
-	proof.ForAll(t, func(main, savings bank.Account, amount int) bool {
+	provably.ForAll(t, func(main, savings bank.Account, amount int) bool {
 		payer := bank.Payer(&main, &savings, amount)
 
 		return payer == nil || payer.CanPay(amount)

@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/tools/go/ssa"
 
-	"github.com/lordtatty/go-proof/internal/locate"
+	"github.com/lordtatty/provably/internal/locate"
 )
 
 // at returns the line of testdata/calls/calls_test.go that ends with the
@@ -96,7 +96,7 @@ func TestPlaceWithNoCallIsAnError(t *testing.T) {
 
 	_, err := f.Property(file, 1)
 
-	assert.EqualError(t, err, "locate: no call to proof.ForAll found at "+file+":1")
+	assert.EqualError(t, err, "locate: no call to provably.ForAll found at "+file+":1")
 }
 
 func TestSourceThatDoesNotCompileIsAnError(t *testing.T) {
@@ -117,7 +117,7 @@ func TestTwoCallsOnOneLineAreAnError(t *testing.T) {
 	_, err := f.Property(file, line)
 
 	// then neither is picked, as the other might wrongly pass
-	assert.EqualError(t, err, fmt.Sprintf("%s:%d: more than one call to proof.ForAll on this line; put each on its own line", file, line))
+	assert.EqualError(t, err, fmt.Sprintf("%s:%d: more than one call to provably.ForAll on this line; put each on its own line", file, line))
 }
 
 func TestLoadsTheCodeOfOtherPackagesInTheModule(t *testing.T) {

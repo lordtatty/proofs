@@ -1,11 +1,11 @@
-package proof_test
+package provably_test
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/lordtatty/go-proof/proof"
+	"github.com/lordtatty/provably"
 )
 
 func isEven(x int) bool     { return x%2 == 0 }
@@ -14,14 +14,14 @@ func isOdd(x int) bool      { return x%2 == 1 } // wrong for negative numbers
 
 func TestTwoFunctionsThatAlwaysAgreeAreTheSame(t *testing.T) {
 	r := newRecorder(t)
-	proof.Same(r, isEven, isEvenFast)
+	provably.Same(r, isEven, isEvenFast)
 	assert.Equal(t, []string{"proved for all inputs"}, r.logs)
 	assert.Empty(t, r.errors)
 }
 
 func TestFunctionsThatDisagreeAreShownAnInputWhereTheyDo(t *testing.T) {
 	r := newRecorder(t)
-	proof.Same(r, func(x int) bool { return !isEven(x) }, isOdd)
+	provably.Same(r, func(x int) bool { return !isEven(x) }, isOdd)
 	assert.Equal(t, []string{"counterexample: x = -1"}, r.errors)
 	assert.Empty(t, r.logs)
 }
@@ -31,7 +31,7 @@ func difference(a, b int) int { return a - b }
 
 func TestUnnamedParametersAreDifferentInputs(t *testing.T) {
 	r := newRecorder(t)
-	proof.Same(r, zero, difference)
+	provably.Same(r, zero, difference)
 	assert.Empty(t, r.logs)
 	assert.Equal(t, []string{"counterexample: input 1 = 0, input 2 = -1"}, r.errors)
 }
@@ -62,8 +62,8 @@ func TestNeitherFunctionSeesWhatTheOtherChanges(t *testing.T) {
 	r := newRecorder(t)
 
 	// when it is compared with itself, and with one that agrees only after the change
-	proof.Same(r, firstThenClear, firstThenClear, proof.MaxLength(2))
-	proof.Same(r, clearAll, firstOf, proof.MaxLength(2))
+	provably.Same(r, firstThenClear, firstThenClear, provably.MaxLength(2))
+	provably.Same(r, clearAll, firstOf, provably.MaxLength(2))
 
 	// then the second function gets the original input
 	assert.Equal(t, []string{"proved for all inputs up to length 2"}, r.logs)
@@ -75,18 +75,18 @@ func TestSameNeedsTwoFunctionsItCanCompare(t *testing.T) {
 		f, g any
 		want string
 	}{
-		"not a function":    {isEven, 3, "proof.Same: needs two functions, got func(int) bool and int"},
-		"nil":               {nil, isEven, "proof.Same: needs two functions, got <nil> and func(int) bool"},
-		"different types":   {isEven, zero, "proof.Same: needs functions of the same type, got func(int) bool and func(int, int) int"},
-		"no result":         {func(int) {}, func(int) {}, "proof.Same: needs functions that return something, got func(int)"},
-		"slice result":      {func(int) []int { return nil }, func(int) []int { return nil }, "proof.Same: can't compare results of type []int; use ForAll and compare them there"},
-		"error result":      {func(int) error { return nil }, func(int) error { return nil }, "proof.Same: can't compare results of type error; use ForAll and compare them there"},
-		"unsupported input": {func(float64) int { return 0 }, func(float64) int { return 0 }, "proof.Same: parameter 1 is float64; only integers, bools, strings, and structs, arrays, slices and maps of them are supported"},
+		"not a function":    {isEven, 3, "provably.Same: needs two functions, got func(int) bool and int"},
+		"nil":               {nil, isEven, "provably.Same: needs two functions, got <nil> and func(int) bool"},
+		"different types":   {isEven, zero, "provably.Same: needs functions of the same type, got func(int) bool and func(int, int) int"},
+		"no result":         {func(int) {}, func(int) {}, "provably.Same: needs functions that return something, got func(int)"},
+		"slice result":      {func(int) []int { return nil }, func(int) []int { return nil }, "provably.Same: can't compare results of type []int; use ForAll and compare them there"},
+		"error result":      {func(int) error { return nil }, func(int) error { return nil }, "provably.Same: can't compare results of type error; use ForAll and compare them there"},
+		"unsupported input": {func(float64) int { return 0 }, func(float64) int { return 0 }, "provably.Same: parameter 1 is float64; only integers, bools, strings, and structs, arrays, slices and maps of them are supported"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			r := newRecorder(t)
-			proof.Same(r, c.f, c.g)
+			provably.Same(r, c.f, c.g)
 			assert.Equal(t, []string{c.want}, r.errors)
 			assert.True(t, r.fatal)
 		})
@@ -122,9 +122,9 @@ func parseLoosely(s string) (parsed, bool) {
 
 func TestEveryResultIsCompared(t *testing.T) {
 	r := newRecorder(t)
-	proof.Same(r, parse, parseAgain, proof.MaxLength(3))
-	proof.Same(r, parse, parseLoosely, proof.MaxLength(3))
-	proof.Same(r, parse, func(s string) (parsed, bool) { p, _ := parse(s); return p, len(s) == 2 }, proof.MaxLength(3))
+	provably.Same(r, parse, parseAgain, provably.MaxLength(3))
+	provably.Same(r, parse, parseLoosely, provably.MaxLength(3))
+	provably.Same(r, parse, func(s string) (parsed, bool) { p, _ := parse(s); return p, len(s) == 2 }, provably.MaxLength(3))
 	assert.Equal(t, []string{"proved for all inputs up to length 3"}, r.logs)
 	assert.Len(t, r.errors, 2)
 	assert.Contains(t, r.errors[0], `counterexample: s = "7m"`)
@@ -133,9 +133,9 @@ func TestEveryResultIsCompared(t *testing.T) {
 
 func TestAPanicInEitherFunctionIsReported(t *testing.T) {
 	r := newRecorder(t)
-	proof.Same(r, func(x int) int { return 6 / x }, func(x int) int { return 6 })
-	proof.Same(r, func(x int) int { return 6 }, func(x int) int { return 6 / x })
-	proof.Same(r, func(x int) int { return 6 / x }, func(x int) int { return 6 / x })
+	provably.Same(r, func(x int) int { return 6 / x }, func(x int) int { return 6 })
+	provably.Same(r, func(x int) int { return 6 }, func(x int) int { return 6 / x })
+	provably.Same(r, func(x int) int { return 6 / x }, func(x int) int { return 6 / x })
 	assert.Empty(t, r.logs)
 	assert.Len(t, r.errors, 3)
 	for _, e := range r.errors {
@@ -146,7 +146,7 @@ func TestAPanicInEitherFunctionIsReported(t *testing.T) {
 func TestSameCannotCompareWhatItCannotFollow(t *testing.T) {
 	// given two functions that differ only after 20 rounds of a loop
 	r := newRecorder(t)
-	proof.Same(r, func(n uint8) int { return int(n) }, func(n uint8) int {
+	provably.Same(r, func(n uint8) int { return int(n) }, func(n uint8) int {
 		total := 0
 		for range n {
 			total++

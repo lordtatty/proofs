@@ -5,8 +5,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/lordtatty/go-proof/internal/symex"
-	"github.com/lordtatty/go-proof/internal/term"
+	"github.com/lordtatty/provably/internal/symex"
+	"github.com/lordtatty/provably/internal/term"
 )
 
 func num(n int64) *term.Term { return term.Int(8, n) }

@@ -4,8 +4,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/lordtatty/go-proof/examples/bugs"
-	"github.com/lordtatty/go-proof/proof"
+	"github.com/lordtatty/provably"
+	"github.com/lordtatty/provably/examples/bugs"
 )
 
 func TestLastFewAreAtTheEnd(t *testing.T) {
@@ -14,38 +14,38 @@ func TestLastFewAreAtTheEnd(t *testing.T) {
 	}
 	proves(t, "panics with ",
 		func(t testing.TB) {
-			proof.ForAll(t, func(items []int, n uint) bool { return rule(bugs.LastFew, items, n) }, proof.MaxLength(5))
+			provably.ForAll(t, func(items []int, n uint) bool { return rule(bugs.LastFew, items, n) }, provably.MaxLength(5))
 		},
 		func(t testing.TB) {
-			proof.ForAll(t, func(items []int, n uint) bool { return rule(bugs.LastFewFixed, items, n) }, proof.MaxLength(5))
+			provably.ForAll(t, func(items []int, n uint) bool { return rule(bugs.LastFewFixed, items, n) }, provably.MaxLength(5))
 		})
 }
 
 func TestSumOfOneMoreItem(t *testing.T) {
 	rule := func(f func([]int8) int, items []int8, more int8) bool {
-		proof.Given(len(items) < 5)
+		provably.Given(len(items) < 5)
 		return f(append(items, more)) == f(items)+int(more)
 	}
 	proves(t, "panics with ",
 		func(t testing.TB) {
-			proof.ForAll(t, func(items []int8, more int8) bool { return rule(bugs.Sum, items, more) })
+			provably.ForAll(t, func(items []int8, more int8) bool { return rule(bugs.Sum, items, more) })
 		},
 		func(t testing.TB) {
-			proof.ForAll(t, func(items []int8, more int8) bool { return rule(bugs.SumFixed, items, more) })
+			provably.ForAll(t, func(items []int8, more int8) bool { return rule(bugs.SumFixed, items, more) })
 		})
 }
 
 func TestFindsWhateverIsThere(t *testing.T) {
 	rule := func(f func([]int, int) int, sorted []int, want int) bool {
-		proof.Given(slices.IsSorted(sorted))
+		provably.Given(slices.IsSorted(sorted))
 		return (f(sorted, want) >= 0) == slices.Contains(sorted, want)
 	}
 	proves(t, "counterexample: ",
 		func(t testing.TB) {
-			proof.ForAll(t, func(sorted []int, want int) bool { return rule(bugs.Find, sorted, want) }, proof.MaxLength(4))
+			provably.ForAll(t, func(sorted []int, want int) bool { return rule(bugs.Find, sorted, want) }, provably.MaxLength(4))
 		},
 		func(t testing.TB) {
-			proof.ForAll(t, func(sorted []int, want int) bool { return rule(bugs.FindFixed, sorted, want) }, proof.MaxLength(4))
+			provably.ForAll(t, func(sorted []int, want int) bool { return rule(bugs.FindFixed, sorted, want) }, provably.MaxLength(4))
 		})
 }
 
@@ -56,10 +56,10 @@ func TestEachResultKeepsItsOwnItem(t *testing.T) {
 	}
 	proves(t, "spare capacity",
 		func(t testing.TB) {
-			proof.ForAll(t, func(base []int, a, b int) bool { return rule(bugs.WithEach, base, a, b) }, proof.MaxLength(4))
+			provably.ForAll(t, func(base []int, a, b int) bool { return rule(bugs.WithEach, base, a, b) }, provably.MaxLength(4))
 		},
 		func(t testing.TB) {
-			proof.ForAll(t, func(base []int, a, b int) bool { return rule(bugs.WithEachFixed, base, a, b) }, proof.MaxLength(4))
+			provably.ForAll(t, func(base []int, a, b int) bool { return rule(bugs.WithEachFixed, base, a, b) }, provably.MaxLength(4))
 		})
 }
 
@@ -69,10 +69,10 @@ func TestNothingUnwantedIsLeft(t *testing.T) {
 	}
 	proves(t, "counterexample: ",
 		func(t testing.TB) {
-			proof.ForAll(t, func(items []int, unwanted int) bool { return rule(bugs.Without, items, unwanted) }, proof.MaxLength(5))
+			provably.ForAll(t, func(items []int, unwanted int) bool { return rule(bugs.Without, items, unwanted) }, provably.MaxLength(5))
 		},
 		func(t testing.TB) {
-			proof.ForAll(t, func(items []int, unwanted int) bool { return rule(bugs.WithoutFixed, items, unwanted) }, proof.MaxLength(5))
+			provably.ForAll(t, func(items []int, unwanted int) bool { return rule(bugs.WithoutFixed, items, unwanted) }, provably.MaxLength(5))
 		})
 }
 
@@ -84,24 +84,24 @@ func TestInterestIsPaid(t *testing.T) {
 	}
 	proves(t, "counterexample: ",
 		func(t testing.TB) {
-			proof.ForAll(t, func(balance, interest int) bool { return rule(bugs.PayInterest, balance, interest) })
+			provably.ForAll(t, func(balance, interest int) bool { return rule(bugs.PayInterest, balance, interest) })
 		},
 		func(t testing.TB) {
-			proof.ForAll(t, func(balance, interest int) bool { return rule(bugs.PayInterestFixed, balance, interest) })
+			provably.ForAll(t, func(balance, interest int) bool { return rule(bugs.PayInterestFixed, balance, interest) })
 		})
 }
 
 func TestLargestIsOneOfTheItems(t *testing.T) {
 	rule := func(f func([]int) int, items []int) bool {
-		proof.Given(len(items) > 0)
+		provably.Given(len(items) > 0)
 		return slices.Contains(items, f(items))
 	}
 	proves(t, "counterexample: items = [-",
 		func(t testing.TB) {
-			proof.ForAll(t, func(items []int) bool { return rule(bugs.Largest, items) }, proof.MaxLength(5))
+			provably.ForAll(t, func(items []int) bool { return rule(bugs.Largest, items) }, provably.MaxLength(5))
 		},
 		func(t testing.TB) {
-			proof.ForAll(t, func(items []int) bool { return rule(bugs.LargestFixed, items) }, proof.MaxLength(5))
+			provably.ForAll(t, func(items []int) bool { return rule(bugs.LargestFixed, items) }, provably.MaxLength(5))
 		})
 }
 
@@ -111,10 +111,10 @@ func TestPairsHoldEveryItem(t *testing.T) {
 	}
 	proves(t, "counterexample: ",
 		func(t testing.TB) {
-			proof.ForAll(t, func(items []int) bool { return rule(bugs.Pairs, items) }, proof.MaxLength(5))
+			provably.ForAll(t, func(items []int) bool { return rule(bugs.Pairs, items) }, provably.MaxLength(5))
 		},
 		func(t testing.TB) {
-			proof.ForAll(t, func(items []int) bool { return rule(bugs.PairsFixed, items) }, proof.MaxLength(5))
+			provably.ForAll(t, func(items []int) bool { return rule(bugs.PairsFixed, items) }, provably.MaxLength(5))
 		})
 }
 
@@ -124,10 +124,10 @@ func TestDoublingKeepsTheLength(t *testing.T) {
 	}
 	proves(t, "counterexample: ",
 		func(t testing.TB) {
-			proof.ForAll(t, func(items []int) bool { return rule(bugs.Doubled, items) }, proof.MaxLength(5))
+			provably.ForAll(t, func(items []int) bool { return rule(bugs.Doubled, items) }, provably.MaxLength(5))
 		},
 		func(t testing.TB) {
-			proof.ForAll(t, func(items []int) bool { return rule(bugs.DoubledFixed, items) }, proof.MaxLength(5))
+			provably.ForAll(t, func(items []int) bool { return rule(bugs.DoubledFixed, items) }, provably.MaxLength(5))
 		})
 }
 
@@ -139,9 +139,9 @@ func TestOnlyTheTeamChangesItsMembers(t *testing.T) {
 	}
 	proves(t, "counterexample: ",
 		func(t testing.TB) {
-			proof.ForAll(t, func(name, other string) bool { return rule((*bugs.Team).Members, name, other) }, proof.MaxLength(3))
+			provably.ForAll(t, func(name, other string) bool { return rule((*bugs.Team).Members, name, other) }, provably.MaxLength(3))
 		},
 		func(t testing.TB) {
-			proof.ForAll(t, func(name, other string) bool { return rule((*bugs.Team).MembersFixed, name, other) }, proof.MaxLength(3))
+			provably.ForAll(t, func(name, other string) bool { return rule((*bugs.Team).MembersFixed, name, other) }, provably.MaxLength(3))
 		})
 }

@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/lordtatty/go-proof/internal/sat"
+	"github.com/lordtatty/provably/internal/sat"
 )
 
 func newVars(s *sat.Solver, n int) []sat.Var {

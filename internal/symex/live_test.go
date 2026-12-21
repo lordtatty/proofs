@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/lordtatty/go-proof/internal/symex"
+	"github.com/lordtatty/provably/internal/symex"
 )
 
 const liveSrc = `package p

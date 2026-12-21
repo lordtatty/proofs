@@ -5,12 +5,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/lordtatty/go-proof/internal/prooftest"
-	"github.com/lordtatty/go-proof/internal/sat"
-	"github.com/lordtatty/go-proof/proof"
+	"github.com/lordtatty/provably"
+	"github.com/lordtatty/provably/internal/prooftest"
+	"github.com/lordtatty/provably/internal/sat"
 )
 
-// go-proof relies on the code proved here, so a bug in it could hide itself.
+// Provably relies on the code proved here, so a bug in it could hide itself.
 // These add to the ordinary tests, and don't replace any. Each proof has a
 // twin with a mistake in it, which must be found.
 
@@ -18,22 +18,22 @@ import (
 func validVar(v sat.Var) bool { return v >= 0 && v < 1<<62 }
 
 func TestProofLiteralsKeepTheirVariableAndSign(t *testing.T) {
-	proof.ForAll(t, func(v sat.Var) bool {
-		proof.Given(validVar(v))
+	provably.ForAll(t, func(v sat.Var) bool {
+		provably.Given(validVar(v))
 		return v.Pos().Var() == v && !v.Pos().IsNeg() &&
 			v.Neg().Var() == v && v.Neg().IsNeg()
 	})
 }
 
 func TestProofNotSwapsTheSignAndNothingElse(t *testing.T) {
-	proof.ForAll(t, func(l sat.Lit) bool {
+	provably.ForAll(t, func(l sat.Lit) bool {
 		return l.Not().Var() == l.Var() && l.Not().IsNeg() != l.IsNeg() && l.Not().Not() == l
 	})
 }
 
 func TestBrokenTwinLiteralsOfVariablesThatAreTooLarge(t *testing.T) {
 	failures := prooftest.FailuresOf(t, func(t testing.TB) {
-		proof.ForAll(t, func(v sat.Var) bool { return v.Pos().Var() == v })
+		provably.ForAll(t, func(v sat.Var) bool { return v.Pos().Var() == v })
 	})
 	assert.Equal(t, []string{"counterexample: v = 4611686018427387904"}, failures)
 }
@@ -42,8 +42,8 @@ func brokenNot(l sat.Lit) sat.Lit { return l + 1 } // wrong for negative literal
 
 func TestBrokenTwinNotThatAddsOne(t *testing.T) {
 	failures := prooftest.FailuresOf(t, func(t testing.TB) {
-		proof.ForAll(t, func(l sat.Lit) bool {
-			proof.Given(l >= 0)
+		provably.ForAll(t, func(l sat.Lit) bool {
+			provably.Given(l >= 0)
 			return brokenNot(l).Var() == l.Var()
 		})
 	})
@@ -56,12 +56,12 @@ func TestBrokenTwinNotThatAddsOne(t *testing.T) {
 
 func TestProofLubyFollowsItsDefinition(t *testing.T) {
 	t.Parallel()
-	proof.ForAll(t, func(k, i int) bool {
-		proof.Given(k >= 1 && k <= 4)
+	provably.ForAll(t, func(k, i int) bool {
+		provably.Given(k >= 1 && k <= 4)
 		size := 1<<k - 1
-		proof.Given(i >= 0 && i < size)
+		provably.Given(i >= 0 && i < size)
 		return sat.Luby(size-1) == 1<<(k-1) && sat.Luby(size+i) == sat.Luby(i)
-	}, proof.MaxIterations(5)) // any fewer and it says "cannot prove"
+	}, provably.MaxIterations(5)) // any fewer and it says "cannot prove"
 }
 
 func brokenLuby(i int) int {
@@ -81,12 +81,12 @@ func brokenLuby(i int) int {
 func TestBrokenTwinLubyThatNeverShrinks(t *testing.T) {
 	t.Parallel()
 	failures := prooftest.FailuresOf(t, func(t testing.TB) {
-		proof.ForAll(t, func(k, i int) bool {
-			proof.Given(k >= 1 && k <= 4)
+		provably.ForAll(t, func(k, i int) bool {
+			provably.Given(k >= 1 && k <= 4)
 			size := 1<<k - 1
-			proof.Given(i >= 0 && i < size)
+			provably.Given(i >= 0 && i < size)
 			return brokenLuby(size-1) == 1<<(k-1) && brokenLuby(size+i) == brokenLuby(i)
-		}, proof.MaxIterations(5))
+		}, provably.MaxIterations(5))
 	})
 	assert.Equal(t, []string{"counterexample: k = 1, i = 0"}, failures)
 }

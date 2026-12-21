@@ -1,4 +1,4 @@
-package proof_test
+package provably_test
 
 import (
 	"errors"
@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/lordtatty/go-proof/proof"
+	"github.com/lordtatty/provably"
 )
 
 type shape interface{ area() int8 }
@@ -36,31 +36,31 @@ func TestMistakesWithInterfacesAreFound(t *testing.T) {
 	}{
 		"method of nil": {
 			func(t testing.TB) {
-				proof.ForAll(t, func(x int8) bool { return x == 2 || shapeOf(x).area() == x })
+				provably.ForAll(t, func(x int8) bool { return x == 2 || shapeOf(x).area() == x })
 			},
 			`^panics with x = 1: nil pointer dereference at interface_test\.go:\d+:\d+$`,
 		},
 		"value method of a nil pointer": {
 			func(t testing.TB) {
-				proof.ForAll(t, func(x int8) bool { return x == 1 || shapeOf(x).area() == x })
+				provably.ForAll(t, func(x int8) bool { return x == 1 || shapeOf(x).area() == x })
 			},
 			`^panics with x = 2: nil pointer dereference`,
 		},
 		"wrong type": {
 			func(t testing.TB) {
-				proof.ForAll(t, func(x int8) bool { return x == 1 || shapeOf(x).(square) == square(x) })
+				provably.ForAll(t, func(x int8) bool { return x == 1 || shapeOf(x).(square) == square(x) })
 			},
 			`^panics with x = 2: the interface doesn't hold a .*square at interface_test\.go:\d+:\d+$`,
 		},
 		"wrong interface": {
 			func(t testing.TB) {
-				proof.ForAll(t, func(x int8) bool { return any(shapeOf(x)).(shape) != nil })
+				provably.ForAll(t, func(x int8) bool { return any(shapeOf(x)).(shape) != nil })
 			},
 			`^panics with x = 1: the interface doesn't hold a .*shape at interface_test\.go:\d+:\d+$`,
 		},
 		"nil target": {
 			func(t testing.TB) {
-				proof.ForAll(t, func(x int8) bool {
+				provably.ForAll(t, func(x int8) bool {
 					var err error
 					if x == 5 {
 						err = errors.New("five")
@@ -90,7 +90,7 @@ func (m *missing) Error() string { return "missing" }
 
 func TestErrorThatWrapsItselfCannotBeProved(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(x int) bool {
+	provably.ForAll(r, func(x int) bool {
 		loop := &wrapper{}
 		loop.inner = loop
 		return !errors.Is(loop, &wrapper{}) // never returns

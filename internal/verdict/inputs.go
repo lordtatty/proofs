@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/lordtatty/go-proof/internal/symex"
-	"github.com/lordtatty/go-proof/internal/term"
+	"github.com/lordtatty/provably/internal/symex"
+	"github.com/lordtatty/provably/internal/term"
 )
 
 // goArgs builds the arguments for prop that the solver chose.

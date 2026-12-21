@@ -5,8 +5,8 @@ package pricing_test
 import (
 	"testing"
 
-	"github.com/lordtatty/go-proof/examples/pricing"
-	"github.com/lordtatty/go-proof/proof"
+	"github.com/lordtatty/provably"
+	"github.com/lordtatty/provably/examples/pricing"
 )
 
 // Without the validation limits, a big enough order overflows and the
@@ -14,9 +14,9 @@ import (
 //
 //	go test -tags demo ./examples/pricing
 func TestTotalIsPositiveForAnyPositiveOrder(t *testing.T) {
-	proof.ForAll(t, func(qty, unitPrice int) bool {
-		proof.Given(qty > 0)
-		proof.Given(unitPrice > 0)
+	provably.ForAll(t, func(qty, unitPrice int) bool {
+		provably.Given(qty > 0)
+		provably.Given(unitPrice > 0)
 
 		return pricing.Total(qty, unitPrice) > 0
 	})

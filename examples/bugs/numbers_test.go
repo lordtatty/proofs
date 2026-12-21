@@ -4,22 +4,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lordtatty/go-proof/examples/bugs"
-	"github.com/lordtatty/go-proof/proof"
+	"github.com/lordtatty/provably"
+	"github.com/lordtatty/provably/examples/bugs"
 )
 
 func TestMidpointIsInBetween(t *testing.T) {
 	rule := func(f func(lo, hi int) int, lo, hi int) bool {
-		proof.Given(0 <= lo && lo <= hi)
+		provably.Given(0 <= lo && lo <= hi)
 		mid := f(lo, hi)
 		return lo <= mid && mid <= hi
 	}
 	proves(t, "counterexample: ",
 		func(t testing.TB) {
-			proof.ForAll(t, func(lo, hi int) bool { return rule(bugs.Midpoint, lo, hi) })
+			provably.ForAll(t, func(lo, hi int) bool { return rule(bugs.Midpoint, lo, hi) })
 		},
 		func(t testing.TB) {
-			proof.ForAll(t, func(lo, hi int) bool { return rule(bugs.MidpointFixed, lo, hi) })
+			provably.ForAll(t, func(lo, hi int) bool { return rule(bugs.MidpointFixed, lo, hi) })
 		})
 }
 
@@ -29,10 +29,10 @@ func TestCompareAgreesWithLessThan(t *testing.T) {
 	}
 	proves(t, "counterexample: ",
 		func(t testing.TB) {
-			proof.ForAll(t, func(a, b int) bool { return rule(bugs.Compare, a, b) })
+			provably.ForAll(t, func(a, b int) bool { return rule(bugs.Compare, a, b) })
 		},
 		func(t testing.TB) {
-			proof.ForAll(t, func(a, b int) bool { return rule(bugs.CompareFixed, a, b) })
+			provably.ForAll(t, func(a, b int) bool { return rule(bugs.CompareFixed, a, b) })
 		})
 }
 
@@ -42,10 +42,10 @@ func TestNextToEveryOddNumberIsAnEvenOne(t *testing.T) {
 	}
 	proves(t, "counterexample: n = -",
 		func(t testing.TB) {
-			proof.ForAll(t, func(n int) bool { return rule(bugs.IsOdd, n) })
+			provably.ForAll(t, func(n int) bool { return rule(bugs.IsOdd, n) })
 		},
 		func(t testing.TB) {
-			proof.ForAll(t, func(n int) bool { return rule(bugs.IsOddFixed, n) })
+			provably.ForAll(t, func(n int) bool { return rule(bugs.IsOddFixed, n) })
 		})
 }
 
@@ -56,25 +56,25 @@ func TestPortIsTheNumberGiven(t *testing.T) {
 	}
 	proves(t, "counterexample: n = ",
 		func(t testing.TB) {
-			proof.ForAll(t, func(n int) bool { return rule(bugs.Port, n) })
+			provably.ForAll(t, func(n int) bool { return rule(bugs.Port, n) })
 		},
 		func(t testing.TB) {
-			proof.ForAll(t, func(n int) bool { return rule(bugs.PortFixed, n) })
+			provably.ForAll(t, func(n int) bool { return rule(bugs.PortFixed, n) })
 		})
 }
 
 func TestPreviousIsOnTheRing(t *testing.T) {
 	rule := func(f func(i, n int) int, i, n int) bool {
-		proof.Given(0 <= i && i < n && n <= 1000)
+		provably.Given(0 <= i && i < n && n <= 1000)
 		previous := f(i, n)
 		return 0 <= previous && previous < n
 	}
 	proves(t, "counterexample: i = 0",
 		func(t testing.TB) {
-			proof.ForAll(t, func(i, n int) bool { return rule(bugs.Previous, i, n) })
+			provably.ForAll(t, func(i, n int) bool { return rule(bugs.Previous, i, n) })
 		},
 		func(t testing.TB) {
-			proof.ForAll(t, func(i, n int) bool { return rule(bugs.PreviousFixed, i, n) })
+			provably.ForAll(t, func(i, n int) bool { return rule(bugs.PreviousFixed, i, n) })
 		})
 }
 
@@ -84,53 +84,53 @@ func TestNoRoomOnceFull(t *testing.T) {
 	}
 	proves(t, "counterexample: ",
 		func(t testing.TB) {
-			proof.ForAll(t, func(capacity, used uint) bool { return rule(bugs.HasRoom, capacity, used) })
+			provably.ForAll(t, func(capacity, used uint) bool { return rule(bugs.HasRoom, capacity, used) })
 		},
 		func(t testing.TB) {
-			proof.ForAll(t, func(capacity, used uint) bool { return rule(bugs.HasRoomFixed, capacity, used) })
+			provably.ForAll(t, func(capacity, used uint) bool { return rule(bugs.HasRoomFixed, capacity, used) })
 		})
 }
 
 func TestHalfIsFiftyPercent(t *testing.T) {
 	rule := func(f func(part, whole int32) int64, half int32) bool {
-		proof.Given(0 < half && half <= 100)
+		provably.Given(0 < half && half <= 100)
 		return f(half, half*2) == 50
 	}
 	proves(t, "counterexample: ",
 		func(t testing.TB) {
-			proof.ForAll(t, func(half int32) bool { return rule(bugs.Percent, half) })
+			provably.ForAll(t, func(half int32) bool { return rule(bugs.Percent, half) })
 		},
 		func(t testing.TB) {
-			proof.ForAll(t, func(half int32) bool { return rule(bugs.PercentFixed, half) })
+			provably.ForAll(t, func(half int32) bool { return rule(bugs.PercentFixed, half) })
 		})
 }
 
 func TestPagesAreJustEnough(t *testing.T) {
 	rule := func(f func(items, perPage uint32) uint32, items, perPage uint32) bool {
-		proof.Given(items <= 1000 && 0 < perPage && perPage <= 100)
+		provably.Given(items <= 1000 && 0 < perPage && perPage <= 100)
 		room := uint64(f(items, perPage)) * uint64(perPage)
 		return room >= uint64(items) && room < uint64(items)+uint64(perPage)
 	}
 	proves(t, "counterexample: ",
 		func(t testing.TB) {
-			proof.ForAll(t, func(items, perPage uint32) bool { return rule(bugs.Pages, items, perPage) })
+			provably.ForAll(t, func(items, perPage uint32) bool { return rule(bugs.Pages, items, perPage) })
 		},
 		func(t testing.TB) {
-			proof.ForAll(t, func(items, perPage uint32) bool { return rule(bugs.PagesFixed, items, perPage) })
+			provably.ForAll(t, func(items, perPage uint32) bool { return rule(bugs.PagesFixed, items, perPage) })
 		})
 }
 
 func TestWaitNeverGetsShorter(t *testing.T) {
 	rule := func(f func(attempt uint8) time.Duration, attempt uint8) bool {
-		proof.Given(attempt < 255)
+		provably.Given(attempt < 255)
 		return f(attempt) > 0 && f(attempt) <= f(attempt+1)
 	}
 	proves(t, "counterexample: ",
 		func(t testing.TB) {
-			proof.ForAll(t, func(attempt uint8) bool { return rule(bugs.Backoff, attempt) })
+			provably.ForAll(t, func(attempt uint8) bool { return rule(bugs.Backoff, attempt) })
 		},
 		func(t testing.TB) {
-			proof.ForAll(t, func(attempt uint8) bool { return rule(bugs.BackoffFixed, attempt) })
+			provably.ForAll(t, func(attempt uint8) bool { return rule(bugs.BackoffFixed, attempt) })
 		})
 }
 
@@ -140,23 +140,23 @@ func TestSumToIsTheUsualFormula(t *testing.T) {
 	}
 	proves(t, "loop runs more than 257 times, for example with last = 255",
 		func(t testing.TB) {
-			proof.ForAll(t, func(last uint8) bool { return rule(bugs.SumTo, last) }, proof.MaxIterations(257))
+			provably.ForAll(t, func(last uint8) bool { return rule(bugs.SumTo, last) }, provably.MaxIterations(257))
 		},
 		func(t testing.TB) {
-			proof.ForAll(t, func(last uint8) bool { return rule(bugs.SumToFixed, last) }, proof.MaxIterations(257))
+			provably.ForAll(t, func(last uint8) bool { return rule(bugs.SumToFixed, last) }, provably.MaxIterations(257))
 		})
 }
 
 func TestLeapYearsRepeatEvery400Years(t *testing.T) {
 	rule := func(f func(year uint16) bool, year uint16) bool {
-		proof.Given(year < 400)
+		provably.Given(year < 400)
 		return f(year) == f(year+400) && f(2000)
 	}
 	proves(t, "counterexample: ",
 		func(t testing.TB) {
-			proof.ForAll(t, func(year uint16) bool { return rule(bugs.IsLeap, year) })
+			provably.ForAll(t, func(year uint16) bool { return rule(bugs.IsLeap, year) })
 		},
 		func(t testing.TB) {
-			proof.ForAll(t, func(year uint16) bool { return rule(bugs.IsLeapFixed, year) })
+			provably.ForAll(t, func(year uint16) bool { return rule(bugs.IsLeapFixed, year) })
 		})
 }

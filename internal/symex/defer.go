@@ -9,7 +9,7 @@ import (
 
 	"golang.org/x/tools/go/ssa"
 
-	"github.com/lordtatty/go-proof/internal/term"
+	"github.com/lordtatty/provably/internal/term"
 )
 
 // deferVal is the calls that a function has deferred so far, in order.

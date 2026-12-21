@@ -3,7 +3,7 @@ package symex
 import (
 	"slices"
 
-	"github.com/lordtatty/go-proof/internal/term"
+	"github.com/lordtatty/provably/internal/term"
 )
 
 // object is a variable in memory, identified by its address. It must not be

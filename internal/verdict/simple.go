@@ -3,8 +3,8 @@ package verdict
 import (
 	"reflect"
 
-	"github.com/lordtatty/go-proof/internal/symex"
-	"github.com/lordtatty/go-proof/internal/term"
+	"github.com/lordtatty/provably/internal/symex"
+	"github.com/lordtatty/provably/internal/term"
 )
 
 // simplicity collects what would make inputs simple to read.

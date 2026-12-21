@@ -3,7 +3,7 @@ package symex
 import (
 	"golang.org/x/tools/go/ssa"
 
-	"github.com/lordtatty/go-proof/internal/term"
+	"github.com/lordtatty/provably/internal/term"
 )
 
 // TranslateSame turns the claim that f and g return equal results for equal

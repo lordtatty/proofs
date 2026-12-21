@@ -1,4 +1,4 @@
-package proof_test
+package provably_test
 
 import (
 	"fmt"
@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/lordtatty/go-proof/proof"
+	"github.com/lordtatty/provably"
 )
 
 // safely runs f, and returns any panic as an error.
@@ -22,11 +22,11 @@ func safely(f func()) (err error) {
 
 func TestRecoveredPanicsAreNotReported(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(x int) bool {
+	provably.ForAll(r, func(x int) bool {
 		err := safely(func() { _ = 10 / x })
 		return (err != nil) == (x == 0)
 	})
-	proof.ForAll(r, func(x int) bool {
+	provably.ForAll(r, func(x int) bool {
 		return safely(func() { _ = 10 / x }) == nil
 	})
 	assert.Equal(t, []string{"proved for all inputs"}, r.logs)
@@ -35,11 +35,11 @@ func TestRecoveredPanicsAreNotReported(t *testing.T) {
 
 func TestPanicsThatAreNotRecoveredAreReported(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(x int) bool {
+	provably.ForAll(r, func(x int) bool {
 		defer func() { x++ }()
 		return 10/x < 11
 	})
-	proof.ForAll(r, func(x int) bool {
+	provably.ForAll(r, func(x int) bool {
 		defer func() {
 			if recover() != nil {
 				panic("worse")
@@ -56,7 +56,7 @@ func TestPanicsThatAreNotRecoveredAreReported(t *testing.T) {
 
 func TestLimitsInDeferredCallsAfterAPanicCount(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(x int) (ok bool) {
+	provably.ForAll(r, func(x int) (ok bool) {
 		defer func() {
 			_ = recover()
 			n := 0
@@ -75,7 +75,7 @@ func TestLimitsInDeferredCallsAfterAPanicCount(t *testing.T) {
 
 func TestSliceUsedOnlyAfterAPanicMayStillShareMemory(t *testing.T) {
 	r := newRecorder(t)
-	proof.ForAll(r, func(a, b int8) (ok bool) {
+	provably.ForAll(r, func(a, b int8) (ok bool) {
 		base := append([]int8{a, a}, b)
 		first := append(base, 1)
 		defer func() {

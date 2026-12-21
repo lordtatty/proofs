@@ -1,5 +1,5 @@
 // Package clamp shows properties with several inputs, calls between
-// functions, and a validation function used with proof.Given.
+// functions, and a validation function used with provably.Given.
 package clamp
 
 // ValidRange reports whether lo..hi is a usable range.

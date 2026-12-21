@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/lordtatty/go-proof/internal/symex"
+	"github.com/lordtatty/provably/internal/symex"
 )
 
 // As in results_test.go, each function is written as source and as Go.
