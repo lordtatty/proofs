@@ -1,4 +1,4 @@
-package provably
+package prove
 
 import (
 	"fmt"
@@ -6,14 +6,14 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/lordtatty/provably/internal/locate"
-	"github.com/lordtatty/provably/internal/symex"
+	"github.com/lordtatty/proofs/internal/locate"
+	"github.com/lordtatty/proofs/internal/symex"
 )
 
 // Same proves that f and g return the same results for every possible input,
 // such as an old version of a function and its replacement:
 //
-//	provably.Same(t, total, totalFaster)
+//	prove.Same(t, total, totalFaster)
 //
 // f and g must be functions of the same type. They can take what a property
 // given to ForAll can, and must return integers, bools, strings, or structs
@@ -28,12 +28,12 @@ func Same(t testing.TB, f, g any, opts ...Option) {
 
 	fv, gv := reflect.ValueOf(f), reflect.ValueOf(g)
 	if err := whyNotComparable(fv, gv); err != nil {
-		t.Fatalf("provably.Same: %v", err)
+		t.Fatalf("prove.Same: %v", err)
 		return
 	}
 	_, file, line, ok := runtime.Caller(1)
 	if !ok {
-		t.Fatalf("provably.Same: cannot find the calling test")
+		t.Fatalf("prove.Same: cannot find the calling test")
 		return
 	}
 	report(t, file, verdictOn(agreement(fv, gv), configured(opts), func(finder *locate.Finder) (translator, error) {

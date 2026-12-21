@@ -8,9 +8,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/lordtatty/provably/internal/symex"
-	"github.com/lordtatty/provably/internal/term"
-	"github.com/lordtatty/provably/internal/verdict"
+	"github.com/lordtatty/proofs/internal/symex"
+	"github.com/lordtatty/proofs/internal/term"
+	"github.com/lordtatty/proofs/internal/verdict"
 )
 
 // These tests write each property twice: as Go, and as the formulas symex
@@ -186,7 +186,7 @@ func TestVerdictReadsAsAMessage(t *testing.T) {
 			Outcome: verdict.CannotProve, Pos: at(1), Reason: "slice is too long", Remedy: "limit it",
 		},
 		"cannot prove: no input is covered": {Outcome: verdict.CannotProve, Reason: "no input is covered"},
-		"provably: internal error: the solver claims x = 7 breaks the property, but running it does not": {
+		"prove: internal error: the solver claims x = 7 breaks the property, but running it does not": {
 			Outcome: verdict.InternalError, Inputs: "x = 7",
 		},
 	}

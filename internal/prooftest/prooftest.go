@@ -1,4 +1,4 @@
-// Package prooftest helps provably's own tests expect a proof to fail.
+// Package prooftest helps this module's own tests expect a proof to fail.
 package prooftest
 
 import (

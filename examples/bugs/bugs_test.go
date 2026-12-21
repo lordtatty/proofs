@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/lordtatty/provably/internal/prooftest"
+	"github.com/lordtatty/proofs/internal/prooftest"
 )
 
 // proves runs two proofs of the same rule, as subtests so that go test -v

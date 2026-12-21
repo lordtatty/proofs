@@ -1,4 +1,4 @@
-package provably_test
+package prove_test
 
 import (
 	"cmp"
@@ -10,21 +10,21 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/lordtatty/provably"
+	"github.com/lordtatty/proofs/prove"
 )
 
 type person struct{ Age, ID int8 }
 
 func TestShortListsAreSorted(t *testing.T) {
 	r := newRecorder(t)
-	provably.ForAll(r, func(people []person) bool {
+	prove.ForAll(r, func(people []person) bool {
 		slices.SortFunc(people, func(a, b person) int { return cmp.Compare(a.Age, b.Age) })
 		return slices.IsSortedFunc(people, func(a, b person) int { return cmp.Compare(a.Age, b.Age) })
-	}, provably.MaxLength(3))
-	provably.ForAll(r, func(people []person) bool {
+	}, prove.MaxLength(3))
+	prove.ForAll(r, func(people []person) bool {
 		slices.SortFunc(people, func(a, b person) int { return cmp.Compare(a.Age, b.Age) })
 		return len(people) < 2 || people[0].ID <= people[1].ID
-	}, provably.MaxLength(2))
+	}, prove.MaxLength(2))
 	assert.Equal(t, []string{"proved for all inputs up to length 3"}, r.logs)
 	assert.Equal(t, []string{"counterexample: people = [{Age:0 ID:0} {Age:0 ID:-1}]"}, r.errors)
 }
@@ -48,26 +48,26 @@ func isLongAfterAll(s string, n int) bool { return n == 0 || isLongAfterAll(s, n
 
 func TestInputsTooLongToFollowAreNotRuledOutByGiven(t *testing.T) {
 	r := newRecorder(t)
-	provably.ForAll(r, func(s string) bool {
-		provably.Given(s == "" || isLongAfter(s, 2))
+	prove.ForAll(r, func(s string) bool {
+		prove.Given(s == "" || isLongAfter(s, 2))
 		return s == "" // wrong for every other string that Given lets through
 	})
-	provably.ForAll(r, func(m map[int8]bool) bool {
+	prove.ForAll(r, func(m map[int8]bool) bool {
 		entries := 0
 		for range m {
 			entries++
 		}
-		provably.Given(len(m) == 0 || entries > 8)
+		prove.Given(len(m) == 0 || entries > 8)
 		return len(m) == 0
 	})
-	provably.ForAll(r, func(m map[int8]bool) bool {
+	prove.ForAll(r, func(m map[int8]bool) bool {
 		found := 0
 		for i := range int8(9) {
 			if m[i] {
 				found++
 			}
 		}
-		provably.Given(len(m) == 0 || found > 8)
+		prove.Given(len(m) == 0 || found > 8)
 		return len(m) == 0
 	})
 	assert.Empty(t, r.logs)
@@ -80,35 +80,35 @@ func TestInputsTooLongToFollowAreNotRuledOutByGiven(t *testing.T) {
 
 func TestCodeForLongerInputsThanAreCoveredTakesNoTime(t *testing.T) {
 	r := newRecorder(t)
-	provably.ForAll(r, func(s string) bool { // follows several loops that need at least 9 bytes
+	prove.ForAll(r, func(s string) bool { // follows several loops that need at least 9 bytes
 		return !utf8.ValidString(s) || s == "" || utf8.RuneStart(s[0])
-	}, provably.MaxLength(3), provably.Timeout(3*time.Second))
+	}, prove.MaxLength(3), prove.Timeout(3*time.Second))
 	assert.Equal(t, []string{"proved for all inputs up to length 3"}, r.logs)
 	assert.Empty(t, r.errors)
 }
 
 func TestRecursionIsFollowedAsDeepAsLoops(t *testing.T) {
 	r := newRecorder(t)
-	provably.ForAll(r, func(n uint8) bool {
-		provably.Given(n > 0 && n <= 15)
+	prove.ForAll(r, func(n uint8) bool {
+		prove.Given(n > 0 && n <= 15)
 		return fact(n) == int(n)*fact(n-1)
 	})
-	provably.ForAll(r, func(n uint8) bool { return fact(n) > 0 })
-	provably.ForAll(r, func(n uint8) bool {
-		provably.Given(n <= 20)
+	prove.ForAll(r, func(n uint8) bool { return fact(n) > 0 })
+	prove.ForAll(r, func(n uint8) bool {
+		prove.Given(n <= 20)
 		return fact(n) > 0
-	}, provably.MaxIterations(21))
-	provably.ForAll(r, func(n uint8) bool { return fact(n) != 120 })
+	}, prove.MaxIterations(21))
+	prove.ForAll(r, func(n uint8) bool { return fact(n) != 120 })
 	assert.Equal(t, []string{"proved for all inputs", "proved for all inputs"}, r.logs)
 	assert.Equal(t, "counterexample: n = 5", r.errors[len(r.errors)-1])
 	if assert.Len(t, r.errors, 2) {
-		assert.Regexp(t, `^cannot prove: func_test\.go:\d+:\d+: fact calls itself more than 16 deep, for example with n = \d+; limit the inputs with provably\.Given, or raise the limit with provably\.MaxIterations$`, r.errors[0])
+		assert.Regexp(t, `^cannot prove: func_test\.go:\d+:\d+: fact calls itself more than 16 deep, for example with n = \d+; limit the inputs with prove\.Given, or raise the limit with prove\.MaxIterations$`, r.errors[0])
 	}
 }
 
 func TestClonedMapIsItsOwn(t *testing.T) {
 	r := newRecorder(t)
-	provably.ForAll(r, func(m map[int8]int8) bool {
+	prove.ForAll(r, func(m map[int8]int8) bool {
 		c := maps.Clone(m)
 		if m == nil {
 			return c == nil
@@ -116,7 +116,7 @@ func TestClonedMapIsItsOwn(t *testing.T) {
 		same := maps.Equal(m, c)
 		c[1]++
 		return same && c[1] == m[1]+1
-	}, provably.MaxLength(2))
+	}, prove.MaxLength(2))
 	assert.Equal(t, []string{"proved for all inputs up to length 2"}, r.logs)
 	assert.Empty(t, r.errors)
 }
@@ -125,12 +125,12 @@ func TestPropertyUsesFixedVariablesAroundIt(t *testing.T) {
 	r := newRecorder(t)
 	limit := int8(10)
 	capped := func(x int8) int8 { return min(x, limit) }
-	provably.ForAll(r, func(x int8) bool { return capped(x) <= limit })
-	provably.ForAll(r, func(x int8) bool { return capped(x) < limit })
+	prove.ForAll(r, func(x int8) bool { return capped(x) <= limit })
+	prove.ForAll(r, func(x int8) bool { return capped(x) < limit })
 	t.Run("in a subtest", func(t *testing.T) {
 		offset := int8(1)
-		provably.ForAll(r, func(x int8) bool { return capped(x)-offset < limit })
-		provably.Same(r, func(x int8) int8 { return capped(x) }, func(x int8) int8 { return min(limit, x) })
+		prove.ForAll(r, func(x int8) bool { return capped(x)-offset < limit })
+		prove.Same(r, func(x int8) int8 { return capped(x) }, func(x int8) int8 { return min(limit, x) })
 	})
 	assert.Equal(t, []string{"proved for all inputs", "proved for all inputs"}, r.logs)
 	assert.Equal(t, []string{"counterexample: x = 10", "counterexample: x = -128"}, r.errors)
@@ -141,21 +141,21 @@ func TestPropertyUsingVariablesThatMayChangeIsNotProved(t *testing.T) {
 	var setSometimes int
 	computed := len(t.Name())
 	r := newRecorder(t)
-	provably.ForAll(r, func(x int) bool { return setTwice == 1 })
+	prove.ForAll(r, func(x int) bool { return setTwice == 1 })
 	setTwice = 2
 	func() { setInClosure = 2 }()
-	provably.ForAll(r, func(x int) bool { return setInClosure == 1 })
+	prove.ForAll(r, func(x int) bool { return setInClosure == 1 })
 	p := &addressTaken
 	*p = 2
-	provably.ForAll(r, func(x int) bool { return addressTaken == 1 })
+	prove.ForAll(r, func(x int) bool { return addressTaken == 1 })
 	if t.Name() == "" {
 		setSometimes = 1
 	}
-	provably.ForAll(r, func(x int) bool { return setSometimes == 1 })
-	provably.ForAll(r, func(x int) bool { return computed > 0 })
-	provably.ForAll(r, func(x int) bool { changedByProperty++; return changedByProperty == 2 })
+	prove.ForAll(r, func(x int) bool { return setSometimes == 1 })
+	prove.ForAll(r, func(x int) bool { return computed > 0 })
+	prove.ForAll(r, func(x int) bool { changedByProperty++; return changedByProperty == 2 })
 	for i := range 2 {
-		provably.ForAll(r, func(x int) bool { return i == 0 })
+		prove.ForAll(r, func(x int) bool { return i == 0 })
 	}
 	assert.Empty(t, r.logs)
 	assert.Len(t, r.errors, 8)
@@ -166,7 +166,7 @@ func TestPropertyUsingVariablesThatMayChangeIsNotProved(t *testing.T) {
 
 func TestSliceHeldByAClosureMayShareMemoryWhenAppendedToTwice(t *testing.T) {
 	r := newRecorder(t)
-	provably.ForAll(r, func(a, b int8) bool {
+	prove.ForAll(r, func(a, b int8) bool {
 		grow := grower(append([]int8{a, a}, b))
 		first := grow(1)
 		second := grow(2)
@@ -189,8 +189,8 @@ func TestPropertyMayUseAHelperThatCallsItself(t *testing.T) {
 		}
 		return countdown(n - 1)
 	}
-	provably.ForAll(r, func(n int8) bool {
-		provably.Given(n <= 0)
+	prove.ForAll(r, func(n int8) bool {
+		prove.Given(n <= 0)
 		return countdown(n) == 0
 	})
 	assert.Equal(t, []string{"proved for all inputs"}, r.logs)
@@ -199,11 +199,11 @@ func TestPropertyMayUseAHelperThatCallsItself(t *testing.T) {
 
 func TestSortingFollowsOnlyLengthsThatWereGiven(t *testing.T) {
 	r := newRecorder(t)
-	provably.ForAll(r, func(xs []int8) bool {
-		provably.Given(len(xs) <= 2)
+	prove.ForAll(r, func(xs []int8) bool {
+		prove.Given(len(xs) <= 2)
 		slices.Sort(xs)
 		return slices.IsSorted(xs)
-	}, provably.MaxLength(13)) // one more than Go sorts without recursion
+	}, prove.MaxLength(13)) // one more than Go sorts without recursion
 	assert.Equal(t, []string{"proved for all inputs"}, r.logs)
 	assert.Empty(t, r.errors)
 }
@@ -219,7 +219,7 @@ func layer(inner endless) endless {
 
 func TestClosuresNestedWithoutEndAreNotProved(t *testing.T) {
 	r := newRecorder(t)
-	provably.ForAll(r, func(x int) bool { return x != 5 || layer(nil)(nil) == 0 })
+	prove.ForAll(r, func(x int) bool { return x != 5 || layer(nil)(nil) == 0 })
 	assert.Empty(t, r.logs)
 	assert.Len(t, r.errors, 1)
 }

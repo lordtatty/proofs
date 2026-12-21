@@ -7,7 +7,7 @@ import (
 
 	"golang.org/x/tools/go/ssa"
 
-	"github.com/lordtatty/provably/internal/term"
+	"github.com/lordtatty/proofs/internal/term"
 )
 
 // interfaceVal is every type of value an interface may hold, each with when

@@ -19,8 +19,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/lordtatty/provably/internal/sat"
-	"github.com/lordtatty/provably/internal/term"
+	"github.com/lordtatty/proofs/internal/sat"
+	"github.com/lordtatty/proofs/internal/term"
 )
 
 // ErrOutOfTime means that the deadline came before the answer.

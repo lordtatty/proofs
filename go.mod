@@ -1,4 +1,4 @@
-module github.com/lordtatty/provably
+module github.com/lordtatty/proofs
 
 go 1.26.0
 

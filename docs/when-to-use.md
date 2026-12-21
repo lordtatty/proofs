@@ -18,7 +18,7 @@ Proofs add to your other tests. They don't replace them.
 
 - A rule about every input of a pure function: **proof**.
 - An example someone would want to read: **unit test**.
-- Messy input, or code provably can't handle: **fuzz test**.
+- Messy input, or code `prove` can't handle: **fuzz test**.
 - Code that touches a database, network, files or time: **integration test**.
 - A person clicks through it, and it matters if it breaks: **browser test**.
 - Someone outside engineering decided how it behaves: **acceptance test**.
@@ -61,22 +61,22 @@ test too, so the next reader sees the case that went wrong.
 
 ## Limiting the inputs
 
-Start without `provably.Given`. Add one only when a counterexample shows an
+Start without `prove.Given`. Add one only when a counterexample shows an
 input the function was never meant to handle, and use the check your code
 already has:
 
 ```go
-provably.Given(pricing.ValidQty(qty))   // good: a real rule, kept in one place
-provably.Given(qty > 0 && qty <= 10000) // avoid: a guess that can drift from the code
+prove.Given(pricing.ValidQty(qty))   // good: a real rule, kept in one place
+prove.Given(qty > 0 && qty <= 10000) // avoid: a guess that can drift from the code
 ```
 
 Every `Given` is a promise that callers never pass anything else. The proof
 doesn't check that promise, so something must: usually a test that the
 caller rejects invalid input.
 
-To prove something only up to a length, use `provably.MaxLength(5)`. The result
+To prove something only up to a length, use `prove.MaxLength(5)`. The result
 then says "proved for all inputs up to length 5". Keep
-`provably.Given(len(xs) <= 5)` for when the code really does reject anything
+`prove.Given(len(xs) <= 5)` for when the code really does reject anything
 longer.
 
 ## Rewriting a function
@@ -85,7 +85,7 @@ When you replace a function with a faster or simpler one, keep the old one in
 your test file and prove that nothing changed:
 
 ```go
-provably.Same(t, oldTotal, Total)
+prove.Same(t, oldTotal, Total)
 ```
 
 It covers every input, including ones the old function got wrong.
@@ -105,8 +105,8 @@ It never passes without a proof.
   an interface as a parameter, so build it from simpler ones. Nor can an
   interface be the key of a map.
 - **Up to a limit:** slices, strings and maps (say how long to cover with
-  `provably.MaxLength`), and loops and recursion (16 rounds, or 16 calls deep,
-  unless you set `provably.MaxIterations`).
+  `prove.MaxLength`), and loops and recursion (16 rounds, or 16 calls deep,
+  unless you set `prove.MaxIterations`).
 - **Package-level variables** work if nothing changes them once the program has
   started, like most tables, settings and errors. That includes what they lead
   to, such as the elements of a slice. If any code might change one, a proof
@@ -124,8 +124,8 @@ It never passes without a proof.
 - **Can be slow:** rules that mix several multiplications or divisions, long
   slices, and some recursion. A merge sort, or a greatest common divisor or
   Collatz function on any `int`, usually fails with "cannot prove: gave up
-  after 60 s" (`provably.Timeout` changes how long it tries). Limit the inputs
-  tightly with `provably.Given` (numbers below 32, say) or `provably.MaxLength`.
+  after 60 s" (`prove.Timeout` changes how long it tries). Limit the inputs
+  tightly with `prove.Given` (numbers below 32, say) or `prove.MaxLength`.
 
 ## What it will never do
 

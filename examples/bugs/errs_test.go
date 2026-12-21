@@ -3,8 +3,8 @@ package bugs_test
 import (
 	"testing"
 
-	"github.com/lordtatty/provably"
-	"github.com/lordtatty/provably/examples/bugs"
+	"github.com/lordtatty/proofs/examples/bugs"
+	"github.com/lordtatty/proofs/prove"
 )
 
 func TestEmptyAmountsAreAnError(t *testing.T) {
@@ -14,10 +14,10 @@ func TestEmptyAmountsAreAnError(t *testing.T) {
 	}
 	proves(t, "counterexample: ",
 		func(t testing.TB) {
-			provably.ForAll(t, func(amount int) bool { return rule(bugs.Read, amount) })
+			prove.ForAll(t, func(amount int) bool { return rule(bugs.Read, amount) })
 		},
 		func(t testing.TB) {
-			provably.ForAll(t, func(amount int) bool { return rule(bugs.ReadFixed, amount) })
+			prove.ForAll(t, func(amount int) bool { return rule(bugs.ReadFixed, amount) })
 		})
 }
 
@@ -27,10 +27,10 @@ func TestErrorOnlyWhenOverTheLimit(t *testing.T) {
 	}
 	proves(t, "counterexample: ",
 		func(t testing.TB) {
-			provably.ForAll(t, func(amount, limit int) bool { return rule(bugs.WithinLimit, amount, limit) })
+			prove.ForAll(t, func(amount, limit int) bool { return rule(bugs.WithinLimit, amount, limit) })
 		},
 		func(t testing.TB) {
-			provably.ForAll(t, func(amount, limit int) bool { return rule(bugs.WithinLimitFixed, amount, limit) })
+			prove.ForAll(t, func(amount, limit int) bool { return rule(bugs.WithinLimitFixed, amount, limit) })
 		})
 }
 
@@ -40,10 +40,10 @@ func TestOverTheLimitIsNoticed(t *testing.T) {
 	}
 	proves(t, "counterexample: ",
 		func(t testing.TB) {
-			provably.ForAll(t, func(amount, limit int) bool { return rule(bugs.IsOverLimit, amount, limit) })
+			prove.ForAll(t, func(amount, limit int) bool { return rule(bugs.IsOverLimit, amount, limit) })
 		},
 		func(t testing.TB) {
-			provably.ForAll(t, func(amount, limit int) bool { return rule(bugs.IsOverLimitFixed, amount, limit) })
+			prove.ForAll(t, func(amount, limit int) bool { return rule(bugs.IsOverLimitFixed, amount, limit) })
 		})
 }
 
@@ -55,10 +55,10 @@ func TestAuditLogsEveryStep(t *testing.T) {
 	}
 	proves(t, "counterexample: ",
 		func(t testing.TB) {
-			provably.ForAll(t, func(steps uint8) bool { return rule(bugs.Audit, steps) })
+			prove.ForAll(t, func(steps uint8) bool { return rule(bugs.Audit, steps) })
 		},
 		func(t testing.TB) {
-			provably.ForAll(t, func(steps uint8) bool { return rule(bugs.AuditFixed, steps) })
+			prove.ForAll(t, func(steps uint8) bool { return rule(bugs.AuditFixed, steps) })
 		})
 }
 
@@ -69,24 +69,24 @@ func TestPanicsAreStopped(t *testing.T) {
 	}
 	proves(t, "panics with x = 0",
 		func(t testing.TB) {
-			provably.ForAll(t, func(x int) bool { return rule(bugs.Safely, x) })
+			prove.ForAll(t, func(x int) bool { return rule(bugs.Safely, x) })
 		},
 		func(t testing.TB) {
-			provably.ForAll(t, func(x int) bool { return rule(bugs.SafelyFixed, x) })
+			prove.ForAll(t, func(x int) bool { return rule(bugs.SafelyFixed, x) })
 		})
 }
 
 func TestCounterCounts(t *testing.T) {
 	proves(t, "counterexample: ",
 		func(t testing.TB) {
-			provably.ForAll(t, func(count, n int) bool {
+			prove.ForAll(t, func(count, n int) bool {
 				c := bugs.Counter{Count: count}
 				c.Add(n)
 				return c.Count == count+n
 			})
 		},
 		func(t testing.TB) {
-			provably.ForAll(t, func(count, n int) bool {
+			prove.ForAll(t, func(count, n int) bool {
 				c := bugs.Counter{Count: count}
 				c.AddFixed(n)
 				return c.Count == count+n

@@ -7,8 +7,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/lordtatty/provably/internal/symex"
-	"github.com/lordtatty/provably/internal/term"
+	"github.com/lordtatty/proofs/internal/symex"
+	"github.com/lordtatty/proofs/internal/term"
 )
 
 func TestKnownSpanHoldsEveryValueATermCanHave(t *testing.T) {

@@ -5,7 +5,7 @@ import (
 
 	"golang.org/x/tools/go/ssa"
 
-	"github.com/lordtatty/provably/internal/term"
+	"github.com/lordtatty/proofs/internal/term"
 )
 
 // iterator is where a range loop over a string has got to.

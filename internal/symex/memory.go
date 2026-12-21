@@ -4,7 +4,7 @@ import (
 	"math/bits"
 	"slices"
 
-	"github.com/lordtatty/provably/internal/term"
+	"github.com/lordtatty/proofs/internal/term"
 )
 
 // object is a variable in memory, identified by its address. It must not be

@@ -8,7 +8,7 @@ import (
 
 	"golang.org/x/tools/go/ssa"
 
-	"github.com/lordtatty/provably/internal/term"
+	"github.com/lordtatty/proofs/internal/term"
 )
 
 // value is what a Go value looks like to symex. It is one of:

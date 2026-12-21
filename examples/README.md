@@ -1,7 +1,7 @@
 # Examples
 
 Each folder holds a small package and ordinary tests that use
-`provably.ForAll`. Run them like any other tests:
+`prove.ForAll`. Run them like any other tests:
 
 ```
 go test -v ./examples/...
@@ -13,7 +13,7 @@ Apart from the bugs in `bugs`, every property here is proved, so `-v` shows
 | Folder | What it shows |
 | --- | --- |
 | `abs` | The classic `Abs` bug, and leaving an input out openly |
-| `clamp` | Several inputs, calls between functions, `provably.Given` and a guard clause |
+| `clamp` | Several inputs, calls between functions, `prove.Given` and a guard clause |
 | `pricing` | Overflow in business logic, made provably safe by the app's own validation |
 | `split` | Division, and the divide-by-zero panic that validation prevents |
 | `digits` | Loops |
@@ -29,13 +29,13 @@ Apart from the bugs in `bugs`, every property here is proved, so `-v` shows
 ## Writing a property
 
 Name the property in the test name, and describe the inputs it covers with
-`provably.Given`, using your own validation functions where you have them:
+`prove.Given`, using your own validation functions where you have them:
 
 ```go
 func TestTotalIsPositiveForValidOrders(t *testing.T) {
-	provably.ForAll(t, func(qty, unitPrice int) bool {
-		provably.Given(pricing.ValidQty(qty))
-		provably.Given(pricing.ValidPrice(unitPrice))
+	prove.ForAll(t, func(qty, unitPrice int) bool {
+		prove.Given(pricing.ValidQty(qty))
+		prove.Given(pricing.ValidPrice(unitPrice))
 
 		return pricing.Total(qty, unitPrice) > 0
 	})
@@ -49,24 +49,24 @@ rules.
 - The property is a function literal (or named function) returning `bool`.
 - Its parameters can be any integer type, `bool`, `string`, or structs,
   arrays and slices of these. Struct fields must all be exported. The proof
-  covers every value of each, apart from those ruled out by `provably.Given`.
+  covers every value of each, apart from those ruled out by `prove.Given`.
 - It can't take a pointer. Take the struct, and pass its address on.
 - It can use a variable of the test only if that is set once, before it, to a
   constant or a function literal, such as a helper. Pass anything else as a
   parameter.
-- A guard clause that returns `true` early means the same as `provably.Given`.
+- A guard clause that returns `true` early means the same as `prove.Given`.
 - Loops are unrolled 16 times by default, and recursion is followed 16 deep. If some input needs more, the test
   fails with `cannot prove` and an example input. Narrow the inputs with
-  `provably.Given`, or pass `provably.MaxIterations(n)` to `ForAll`.
+  `prove.Given`, or pass `prove.MaxIterations(n)` to `ForAll`.
 - Slices, strings and maps can only be covered up to some length. Pass
-  `provably.MaxLength(5)` to `ForAll` to choose it, and the result says "proved
+  `prove.MaxLength(5)` to `ForAll` to choose it, and the result says "proved
   for all inputs up to length 5". Without it, an input that may be longer
   than 8 fails the test with `cannot prove`.
-- `provably.Given(len(xs) <= 5)` limits the length too, but says that longer ones
+- `prove.Given(len(xs) <= 5)` limits the length too, but says that longer ones
   aren't valid input, so the result doesn't mention it. Use it for the code's
   own rules, or to limit one parameter and not the others.
 - Two slice parameters never share memory.
-- `provably.Same(t, f, g)` proves that two functions return the same results for
+- `prove.Same(t, f, g)` proves that two functions return the same results for
   every input. They must have the same type, and return integers, bools,
   strings, or structs or arrays of these.
 - Go doesn't promise how much spare capacity `append` leaves, so a property
@@ -86,7 +86,7 @@ $ go test -tags demo ./examples/...
 --- FAIL: TestPayerCanAlwaysPay
     bank_demo_test.go:17: panics with main = {Balance:0 Overdraft:0}, savings = {Balance:0 Overdraft:0}, amount = 1: nil pointer dereference at bank_demo_test.go:20:52
 --- FAIL: TestFourDigitNumbersWithTooFewIterations
-    digits_demo_test.go:18: cannot prove: digits.go:7:8: loop runs more than 3 times, for example with n = 100; limit the inputs with provably.Given, or raise the limit with provably.MaxIterations
+    digits_demo_test.go:18: cannot prove: digits.go:7:8: loop runs more than 3 times, for example with n = 100; limit the inputs with prove.Given, or raise the limit with prove.MaxIterations
 --- FAIL: TestShorteningKeepsTextReadable
     names_demo_test.go:17: counterexample: s = "aaá"
 --- FAIL: TestTotalIsPositiveForAnyPositiveOrder
@@ -94,7 +94,7 @@ $ go test -tags demo ./examples/...
 --- FAIL: TestBestIsOneOfTheScoresEvenWithNone
     scores_demo_test.go:16: panics with all = []: index out of range at scores.go:6:16
 --- FAIL: TestBestIsOneOfTheScoresHoweverMany
-    scores_demo_test.go:24: cannot prove: scores_demo_test.go:24:26: slice all may have more than 8 elements; say how long to cover with provably.MaxLength, or limit the length with provably.Given
+    scores_demo_test.go:24: cannot prove: scores_demo_test.go:24:23: slice all may have more than 8 elements; say how long to cover with prove.MaxLength, or limit the length with prove.Given
 --- FAIL: TestEachResultKeepsItsOwnExtraScore
     scores_demo_test.go:34: cannot prove: scores.go:39:15: the result depends on how much spare capacity append leaves, which Go doesn't promise, for example with all = []; copy the slice before appending to it twice
 --- FAIL: TestNobodyPaysMoreThanTheWholeBillWithoutValidation

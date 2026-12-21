@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/lordtatty/provably/internal/term"
+	"github.com/lordtatty/proofs/internal/term"
 )
 
 func TestSorts(t *testing.T) {

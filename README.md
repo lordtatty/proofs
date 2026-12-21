@@ -1,13 +1,15 @@
-# Provably
+# proofs
 
-Proofs for Go, written as ordinary Go tests.
+Formal proofs for Go code, written as ordinary Go tests.
 
 A proof is a test that checks every input at once. You write a property as a
 plain Go function inside a normal `_test.go` file:
 
 ```go
+import "github.com/lordtatty/proofs/prove"
+
 func TestAbsNeverNegative(t *testing.T) {
-	provably.ForAll(t, func(x int) bool {
+	prove.ForAll(t, func(x int) bool {
 		return abs.Abs(x) >= 0
 	})
 }
@@ -21,14 +23,14 @@ the exact input that breaks it:
     abs_demo_test.go:16: counterexample: x = -9223372036854775808
 ```
 
-Describe which inputs a property covers with `provably.Given`, ideally using
+Describe which inputs a property covers with `prove.Given`, ideally using
 your own validation functions:
 
 ```go
 func TestTotalIsPositiveForValidOrders(t *testing.T) {
-	provably.ForAll(t, func(qty, unitPrice int) bool {
-		provably.Given(pricing.ValidQty(qty))
-		provably.Given(pricing.ValidPrice(unitPrice))
+	prove.ForAll(t, func(qty, unitPrice int) bool {
+		prove.Given(pricing.ValidQty(qty))
+		prove.Given(pricing.ValidPrice(unitPrice))
 
 		return pricing.Total(qty, unitPrice) > 0
 	})
@@ -58,14 +60,14 @@ is reported as "cannot prove", never passed silently.
 
 ## Not affiliated with Go
 
-Provably is an independent project. It is not affiliated with or endorsed by the
-Go project or Google.
+This is an independent project. It is not affiliated with or endorsed by the Go
+project or Google.
 
 ## Layout
 
 | Package | Job |
 | --- | --- |
-| `provably` | The public API: `ForAll` and `Same` |
+| `prove` | The public API: `ForAll` and `Same` |
 | `internal/locate` | Finds the property's source code behind a `ForAll` or `Same` call |
 | `internal/verdict` | Decides what the formula says: proved, a counterexample, or why not |
 | `internal/symex` | Steps through Go code (in SSA form) and builds a formula |

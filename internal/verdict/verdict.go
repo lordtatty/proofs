@@ -12,9 +12,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/lordtatty/provably/internal/solve"
-	"github.com/lordtatty/provably/internal/symex"
-	"github.com/lordtatty/provably/internal/term"
+	"github.com/lordtatty/proofs/internal/solve"
+	"github.com/lordtatty/proofs/internal/symex"
+	"github.com/lordtatty/proofs/internal/term"
 )
 
 // Outcome is the kind of verdict.
@@ -22,7 +22,7 @@ type Outcome int
 
 const (
 	// InternalError means the formulas and the running code disagree, which
-	// is a bug in provably. It is the zero value, so that a verdict nobody
+	// is a bug in this module. It is the zero value, so that a verdict nobody
 	// filled in never passes.
 	InternalError Outcome = iota
 	// Proved means the property is true for every input.
@@ -76,7 +76,7 @@ func (v Verdict) String() string {
 		}
 		return text
 	}
-	return fmt.Sprintf("provably: internal error: the solver claims %s breaks the property, but running it does not", v.Inputs)
+	return fmt.Sprintf("prove: internal error: the solver claims %s breaks the property, but running it does not", v.Inputs)
 }
 
 // Of returns the verdict on the property prop, given its translation. It

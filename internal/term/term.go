@@ -1,4 +1,4 @@
-// Package term describes the formulas provably reasons about.
+// Package term describes the formulas that package prove reasons about.
 //
 // A formula is a tree of Terms, built with the functions in this package:
 //

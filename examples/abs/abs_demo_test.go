@@ -5,15 +5,15 @@ package abs_test
 import (
 	"testing"
 
-	"github.com/lordtatty/provably"
-	"github.com/lordtatty/provably/examples/abs"
+	"github.com/lordtatty/proofs/examples/abs"
+	"github.com/lordtatty/proofs/prove"
 )
 
 // This looks obviously true, and fails. Run it with:
 //
 //	go test -tags demo ./examples/abs
 func TestAbsIsNeverNegative(t *testing.T) {
-	provably.ForAll(t, func(x int) bool {
+	prove.ForAll(t, func(x int) bool {
 		return abs.Abs(x) >= 0
 	})
 }

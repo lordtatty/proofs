@@ -5,8 +5,8 @@ import (
 
 	"golang.org/x/tools/go/ssa"
 
-	"github.com/lordtatty/provably/internal/solve"
-	"github.com/lordtatty/provably/internal/term"
+	"github.com/lordtatty/proofs/internal/solve"
+	"github.com/lordtatty/proofs/internal/term"
 )
 
 // isNearRecursion reports whether fn, or a function it calls, calls itself.

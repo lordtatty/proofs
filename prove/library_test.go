@@ -1,4 +1,4 @@
-package provably_test
+package prove_test
 
 import (
 	"bytes"
@@ -10,11 +10,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/lordtatty/provably"
+	"github.com/lordtatty/proofs/prove"
 )
 
 // texts are for running a rule on what the standard library really does. A
-// proof only shows what provably thinks it does.
+// proof only shows what this package thinks it does.
 var texts = []string{
 	"", "a", ",", "ab", "a,b", ",,", ",a,", "aab", "abab", "aa,aa", "ba", "é", "aé,", "日本", "\xff", "a\xe9b", "\xe6\x97", "AbC", "ÀÉ", " x ", "12", "-7", "+0", "9x",
 }
@@ -47,14 +47,14 @@ func searches(s string) bool {
 }
 
 func TestSearchingText(t *testing.T) {
-	holdsForText(t, searches, func(r testing.TB) { provably.ForAll(r, searches, provably.MaxLength(4)) })
+	holdsForText(t, searches, func(r testing.TB) { prove.ForAll(r, searches, prove.MaxLength(4)) })
 }
 
 func searchesForAny(s, sub string) bool { return strings.Index(s, sub) == indexOf(s, sub) }
 
 func TestSearchingForAnyText(t *testing.T) {
 	r := newRecorder(t)
-	provably.ForAll(r, searchesForAny, provably.MaxLength(3))
+	prove.ForAll(r, searchesForAny, prove.MaxLength(3))
 	assert.Equal(t, []string{"proved for all inputs up to length 3"}, r.logs)
 	assert.Empty(t, r.errors)
 	for _, s := range texts {
@@ -78,7 +78,7 @@ func countsAndSplits(s string) bool {
 }
 
 func TestCountingAndSplittingText(t *testing.T) {
-	holdsForText(t, countsAndSplits, func(r testing.TB) { provably.ForAll(r, countsAndSplits, provably.MaxLength(3)) })
+	holdsForText(t, countsAndSplits, func(r testing.TB) { prove.ForAll(r, countsAndSplits, prove.MaxLength(3)) })
 }
 
 func builds(s string) bool {
@@ -100,35 +100,35 @@ func builds(s string) bool {
 }
 
 func TestBuildingText(t *testing.T) {
-	holdsForText(t, builds, func(r testing.TB) { provably.ForAll(r, builds, provably.MaxLength(3)) })
+	holdsForText(t, builds, func(r testing.TB) { prove.ForAll(r, builds, prove.MaxLength(3)) })
 }
 
 func TestBuilderPanicsAsInGo(t *testing.T) {
 	r := newRecorder(t)
-	provably.ForAll(r, func(s string) bool {
+	prove.ForAll(r, func(s string) bool {
 		var b strings.Builder
 		b.WriteString(s)
 		c := b
 		c.WriteString(s)
 		return true
-	}, provably.MaxLength(2))
-	provably.ForAll(r, func(n int) bool {
+	}, prove.MaxLength(2))
+	prove.ForAll(r, func(n int) bool {
 		var b strings.Builder
 		b.Grow(n)
 		return true
 	})
-	provably.ForAll(r, func(s string) bool {
+	prove.ForAll(r, func(s string) bool {
 		var b strings.Builder
 		b.WriteString(s)
 		return b.Cap() == len(s)
-	}, provably.MaxLength(2))
-	provably.ForAll(r, func(n int) bool {
-		provably.Given(n >= 0)
+	}, prove.MaxLength(2))
+	prove.ForAll(r, func(n int) bool {
+		prove.Given(n >= 0)
 		var b strings.Builder
 		b.Grow(n) // may ask for more memory than there is
 		return true
 	})
-	provably.ForAll(r, func(none bool) bool {
+	prove.ForAll(r, func(none bool) bool {
 		b := &strings.Builder{}
 		if none {
 			b = nil
@@ -157,7 +157,7 @@ func roomFor(s string) bool {
 }
 
 func TestBuilderHasRoomForWhatItHolds(t *testing.T) {
-	holdsForText(t, roomFor, func(r testing.TB) { provably.ForAll(r, roomFor, provably.MaxLength(2)) })
+	holdsForText(t, roomFor, func(r testing.TB) { prove.ForAll(r, roomFor, prove.MaxLength(2)) })
 }
 
 func lowers(s string) bool {
@@ -178,7 +178,7 @@ func lowers(s string) bool {
 }
 
 func TestLowerCaseText(t *testing.T) {
-	holdsForText(t, lowers, func(r testing.TB) { provably.ForAll(r, lowers, provably.MaxLength(2)) })
+	holdsForText(t, lowers, func(r testing.TB) { prove.ForAll(r, lowers, prove.MaxLength(2)) })
 }
 
 func joins(s string) bool {
@@ -187,7 +187,7 @@ func joins(s string) bool {
 }
 
 func TestJoiningText(t *testing.T) {
-	holdsForText(t, joins, func(r testing.TB) { provably.ForAll(r, joins, provably.MaxLength(3)) })
+	holdsForText(t, joins, func(r testing.TB) { prove.ForAll(r, joins, prove.MaxLength(3)) })
 }
 
 func runesOf(s string) bool {
@@ -202,15 +202,15 @@ func runesOf(s string) bool {
 }
 
 func TestTextAsRunes(t *testing.T) {
-	holdsForText(t, runesOf, func(r testing.TB) { provably.ForAll(r, runesOf, provably.MaxLength(4)) })
+	holdsForText(t, runesOf, func(r testing.TB) { prove.ForAll(r, runesOf, prove.MaxLength(4)) })
 }
 
 func encodes(r rune) bool { return string(r) == string(utf8.AppendRune(nil, r)) }
 
 func TestRuneAsText(t *testing.T) {
 	r := newRecorder(t)
-	provably.ForAll(r, encodes)
-	provably.ForAll(r, func(n uint64) bool { return string(rune(n)) == "a" || n != 'a' })
+	prove.ForAll(r, encodes)
+	prove.ForAll(r, func(n uint64) bool { return string(rune(n)) == "a" || n != 'a' })
 	assert.Equal(t, []string{"proved for all inputs", "proved for all inputs"}, r.logs)
 	assert.Empty(t, r.errors)
 	for _, char := range []rune{-1, 0, 'a', 0x7F, 0x80, 0x7FF, 0x800, 0xD7FF, 0xD800, 0xDFFF, 0xE000, 0xFFFF, 0x10000, 0x10FFFF, 0x110000} {
@@ -241,7 +241,7 @@ func reads(s string) bool {
 }
 
 func TestReadingNumbers(t *testing.T) {
-	holdsForText(t, reads, func(r testing.TB) { provably.ForAll(r, reads, provably.MaxLength(4)) })
+	holdsForText(t, reads, func(r testing.TB) { prove.ForAll(r, reads, prove.MaxLength(4)) })
 }
 
 func repeats(s string) bool {
@@ -251,13 +251,13 @@ func repeats(s string) bool {
 }
 
 func TestRepeatingText(t *testing.T) {
-	holdsForText(t, repeats, func(r testing.TB) { provably.ForAll(r, repeats, provably.MaxLength(3)) })
+	holdsForText(t, repeats, func(r testing.TB) { prove.ForAll(r, repeats, prove.MaxLength(3)) })
 	r := newRecorder(t)
-	provably.ForAll(r, func(n int8) bool {
-		provably.Given(n < 3)
+	prove.ForAll(r, func(n int8) bool {
+		prove.Given(n < 3)
 		return len(strings.Repeat("ab", int(n))) == 2*int(n)
 	})
-	provably.ForAll(r, func(n int8) bool { return len(strings.Repeat("ab", int(n&127))) == 2*int(n&127) })
+	prove.ForAll(r, func(n int8) bool { return len(strings.Repeat("ab", int(n&127))) == 2*int(n&127) })
 	assert.Empty(t, r.logs)
 	if assert.Len(t, r.errors, 2) {
 		assert.Contains(t, r.errors[0], "strings: negative Repeat count")
@@ -269,8 +269,8 @@ const digits = "0123456789abcdef"
 
 func TestPartsOfFixedTextForLongInputsAreNotRuledOutByGiven(t *testing.T) {
 	r := newRecorder(t)
-	provably.ForAll(r, func(s string) bool {
-		provably.Given(s == "" || strings.Count(digits[:len(s)&15], "b") == 1)
+	prove.ForAll(r, func(s string) bool {
+		prove.Given(s == "" || strings.Count(digits[:len(s)&15], "b") == 1)
 		return s == "" // wrong for text of 12 bytes
 	})
 	assert.Empty(t, r.logs)

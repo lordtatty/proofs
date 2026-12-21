@@ -1,6 +1,6 @@
-// Package locate finds the Go functions behind a provably.ForAll or provably.Same call.
+// Package locate finds the Go functions behind a prove.ForAll or prove.Same call.
 //
-// When a test calls provably.ForAll(t, func(x int) bool { ... }), the running
+// When a test calls prove.ForAll(t, func(x int) bool { ... }), the running
 // program only holds the compiled function, not its source. locate goes
 // back to the source: it loads the package containing the call, type-checks
 // it, converts it to SSA, and finds the function passed to ForAll at that
@@ -21,7 +21,7 @@ import (
 )
 
 // proofPkg is the package whose calls are searched for.
-const proofPkg = "github.com/lordtatty/provably"
+const proofPkg = "github.com/lordtatty/proofs/prove"
 
 // program is one loaded directory: its packages, with tests, in SSA form.
 type program struct {
@@ -42,7 +42,7 @@ type Finder struct {
 }
 
 // Property returns the function passed as the property argument to the
-// provably.ForAll call at file:line. file must be an absolute path, as
+// prove.ForAll call at file:line. file must be an absolute path, as
 // runtime.Caller reports it.
 func (f *Finder) Property(file string, line int) (*ssa.Function, error) {
 	funcs, err := f.funcsGivenTo("ForAll", 1, file, line)
@@ -52,8 +52,8 @@ func (f *Finder) Property(file string, line int) (*ssa.Function, error) {
 	return funcs[0], nil
 }
 
-// Pair returns the two functions passed to the provably.Same call at file:line,
-// as Property does for provably.ForAll.
+// Pair returns the two functions passed to the prove.Same call at file:line,
+// as Property does for prove.ForAll.
 func (f *Finder) Pair(file string, line int) (first, second *ssa.Function, err error) {
 	funcs, err := f.funcsGivenTo("Same", 2, file, line)
 	if err != nil {
@@ -63,7 +63,7 @@ func (f *Finder) Pair(file string, line int) (first, second *ssa.Function, err e
 }
 
 // funcsGivenTo returns the count functions that follow the testing.TB in the
-// call at file:line of the function called name in package provably.
+// call at file:line of the function called name in package prove.
 func (f *Finder) funcsGivenTo(name string, count int, file string, line int) ([]*ssa.Function, error) {
 	p := f.program(filepath.Dir(file))
 	if p.err != nil {
@@ -97,13 +97,13 @@ func (f *Finder) funcsGivenTo(name string, count int, file string, line int) ([]
 		}
 	}
 	if best == nil {
-		return nil, fmt.Errorf("locate: no call to provably.%s found at %s:%d", name, file, line)
+		return nil, fmt.Errorf("locate: no call to prove.%s found at %s:%d", name, file, line)
 	}
 	if shared {
-		return nil, fmt.Errorf("%s:%d: more than one call to provably.%s on this line; put each on its own line", file, bestPos.Line, name)
+		return nil, fmt.Errorf("%s:%d: more than one call to prove.%s on this line; put each on its own line", file, bestPos.Line, name)
 	}
 	if len(best.Call.Args) <= count {
-		return nil, fmt.Errorf("locate: unexpected provably.%s call at %v", name, bestPos)
+		return nil, fmt.Errorf("locate: unexpected prove.%s call at %v", name, bestPos)
 	}
 
 	var funcs []*ssa.Function

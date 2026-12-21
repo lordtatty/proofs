@@ -7,7 +7,7 @@ import (
 
 	"golang.org/x/tools/go/ssa"
 
-	"github.com/lordtatty/provably/internal/term"
+	"github.com/lordtatty/proofs/internal/term"
 )
 
 // modelled translates a call to one of the standard library's functions that
@@ -142,7 +142,7 @@ func (ex *exec) growBuilder(n *node, b *pointerVal, size *term.Term, pos token.P
 	ex.limitAt(n, term.Sgt(size, term.Int(64, 1<<30)), Site{
 		Pos:    position(ex.fn, pos),
 		Reason: "strings.Builder grows by more than 1 GB",
-		Remedy: "limit the inputs with provably.Given",
+		Remedy: "limit the inputs with prove.Given",
 	})
 	grown := *n.mem.load(b.field(builderBuf)).(*sliceVal)
 	short := term.Slt(term.Sub(grown.cap, grown.len), size)

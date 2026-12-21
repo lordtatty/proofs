@@ -7,7 +7,7 @@ import (
 
 	"golang.org/x/tools/go/ssa"
 
-	"github.com/lordtatty/provably/internal/term"
+	"github.com/lordtatty/proofs/internal/term"
 )
 
 // sliceVal is a window onto an array: len elements starting at off, with
@@ -98,7 +98,7 @@ func (ex *exec) sliceOf(n *node, in *ssa.Slice) *sliceVal {
 	ex.limitAt(n, all(pastCap, x.capIsMin, term.Not(disordered)), Site{
 		Pos:    position(ex.fn, in.Pos()),
 		Reason: "slicing past the length depends on spare capacity",
-		Remedy: "limit the inputs with provably.Given",
+		Remedy: "limit the inputs with prove.Given",
 	})
 
 	s := &sliceVal{array: x.array, off: term.Add(x.off, low), len: term.Sub(high, low)}
@@ -177,7 +177,7 @@ func (ex *exec) builtin(n *node, in *ssa.Call, name string) value {
 			ex.limitAt(n, s.capIsMin, Site{
 				Pos:    position(ex.fn, in.Pos()),
 				Reason: "cap depends on spare capacity",
-				Remedy: "limit the inputs with provably.Given",
+				Remedy: "limit the inputs with prove.Given",
 			})
 			return s.cap
 		}

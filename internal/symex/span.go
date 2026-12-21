@@ -3,7 +3,7 @@ package symex
 import (
 	"math"
 
-	"github.com/lordtatty/provably/internal/term"
+	"github.com/lordtatty/proofs/internal/term"
 )
 
 // span is a range of numbers, both ends included, that a term's value lies in
