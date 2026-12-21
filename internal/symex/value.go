@@ -18,6 +18,7 @@ import (
 //   - *pointerVal
 //   - *sliceVal, for a slice or string
 //   - *interfaceVal
+//   - *funcVal
 //   - *mapVal, which a map points at
 //   - *errorVal, which only a modelledError points at
 //   - *iterator, for a range loop over a string
@@ -236,6 +237,15 @@ func (in *inputs) length(obj *object, kind, unit string, pos token.Pos) *term.Te
 	return length
 }
 
+// covered is when the inputs are possible, and none is too long.
+func (in *inputs) covered() *term.Term {
+	covered := in.assume
+	for _, s := range in.long {
+		covered = term.And(covered, term.Not(s.When))
+	}
+	return covered
+}
+
 // each calls make for each element to keep of something with this length, to
 // make its value.
 func (in *inputs) each(length *term.Term, make func(i int)) {
@@ -269,10 +279,7 @@ func (in *inputs) mapping(name string, typ *types.Map, pos token.Pos) (*pointerV
 // assumeDifferentKeys rules out two entries of m with the same key. It leaves
 // out inputs with parts that are too long, as those aren't known in full.
 func (in *inputs) assumeDifferentKeys(m *mapVal, typ *types.Map, pos token.Pos) {
-	allKept := term.True()
-	for _, s := range in.long {
-		allKept = term.And(allKept, term.Not(s.When))
-	}
+	allKept := in.covered()
 	ex := &exec{fn: in.fn}
 	n := &node{reach: term.True(), mem: in.mem}
 	for i, s := range m.slots {
@@ -298,6 +305,8 @@ func zeroValue(fn *ssa.Function, typ types.Type, pos token.Pos) value {
 		return nilSlice()
 	case *types.Interface:
 		return &interfaceVal{isNil: term.True()}
+	case *types.Signature:
+		return &funcVal{isNil: term.True()}
 	case *types.Struct:
 		v := &compositeVal{}
 		for f := range u.Fields() {
@@ -357,6 +366,8 @@ func ite(cond *term.Term, a, b value) value {
 		return iteSlice(cond, a, b.(*sliceVal))
 	case *interfaceVal:
 		return iteInterface(cond, a, b.(*interfaceVal))
+	case *funcVal:
+		return iteFunc(cond, a, b.(*funcVal))
 	case *mapVal:
 		return iteMap(cond, a, b.(*mapVal))
 	case *iterator, *mapIterator:
@@ -385,6 +396,8 @@ func (ex *exec) equal(n *node, pos token.Pos, typ types.Type, a, b value) *term.
 		return samePointer(a.(*pointerVal), b.(*pointerVal))
 	case *types.Interface:
 		return ex.sameHeld(n, pos, a.(*interfaceVal), b.(*interfaceVal))
+	case *types.Signature: // Go only compares functions with nil
+		return term.And(a.(*funcVal).isNil, b.(*funcVal).isNil)
 	case *types.Map: // Go only compares maps with nil
 		return samePointer(a.(*pointerVal), b.(*pointerVal))
 	case *types.Slice: // Go only compares slices with nil

@@ -73,12 +73,13 @@ func TestFindsTheNearestOfSeveralCalls(t *testing.T) {
 	assert.Equal(t, "TestTwo$2", fn.Name())
 }
 
-func TestPropertyThatCapturesVariablesIsUnsupported(t *testing.T) {
+func TestPropertyThatCapturesVariablesIsFound(t *testing.T) {
 	var f locate.Finder
 
-	_, err := f.Property(at(t, "captures"))
+	fn, err := f.Property(at(t, "captures"))
 
-	assert.ErrorContains(t, err, "unsupported: property captures variables from the surrounding function")
+	require.NoError(t, err)
+	assert.Len(t, fn.FreeVars, 1)
 }
 
 func TestPropertyHeldInAVariableIsUnsupported(t *testing.T) {

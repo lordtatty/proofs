@@ -34,7 +34,6 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
-	"slices"
 
 	"golang.org/x/tools/go/ssa"
 
@@ -153,10 +152,11 @@ func Translate(fn *ssa.Function, opts Options) (tr *Translation, err error) {
 	t := newTranslator(opts)
 	in := t.inputs(fn)
 	params, args := in.params(paramNames(fn))
+	t.covered = in.covered()
 	if fn.Signature.Results().Len() != 1 {
 		unsupported(fn, fn.Pos(), "function must return exactly one value: "+fn.Name())
 	}
-	out := t.call(fn, args, in.mem)
+	out := t.call(t.captured(fn, in.mem), args, in.mem)
 	result, ok := out.result.(*term.Term)
 	if !ok {
 		unsupported(fn, fn.Pos(), "function must return an integer or bool: "+fn.Name())
@@ -210,10 +210,11 @@ func (t *translator) translation(params []Input, in *inputs, out outcome, result
 // translator holds state shared across one Translate, including inlined calls.
 type translator struct {
 	opts    Options
-	stack   []*ssa.Function               // functions being translated, to spot recursion
+	stack   []closure                     // functions being translated, to spot recursion
 	callers []frame                       // where each function in stack but the last is waiting
 	vars    []*term.Term                  // unknowns that aren't part of the input
 	shared  map[*ssa.Global]*interfaceVal // see sharedError
+	covered *term.Term                    // which inputs a proof has to cover, before any proof.Given
 }
 
 // unknown returns a new bool that Go doesn't promise either way, such as
@@ -234,15 +235,12 @@ type outcome struct {
 	guesses []Site
 }
 
-// call translates fn applied to args, starting with mem. Conditions in the
+// call translates c applied to args, starting with mem. Conditions in the
 // outcome are relative to the call happening at all; the caller adds its own.
-func (t *translator) call(fn *ssa.Function, args []value, mem memory) outcome {
-	t.stack = append(t.stack, fn)
+func (t *translator) call(c closure, args []value, mem memory) outcome {
+	fn := c.fn
+	t.stack = append(t.stack, c)
 	defer func() { t.stack = t.stack[:len(t.stack)-1] }()
-
-	if len(fn.FreeVars) > 0 {
-		unsupported(fn, fn.Pos(), "closure capturing variables")
-	}
 
 	g := unfold(fn, t.opts.MaxIterations)
 	ex := &exec{t: t, fn: fn, out: outcome{assume: term.True()}}
@@ -250,6 +248,9 @@ func (t *translator) call(fn *ssa.Function, args []value, mem memory) outcome {
 	entryEnv := env{}
 	for i, p := range fn.Params {
 		entryEnv[p] = args[i]
+	}
+	for i, v := range fn.FreeVars {
+		entryEnv[v] = c.free[i]
 	}
 	for _, n := range g.order {
 		ex.run(n, entryEnv, mem)
@@ -344,6 +345,9 @@ func (ex *exec) run(n *node, entryEnv env, entryMem memory) {
 			continue // handled by merge
 		}
 		ex.instruction(n, instr)
+		if n.reach.IsFalse() {
+			return
+		}
 	}
 }
 
@@ -404,19 +408,13 @@ func (ex *exec) merge(n *node) {
 
 // instruction translates one SSA instruction.
 func (ex *exec) instruction(n *node, instr ssa.Instruction) {
-	for i, v := range instr.Operands(nil) {
-		switch v := (*v).(type) {
-		case *ssa.Global:
+	for _, v := range instr.Operands(nil) {
+		if g, ok := (*v).(*ssa.Global); ok {
 			if load, ok := instr.(*ssa.UnOp); ok {
-				n.env[load] = ex.sharedError(load, v)
+				n.env[load] = ex.sharedError(load, g)
 				return
 			}
-			unsupported(ex.fn, instrPos(instr), "package-level variable "+v.Name())
-		case *ssa.Function:
-			if i == 0 && namesItsFunction(instr) {
-				continue
-			}
-			unsupported(ex.fn, instrPos(instr), "functions used as values")
+			unsupported(ex.fn, instrPos(instr), "package-level variable "+g.Name())
 		}
 	}
 	switch in := instr.(type) {
@@ -444,6 +442,12 @@ func (ex *exec) instruction(n *node, instr ssa.Instruction) {
 		n.env[in] = ex.value(n, in.X) // same bits, different named type
 	case *ssa.Call:
 		ex.call(n, in)
+	case *ssa.MakeClosure:
+		var free []value
+		for _, v := range in.Bindings {
+			free = append(free, ex.value(n, v))
+		}
+		n.env[in] = funcOf(in.Fn.(*ssa.Function), free...)
 	case *ssa.Alloc:
 		obj := &object{name: in.Comment}
 		n.mem[obj] = zeroValue(ex.fn, in.Type().Underlying().(*types.Pointer).Elem(), in.Pos())
@@ -489,16 +493,6 @@ func (ex *exec) instruction(n *node, instr ssa.Instruction) {
 	}
 }
 
-// namesItsFunction reports whether instr's first operand is the function it
-// calls, or makes a closure of, rather than an ordinary value.
-func namesItsFunction(instr ssa.Instruction) bool {
-	switch instr.(type) {
-	case ssa.CallInstruction, *ssa.MakeClosure:
-		return true
-	}
-	return false
-}
-
 // feature names the part of Go that instr, which isn't translated, belongs to.
 func feature(instr ssa.Instruction) string {
 	switch instr.(type) {
@@ -508,8 +502,6 @@ func feature(instr ssa.Instruction) string {
 		return "defer"
 	case *ssa.Go:
 		return "goroutines"
-	case *ssa.MakeClosure:
-		return "a function literal that uses variables from outside it"
 	}
 	return fmt.Sprintf("instruction %q", instr)
 }
@@ -584,6 +576,9 @@ func sourcePos(v ssa.Value) token.Pos {
 func (ex *exec) valueIn(e env, v ssa.Value) value {
 	if c, ok := v.(*ssa.Const); ok {
 		return ex.constant(c)
+	}
+	if fn, ok := v.(*ssa.Function); ok {
+		return funcOf(fn)
 	}
 	val, ok := e[v]
 	if !ok {
@@ -762,8 +757,6 @@ func (ex *exec) convert(n *node, in *ssa.Convert) value {
 // call inlines a call to another function: its formula is built with the
 // arguments' formulas in place of its parameters, and its panics,
 // assumptions and limits count only when this call is reached.
-//
-// A call to proof.Given adds its condition to the assumptions instead.
 func (ex *exec) call(n *node, in *ssa.Call) {
 	if b, ok := in.Call.Value.(*ssa.Builtin); ok {
 		n.env[in] = ex.builtin(n, in, b.Name())
@@ -778,35 +771,49 @@ func (ex *exec) call(n *node, in *ssa.Call) {
 		n.env[in] = ex.invoked(n, in, x, in.Call.Method, args)
 		return
 	}
-	callee := in.Call.StaticCallee()
-	if callee == nil {
-		unsupported(ex.fn, in.Pos(), "calling a function held in a variable")
-	}
-
-	if callee.Pkg != nil && callee.Pkg.Pkg.Path() == assumePkg && callee.Name() == assumeName {
-		ex.out.assume = term.And(ex.out.assume, term.Implies(ex.arrivesAt(n), args[0].(*term.Term)))
+	if fn, ok := in.Call.Value.(*ssa.Function); ok {
+		n.env[in] = ex.applied(n, in, closure{fn: fn}, args)
 		return
 	}
-
-	if v, ok := ex.modelled(n, in, callee, args); ok {
-		n.env[in] = v
-		return
-	}
-	n.env[in] = ex.result(n, in, callee, args)
+	n.env[in] = ex.calledValue(n, in, ex.value(n, in.Call.Value).(*funcVal), args)
 }
 
-// result calls callee as part of in, and returns its result, or nil if it
-// has none.
-func (ex *exec) result(n *node, in *ssa.Call, callee *ssa.Function, args []value) value {
-	if slices.Contains(ex.t.stack, callee) {
-		unsupported(ex.fn, in.Pos(), "recursion, as "+callee.Name()+" ends up calling itself")
+// applied handles a call to c, as part of in: one to proof.Given adds its
+// condition to the assumptions, and any other is followed.
+func (ex *exec) applied(n *node, in *ssa.Call, c closure, args []value) value {
+	callee := c.fn
+	if callee.Pkg != nil && callee.Pkg.Pkg.Path() == assumePkg && callee.Name() == assumeName {
+		ex.out.assume = term.And(ex.out.assume, term.Implies(ex.arrivesAt(n), args[0].(*term.Term)))
+		return nil
+	}
+	if v, ok := ex.modelled(n, in, callee, args); ok {
+		return v
+	}
+	return ex.result(n, in, c, args)
+}
+
+// result follows a call to c, as part of in, and returns its result, or nil if
+// it has none.
+func (ex *exec) result(n *node, in *ssa.Call, c closure, args []value) value {
+	callee := c.fn
+	if isNearRecursion(ex.fn) && !ex.canHappen(n) {
+		n.reach = term.False()
+		return zeroResult(ex.fn, callee.Signature, in.Pos())
+	}
+	if ex.t.isRecursion(c) {
+		ex.limitAt(n, term.True(), Site{
+			Pos:    position(ex.fn, instrPos(in)),
+			Reason: "recursion, as " + callee.Name() + " ends up calling itself",
+			Remedy: "limit the inputs with proof.Given to those that don't need it",
+		})
+		return zeroResult(ex.fn, callee.Signature, in.Pos())
 	}
 	if !hasSource(callee) {
 		panic(noSource(callee, ex.fn, in.Pos()))
 	}
 
-	ex.t.callers = append(ex.t.callers, frame{n, in})
-	sub := ex.t.call(callee, args, n.mem)
+	ex.t.callers = append(ex.t.callers, frame{ex, n, in})
+	sub := ex.t.call(c, args, n.mem)
 	ex.t.callers = ex.t.callers[:len(ex.t.callers)-1]
 	n.mem = sub.mem
 	ex.include(n, sub)

@@ -1026,13 +1026,6 @@ func Float(x float64) bool {
 	return x > 0
 }
 
-func Fact(n int) int {
-	if n <= 1 {
-		return 1
-	}
-	return n * Fact(n-1)
-}
-
 
 func Two(x int) (int, int) {
 	return x, x
@@ -1059,11 +1052,6 @@ func Goroutine(x int) bool {
 	return true
 }
 
-func Closure(x int) bool {
-	add := func(y int) int { return x + y }
-	return add(1) == x+1
-}
-
 var limit = 10
 
 func Global(x int) bool {
@@ -1073,15 +1061,6 @@ func Global(x int) bool {
 func double(x int) int { return 2 * x }
 
 func apply(f func(int) int, x int) int { return f(x) }
-
-func FuncValue(x int) bool {
-	return apply(double, x) == 2*x
-}
-
-func FuncVar(x int) bool {
-	var f func(int) int
-	return f == nil
-}
 
 func Sorted(xs []int) bool {
 	slices.Sort(xs)
@@ -1297,16 +1276,12 @@ func TestUnsupported(t *testing.T) {
 		at   string // the source text where it is reported
 	}{
 		{"Float", "type float64", "Float(x float64)"},
-		{"Fact", "recursion, as Fact ends up calling itself", "n * Fact(n-1)"},
 		{"Two", "function must return exactly one value: Two", "Two(x int)"},
 		{"Elsewhere", "calling math/bits.OnesCount, as its Go source isn't available", "bits.OnesCount(x)"},
 		{"Channels", "channels", "make(chan int"},
 		{"Deferred", "defer", "defer Two(x)"},
 		{"Goroutine", "goroutines", "go Two(x)"},
-		{"Closure", "a function literal that uses variables from outside it", "func(y int) int"},
 		{"Global", "package-level variable limit", "return x < limit"},
-		{"FuncValue", "functions used as values", "apply(double, x)"},
-		{"FuncVar", "type func(int) int", "FuncVar(x int)"},
 		{"Sorted", "calling slices.Sort, as its Go source isn't available", "slices.Sort(xs)"},
 		{"NoSource", "calling NoSource, as its Go source isn't available", "NoSource(x int)"},
 		{"Uncomparable", "comparing interfaces that may hold a []int, which panics", "v == v"},

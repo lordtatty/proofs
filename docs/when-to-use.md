@@ -96,7 +96,7 @@ If code isn't supported, the test fails with `cannot prove` and the reason.
 It never passes without a proof.
 
 - **Supported:** integers, bools, strings, structs, pointers, arrays, slices,
-  maps, methods and generic functions. Go loops over a map in any order, and a
+  maps, methods, generic functions, closures and functions as values. Go loops over a map in any order, and a
   proof covers every order.
 - **Partly supported:** errors and other interfaces. You can compare them, call
   their methods, and use type assertions and type switches. `errors.New`,
@@ -107,14 +107,14 @@ It never passes without a proof.
 - **Up to a limit:** slices, strings and maps (say how long to cover with
   `proof.MaxLength`) and loops (16 rounds unless you set
   `proof.MaxIterations`).
-- **Not supported:** floats, channels and goroutines, recursion,
-  closures, `defer`, and package-level variables. The exception is an error
+- **Not supported:** floats, channels and goroutines, `defer`,
+  recursion that an input can reach, and package-level variables. The exception is an error
   that is never reassigned, such as `var ErrNotFound = errors.New("not found")`.
 - **Calls to other packages** are followed, including into the standard
   library and other modules, but only work if everything they use is
-  supported. `math/bits`, `cmp` and simple functions in `slices` and
-  `strings` mostly are. `slices.Sort`, `strings.Contains` and `strconv.Atoi`
-  aren't yet. Leaving your module adds about a second to a package's tests.
+  supported. `math/bits`, `cmp`, `maps`, `slices` (including sorting short
+  lists) and simple functions in `strings` mostly are. `sort.Slice`,
+  `strings.Contains` and `strconv.Atoi` aren't yet. Leaving your module adds about a second to a package's tests.
 - **Can be slow:** rules that mix several multiplications or divisions, and
   long slices. A few never finish.
 

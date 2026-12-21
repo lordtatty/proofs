@@ -116,7 +116,7 @@ func (f *Finder) funcsGivenTo(name string, count int, file string, line int) ([]
 		case *ssa.Function:
 			funcs = append(funcs, fn)
 		case *ssa.MakeClosure:
-			return nil, fmt.Errorf("%v: unsupported: property captures variables from the surrounding function", p.fset.Position(fn.Pos()))
+			funcs = append(funcs, fn.Fn.(*ssa.Function))
 		default:
 			return nil, fmt.Errorf("%v: unsupported: property must be a function literal or a named function", bestPos)
 		}

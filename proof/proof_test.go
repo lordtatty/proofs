@@ -173,17 +173,6 @@ func TestLoopCounterexampleWithinLimit(t *testing.T) {
 	assert.Equal(t, []string{"counterexample: n = 4"}, r.errors)
 }
 
-func TestCapturedVariablesAreRejected(t *testing.T) {
-	r := newRecorder(t)
-	limit := 10
-	proof.ForAll(r, func(x int) bool {
-		return x < limit || x >= limit
-	})
-	if assert.Len(t, r.errors, 1) {
-		assert.Contains(t, r.errors[0], "captures variables")
-	}
-}
-
 func TestBadSignatures(t *testing.T) {
 	cases := map[string]any{
 		"not a function": 42,

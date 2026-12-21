@@ -21,13 +21,14 @@ func TranslateSame(f, g *ssa.Function, opts Options) (tr *Translation, err error
 	names := paramNames(f)
 	in, copied := t.inputs(f), t.inputs(g)
 	params, args := in.params(names)
+	t.covered = in.covered()
 	_, copiedArgs := copied.params(names)
 
 	ex := &exec{t: t, fn: g, out: outcome{assume: term.True()}}
 	n := &node{reach: term.True()}
-	first := t.call(f, args, in.mem)
+	first := t.call(t.captured(f, in.mem), args, in.mem)
 	ex.include(n, first)
-	second := t.call(g, copiedArgs, copied.mem)
+	second := t.call(t.captured(g, copied.mem), copiedArgs, copied.mem)
 	ex.include(n, second)
 
 	same := term.True()

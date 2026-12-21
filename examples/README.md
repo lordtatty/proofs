@@ -20,6 +20,7 @@ Every property here is proved, so `-v` shows `proved for all inputs` for each.
 | `scores` | Slices and arrays, the maximum length of a slice, and `append` sharing memory |
 | `names` | Strings, and characters that take several bytes |
 | `orders` | Events behind an interface, type switches, and errors |
+| `discounts` | Functions that take and return functions |
 | `stock` | Maps, and loops over them in every possible order |
 
 ## Writing a property
@@ -47,7 +48,9 @@ rules.
   arrays and slices of these. Struct fields must all be exported. The proof
   covers every value of each, apart from those ruled out by `proof.Given`.
 - It can't take a pointer. Take the struct, and pass its address on.
-- It can't capture variables from the test. Pass everything as a parameter.
+- It can use a variable of the test only if that is set once, before it, to a
+  constant or a function literal, such as a helper. Pass anything else as a
+  parameter.
 - A guard clause that returns `true` early means the same as `proof.Given`.
 - Loops are unrolled 16 times by default. If some input needs more, the test
   fails with `cannot prove` and an example input. Narrow the inputs with

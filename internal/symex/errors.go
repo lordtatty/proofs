@@ -39,6 +39,8 @@ func (ex *exec) modelled(n *node, in *ssa.Call, callee *ssa.Function, args []val
 		callee = generic
 	}
 	switch callee.String() {
+	case "maps.clone": // behind maps.Clone, and not written in Go
+		return ex.clonedMap(n, args[0].(*interfaceVal)), true
 	case "errors.New":
 		return newError(&errorVal{text: args[0].(*sliceVal)}), true
 	case "fmt.Errorf":
@@ -169,7 +171,7 @@ func (ex *exec) errorIs(n *node, in *ssa.Call, err, target *interfaceVal) value 
 			return same
 		}
 		rest := path.when(term.Not(same))
-		says := ex.result(rest, in, is, []value{h.val, target}).(*term.Term)
+		says := ex.result(rest, in, closure{fn: is}, []value{h.val, target}).(*term.Term)
 		path.mem = eitherMemory(same, path.mem, rest.mem)
 		return term.Or(same, says)
 	})
@@ -272,10 +274,10 @@ func (ex *exec) unwrapped(n *node, in *ssa.Call, h held) []*interfaceVal {
 		return errs
 	}
 	if unwrap := ex.methodLike(h.typ, "Unwrap", nil, errorType); unwrap != nil {
-		return []*interfaceVal{ex.result(n, in, unwrap, []value{h.val}).(*interfaceVal)}
+		return []*interfaceVal{ex.result(n, in, closure{fn: unwrap}, []value{h.val}).(*interfaceVal)}
 	}
 	if unwrap := ex.methodLike(h.typ, "Unwrap", nil, types.NewSlice(errorType)); unwrap != nil {
-		return ex.interfacesIn(n, ex.result(n, in, unwrap, []value{h.val}).(*sliceVal), in.Pos())
+		return ex.interfacesIn(n, ex.result(n, in, closure{fn: unwrap}, []value{h.val}).(*sliceVal), in.Pos())
 	}
 	return nil
 }

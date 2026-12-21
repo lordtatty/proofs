@@ -61,7 +61,7 @@ func (ex *exec) appended(n *node, in *ssa.Call, s, t *sliceVal, elem types.Type)
 // shared reports whether anything used after the call in may refer to the
 // array behind s.
 func (ex *exec) shared(n *node, in *ssa.Call, s *sliceVal) bool {
-	used := inUse(append(slices.Clone(ex.t.callers), frame{n, in}), n.mem)
+	used := inUse(append(slices.Clone(ex.t.callers), frame{ex, n, in}), n.mem)
 	return slices.ContainsFunc(s.array.targets, func(tg target) bool { return used[tg.obj] })
 }
 

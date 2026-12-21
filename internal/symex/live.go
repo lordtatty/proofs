@@ -9,6 +9,7 @@ import (
 
 // frame is a point the code has reached in one function: after instr in n.
 type frame struct {
+	ex    *exec
 	n     *node
 	instr ssa.Instruction
 }
@@ -45,6 +46,12 @@ func reachableFrom(mem memory, visit func(value), vals ...value) map[*object]boo
 		case *interfaceVal:
 			for _, h := range v.held {
 				walk(h.val)
+			}
+		case *funcVal:
+			for _, c := range v.funcs {
+				for _, f := range c.free {
+					walk(f)
+				}
 			}
 		case *mapVal:
 			for _, s := range v.slots {

@@ -243,3 +243,11 @@ func (ex *exec) nextEntry(n *node, in *ssa.Next, it *mapIterator) value {
 	n.mem[it.at] = &compositeVal{parts: next}
 	return &compositeVal{parts: []value{term.And(more, inTime), key, val}}
 }
+
+// clonedMap returns a copy of the map that v holds, which isn't nil.
+func (ex *exec) clonedMap(n *node, v *interfaceVal) value {
+	ref := v.held[0].val.(*pointerVal)
+	obj := &object{name: "map"}
+	n.mem[obj] = ex.entries(n, ref)
+	return holding(v.held[0].typ, pointerTo(obj))
+}

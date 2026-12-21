@@ -42,7 +42,7 @@
 // Only part of Go can be proved so far: integers, bools, strings, structs,
 // arrays, slices, maps, pointers and interfaces, and functions built from
 // these, in any package.
-// Anything else (maps, floats, closures, ...) fails the test with "cannot
+// Anything else (floats, channels, recursion, ...) fails the test with "cannot
 // prove" and the reason, rather than passing without a proof.
 package proof
 
@@ -69,7 +69,8 @@ import (
 //
 // Go visits the entries of a map in any order. A proof covers every order.
 //
-// It must not capture variables from the surrounding test.
+// It can use a variable of the surrounding test that is set just once, before
+// it, to a constant or a function literal.
 //
 // ForAll passes silently when the property is proved (go test -v shows
 // "proved for all inputs", and any MaxLength). Otherwise it marks t as failed, with one of:
