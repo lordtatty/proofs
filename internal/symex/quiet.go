@@ -8,9 +8,34 @@ import (
 	"golang.org/x/tools/go/ssa"
 )
 
-// printsQuietly gives up if printing a typ with package fmt may change
-// something, as that can call methods of typ and of whatever is inside it.
-func (ex *exec) printsQuietly(typ types.Type, pos token.Pos) {
+// printsQuietly gives up if printing v with package fmt may change something,
+// as that can call methods of what v holds and of whatever is inside it.
+func (ex *exec) printsQuietly(n *node, v *interfaceVal, pos token.Pos) {
+	var outer types.Type
+	reachableFrom(n.mem, func(inner value) {
+		x, ok := inner.(*interfaceVal)
+		if !ok {
+			return
+		}
+		for _, h := range x.held {
+			if h.typ == modelledError || h.when.IsFalse() {
+				continue
+			}
+			what := "fmt.Errorf with a "
+			if outer == nil {
+				outer = h.typ
+			} else if x != v {
+				what += outer.String() + ", which may hold a "
+			}
+			ex.typePrintsQuietly(h.typ, what, pos)
+		}
+	}, v)
+}
+
+// typePrintsQuietly is printsQuietly for a value of type typ, leaving out what
+// any interfaces inside it hold.
+func (ex *exec) typePrintsQuietly(typ types.Type, what string, pos token.Pos) {
+	what += typ.String()
 	var seen []types.Type
 	var visit func(t types.Type)
 	visit = func(t types.Type) {
@@ -18,16 +43,14 @@ func (ex *exec) printsQuietly(typ types.Type, pos token.Pos) {
 			return
 		}
 		seen = append(seen, t)
-		what := "fmt.Errorf with a " + typ.String()
+		inside := what
 		if t != typ {
-			what += ", which may hold a " + t.String()
+			inside += ", which may hold a " + t.String()
 		}
 		if name := loudMethod(ex.fn.Prog, t, nil); name != "" {
-			unsupported(ex.fn, pos, what+", whose "+name+" method may change something")
+			unsupported(ex.fn, pos, inside+", whose "+name+" method may change something")
 		}
 		switch u := t.Underlying().(type) {
-		case *types.Interface:
-			unsupported(ex.fn, pos, what)
 		case *types.Struct:
 			for f := range u.Fields() {
 				visit(f.Type())
@@ -98,6 +121,10 @@ func isQuiet(fn *ssa.Function, callers []*ssa.Function) bool {
 }
 
 func callsQuietly(in *ssa.Call, callers []*ssa.Function) bool {
+	if in.Call.IsInvoke() {
+		name := in.Call.Method.Name()
+		return (name == "Error" || name == "String") && isInsideReceiver(in.Call.Value, callers)
+	}
 	if b, ok := in.Call.Value.(*ssa.Builtin); ok {
 		return b.Name() == "len" || b.Name() == "cap" || b.Name() == "min" || b.Name() == "max"
 	}
@@ -116,11 +143,68 @@ func callsQuietly(in *ssa.Call, callers []*ssa.Function) bool {
 // something with a method that changes things. Values are put in interfaces,
 // and those in an array, to pass them to a function such as fmt.Sprint.
 func isQuietToPrint(v ssa.Value, callers []*ssa.Function) bool {
-	if !types.IsInterface(v.Type()) {
+	if !types.IsInterface(v.Type()) || isInsideReceiver(v, callers) {
 		return true
 	}
 	made, ok := v.(*ssa.MakeInterface)
 	return ok && isPlain(made.X.Type()) && loudMethod(made.Parent().Prog, made.X.Type(), callers) == ""
+}
+
+// isInsideReceiver reports whether v is an interface read from inside the value
+// being printed, by the method that package fmt called. What such interfaces
+// hold is looked at separately; see printsQuietly.
+func isInsideReceiver(v ssa.Value, callers []*ssa.Function) bool {
+	if len(callers) != 1 || callers[0].Signature.Recv() == nil {
+		return false
+	}
+	for {
+		switch from := v.(type) {
+		case *ssa.Parameter:
+			return from == callers[0].Params[0]
+		case *ssa.Alloc:
+			return onlyHolds(from, callers[0].Params[0])
+		case *ssa.ChangeInterface:
+			v = from.X
+		case *ssa.UnOp:
+			if from.Op != token.MUL {
+				return false
+			}
+			v = from.X
+		case *ssa.FieldAddr:
+			v = from.X
+		case *ssa.Field:
+			v = from.X
+		case *ssa.IndexAddr:
+			v = from.X
+		default:
+			return false
+		}
+	}
+}
+
+// onlyHolds reports whether the variable at addr, or the part of one, is only
+// ever read, apart from being set to v.
+func onlyHolds(addr, v ssa.Value) bool {
+	for _, use := range *addr.Referrers() {
+		switch use := use.(type) {
+		case *ssa.Store:
+			if use.Addr != addr || use.Val != v {
+				return false
+			}
+		case *ssa.UnOp:
+		case *ssa.FieldAddr:
+			if !onlyHolds(use, nil) {
+				return false
+			}
+		case *ssa.IndexAddr:
+			if use.X != addr || !onlyHolds(use, nil) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // isOwn reports whether addr points into a variable of the function it is in.

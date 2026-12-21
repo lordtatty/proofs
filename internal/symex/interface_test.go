@@ -142,6 +142,119 @@ func NilPointerIsNotNil(a, b int8) int8 {
 	return 0
 }
 
+type meters int8
+
+func pickAny(a int8) any {
+	switch {
+	case a < -40:
+		return nil
+	case a < 0:
+		return a
+	case a < 40:
+		return meters(a)
+	}
+	return "text"
+}
+
+func Asserted(a, b int8) int8 {
+	v := pickAny(a)
+	if n, ok := v.(int8); ok {
+		return n ^ b
+	}
+	m, ok := v.(meters)
+	if ok {
+		return int8(m) + 1
+	}
+	if m != 0 {
+		return -99
+	}
+	if s, ok := v.(string); ok {
+		return int8(len(s))
+	}
+	return 7
+}
+
+type sized interface{ size() int8 }
+
+type crate struct{ w int8 }
+
+func (c crate) size() int8 { return c.w }
+
+type barrel struct{ r int8 }
+
+func (b *barrel) size() int8 { return b.r }
+
+func Switched(a, b int8) int8 {
+	var v any = crate{a}
+	if a > 9 {
+		v = &barrel{a}
+	}
+	if a > 19 {
+		v = barrel{a} // its pointer has the method, but it doesn't
+	}
+	if a > 29 {
+		v = b
+	}
+	if a > 39 {
+		v = nil
+	}
+	switch v := v.(type) {
+	case nil:
+		return -1
+	case int8, bool:
+		if v == b {
+			return -2
+		}
+		return -3
+	case sized:
+		if v == nil {
+			return -9
+		}
+		if c, ok := v.(crate); ok {
+			return c.w
+		}
+		return -4
+	}
+	return -5
+}
+
+type counter interface{ add(n int8) int8 }
+
+type plain struct{ total int8 }
+
+func (p *plain) add(n int8) int8 { p.total += n; return p.total }
+
+type double struct{ plain }
+
+func (d *double) add(n int8) int8 { return d.plain.add(n) + d.plain.add(n) }
+
+type fixed int8
+
+func (f fixed) add(n int8) int8 { return int8(f) - n }
+
+type outer struct{ counter }
+
+func Dispatched(a, b int8) int8 {
+	p, d := &plain{a}, &double{plain{b}}
+	f := fixed(3)
+	var c counter = p
+	if a > 0 {
+		c = d
+	}
+	if a > 20 {
+		c = f
+	}
+	if a > 40 {
+		c = &f
+	}
+	if a > 60 {
+		c = outer{p}
+	}
+	first := c.add(b)
+	second := c.add(1)
+	return first ^ second ^ p.total ^ d.total
+}
+
 // end of source
 `
 
@@ -158,6 +271,9 @@ func TestInterfacesMatchGo(t *testing.T) {
 		"ErrorInStruct":      errorInStruct,
 		"FirstError":         firstError,
 		"NilPointerIsNotNil": nilPointerIsNotNil,
+		"Asserted":           asserted,
+		"Switched":           switched,
+		"Dispatched":         dispatched,
 		// more cases
 	})
 }
@@ -294,4 +410,117 @@ func nilPointerIsNotNil(a, b int8) int8 {
 		return 1
 	}
 	return 0
+}
+
+type meters int8
+
+func pickAnyGo(a int8) any {
+	switch {
+	case a < -40:
+		return nil
+	case a < 0:
+		return a
+	case a < 40:
+		return meters(a)
+	}
+	return "text"
+}
+
+func asserted(a, b int8) int8 {
+	v := pickAnyGo(a)
+	if n, ok := v.(int8); ok {
+		return n ^ b
+	}
+	m, ok := v.(meters)
+	if ok {
+		return int8(m) + 1
+	}
+	if m != 0 {
+		return -99
+	}
+	if s, ok := v.(string); ok {
+		return int8(len(s))
+	}
+	return 7
+}
+
+type sized interface{ size() int8 }
+
+type crate struct{ w int8 }
+
+func (c crate) size() int8 { return c.w }
+
+type barrel struct{ r int8 }
+
+func (b *barrel) size() int8 { return b.r }
+
+func switched(a, b int8) int8 {
+	var v any = crate{a}
+	if a > 9 {
+		v = &barrel{a}
+	}
+	if a > 19 {
+		v = barrel{a} // its pointer has the method, but it doesn't
+	}
+	if a > 29 {
+		v = b
+	}
+	if a > 39 {
+		v = nil
+	}
+	switch v := v.(type) {
+	case nil:
+		return -1
+	case int8, bool:
+		if v == b {
+			return -2
+		}
+		return -3
+	case sized:
+		if v == nil {
+			return -9
+		}
+		if c, ok := v.(crate); ok {
+			return c.w
+		}
+		return -4
+	}
+	return -5
+}
+
+type counter interface{ add(n int8) int8 }
+
+type plain struct{ total int8 }
+
+func (p *plain) add(n int8) int8 { p.total += n; return p.total }
+
+type double struct{ plain }
+
+func (d *double) add(n int8) int8 { return d.plain.add(n) + d.plain.add(n) }
+
+type fixed int8
+
+func (f fixed) add(n int8) int8 { return int8(f) - n }
+
+type outer struct{ counter }
+
+func dispatched(a, b int8) int8 {
+	p, d := &plain{a}, &double{plain{b}}
+	f := fixed(3)
+	var c counter = p
+	if a > 0 {
+		c = d
+	}
+	if a > 20 {
+		c = f
+	}
+	if a > 40 {
+		c = &f
+	}
+	if a > 60 {
+		c = outer{p}
+	}
+	first := c.add(b)
+	second := c.add(1)
+	return first ^ second ^ p.total ^ d.total
 }

@@ -19,6 +19,7 @@ Every property here is proved, so `-v` shows `proved for all inputs` for each.
 | `bank` | Structs, methods that change them through pointers, and nil pointers |
 | `scores` | Slices and arrays, the maximum length of a slice, and `append` sharing memory |
 | `names` | Strings, and characters that take several bytes |
+| `orders` | Events behind an interface, type switches, and errors |
 
 ## Writing a property
 
@@ -63,13 +64,8 @@ rules.
   strings, or structs or arrays of these.
 - Go doesn't promise how much spare capacity `append` leaves, so a property
   that relies on it fails with `cannot prove`.
-- Supported so far: integers, bools, strings (including `range`, and
-  converting to and from `[]byte`), structs, pointers, arrays and slices
-  (indexing, slicing, `len`, `cap`, `make`, `append` and `copy`), arithmetic
-  including `/` and `%`, bitwise operators and shifts, conversions between
-  integer types, comparisons, `if`/`else`, `&&`, `||`, loops, `panic`, and
-  calls to other such functions in this module that return at most one
-  value. Anything else fails the test with `cannot prove` and the reason.
+- Code that isn't supported yet fails the test with `cannot prove` and the
+  reason. See [what it can't do yet](../docs/when-to-use.md#what-it-cant-do-yet).
 
 ## Watching proofs fail
 

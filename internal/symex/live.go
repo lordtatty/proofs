@@ -16,37 +16,52 @@ type frame struct {
 // inUse returns every variable the code may still read or write once each of
 // frames carries on, starting with mem.
 func inUse(frames []frame, mem memory) map[*object]bool {
+	var vals []value
+	for _, f := range frames {
+		live := liveAfter(f.instr)
+		for v, val := range f.n.env {
+			if live[v] {
+				vals = append(vals, val)
+			}
+		}
+	}
+	return reachableFrom(mem, func(value) {}, vals...)
+}
+
+// reachableFrom calls visit with each of vals and every value that they lead
+// to in mem, and returns the variables on the way.
+func reachableFrom(mem memory, visit func(value), vals ...value) map[*object]bool {
 	found := map[*object]bool{}
-	var visit func(v value)
-	visit = func(v value) {
+	var walk func(v value)
+	walk = func(v value) {
+		visit(v)
 		switch v := v.(type) {
 		case *compositeVal:
 			for _, p := range v.parts {
-				visit(p)
+				walk(p)
 			}
 		case *sliceVal:
-			visit(v.array)
+			walk(v.array)
 		case *interfaceVal:
 			for _, h := range v.held {
-				visit(h.val)
+				walk(h.val)
+			}
+		case *errorVal:
+			for _, err := range v.wrapped {
+				walk(err)
 			}
 		case *pointerVal:
 			for _, tg := range v.targets {
 				if !found[tg.obj] {
 					found[tg.obj] = true
-					visit(mem[tg.obj])
-					visit(tg.obj.fixed)
+					walk(mem[tg.obj])
+					walk(tg.obj.fixed)
 				}
 			}
 		}
 	}
-	for _, f := range frames {
-		live := liveAfter(f.instr)
-		for v, val := range f.n.env {
-			if live[v] {
-				visit(val)
-			}
-		}
+	for _, v := range vals {
+		walk(v)
 	}
 	return found
 }

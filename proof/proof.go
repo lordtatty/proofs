@@ -40,7 +40,8 @@
 // To prove that a rewritten function still does what the old one did, use Same.
 //
 // Only part of Go can be proved so far: integers, bools, strings, structs,
-// arrays, slices and pointers, and functions built from these, in any package.
+// arrays, slices, pointers and interfaces, and functions built from these, in
+// any package.
 // Anything else (maps, floats, closures, ...) fails the test with "cannot
 // prove" and the reason, rather than passing without a proof.
 package proof

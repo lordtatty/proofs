@@ -283,11 +283,7 @@ type exec struct {
 func (ex *exec) leave(mem memory) {
 	if len(ex.returns) == 0 {
 		// It always panics or loops too long, so any result will do.
-		var zeros []value
-		for r := range ex.fn.Signature.Results().Variables() {
-			zeros = append(zeros, zeroValue(ex.fn, r.Type(), ex.fn.Pos()))
-		}
-		ex.out.mem, ex.out.result = mem, asOne(zeros)
+		ex.out.mem, ex.out.result = mem, zeroResult(ex.fn, ex.fn.Signature, ex.fn.Pos())
 		return
 	}
 	var conds []*term.Term
@@ -304,6 +300,15 @@ func (ex *exec) leave(mem memory) {
 	}
 	ex.out.mem = mergedMemory(conds, mems)
 	ex.out.result = firstWhere(conds, vals)
+}
+
+// zeroResult returns the zero values of sig's results, as asOne does.
+func zeroResult(fn *ssa.Function, sig *types.Signature, pos token.Pos) value {
+	var zeros []value
+	for r := range sig.Results().Variables() {
+		zeros = append(zeros, zeroValue(fn, r.Type(), pos))
+	}
+	return asOne(zeros)
 }
 
 // asOne returns a function's results as the single value a call to it has.
@@ -424,6 +429,8 @@ func (ex *exec) instruction(n *node, instr ssa.Instruction) {
 		}
 	case *ssa.ChangeInterface:
 		n.env[in] = ex.value(n, in.X)
+	case *ssa.TypeAssert:
+		n.env[in] = ex.asserted(n, in)
 	case *ssa.BinOp:
 		n.env[in] = ex.binOp(n, in)
 	case *ssa.UnOp:
@@ -492,8 +499,6 @@ func feature(instr ssa.Instruction) string {
 		return "defer"
 	case *ssa.Go:
 		return "goroutines"
-	case *ssa.TypeAssert:
-		return "type assertions and type switches"
 	case *ssa.MakeClosure:
 		return "a function literal that uses variables from outside it"
 	}
@@ -755,16 +760,18 @@ func (ex *exec) call(n *node, in *ssa.Call) {
 		n.env[in] = ex.builtin(n, in, b.Name())
 		return
 	}
-	callee := in.Call.StaticCallee()
-	if in.Call.IsInvoke() {
-		unsupported(ex.fn, in.Pos(), "calling a method of an interface")
-	}
-	if callee == nil {
-		unsupported(ex.fn, in.Pos(), "calling a function held in a variable")
-	}
 	args := make([]value, len(in.Call.Args))
 	for i, a := range in.Call.Args {
 		args[i] = ex.value(n, a)
+	}
+	if in.Call.IsInvoke() {
+		x := ex.value(n, in.Call.Value).(*interfaceVal)
+		n.env[in] = ex.invoked(n, in, x, in.Call.Method, args)
+		return
+	}
+	callee := in.Call.StaticCallee()
+	if callee == nil {
+		unsupported(ex.fn, in.Pos(), "calling a function held in a variable")
 	}
 
 	if callee.Pkg != nil && callee.Pkg.Pkg.Path() == assumePkg && callee.Name() == assumeName {
@@ -776,6 +783,12 @@ func (ex *exec) call(n *node, in *ssa.Call) {
 		n.env[in] = v
 		return
 	}
+	n.env[in] = ex.result(n, in, callee, args)
+}
+
+// result calls callee as part of in, and returns its result, or nil if it
+// has none.
+func (ex *exec) result(n *node, in *ssa.Call, callee *ssa.Function, args []value) value {
 	if slices.Contains(ex.t.stack, callee) {
 		unsupported(ex.fn, in.Pos(), "recursion, as "+callee.Name()+" ends up calling itself")
 	}
@@ -787,10 +800,8 @@ func (ex *exec) call(n *node, in *ssa.Call) {
 	sub := ex.t.call(callee, args, n.mem)
 	ex.t.callers = ex.t.callers[:len(ex.t.callers)-1]
 	n.mem = sub.mem
-	if sub.result != nil {
-		n.env[in] = sub.result
-	}
 	ex.include(n, sub)
+	return sub.result
 }
 
 // include adds what a call made at n can lead to.

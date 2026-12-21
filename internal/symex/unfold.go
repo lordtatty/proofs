@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/constant"
 	"go/token"
+	"maps"
 	"sort"
 	"strings"
 
@@ -29,6 +30,14 @@ type node struct {
 	reach *term.Term // when control reaches this node
 	env   env        // values when it does; unset if it never does
 	mem   memory     // what each variable holds when it does; likewise
+}
+
+// when returns the part of n where cond holds too, with memory of its own.
+func (n *node) when(cond *term.Term) *node {
+	path := *n
+	path.reach = term.And(n.reach, cond)
+	path.mem = maps.Clone(n.mem)
+	return &path
 }
 
 // edge is control flowing from one node to the next block.

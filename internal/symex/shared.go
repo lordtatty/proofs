@@ -5,6 +5,7 @@ import (
 	"go/token"
 	"go/types"
 	"slices"
+	"strings"
 
 	"golang.org/x/tools/go/ssa"
 )
@@ -42,7 +43,7 @@ func (ex *exec) sharedError(load ssa.Instruction, g *ssa.Global) value {
 	if mayChange(g, set) {
 		unsupported(ex.fn, instrPos(load), what+", which other code may change")
 	}
-	err := newError()
+	err := newError(&errorVal{text: textSet(ex.fn, set.Val.(*ssa.Call), instrPos(load))})
 	ex.t.shared[g] = err
 	return err
 }
@@ -66,6 +67,20 @@ func makesPlainError(v ssa.Value) bool {
 		return ok && len(wrapped) == 0
 	}
 	return false
+}
+
+// textSet returns the text of the error that call, which makesPlainError,
+// makes, or nil if it isn't simply its argument.
+func textSet(fn *ssa.Function, call *ssa.Call, pos token.Pos) *sliceVal {
+	arg, ok := call.Call.Args[0].(*ssa.Const)
+	if !ok {
+		return nil
+	}
+	text := constant.StringVal(arg.Value)
+	if call.Call.StaticCallee().String() != "errors.New" && strings.Contains(text, "%") {
+		return nil
+	}
+	return constantString(fn, text, pos)
 }
 
 // mayChange reports whether anything but set, which gives g its first value,

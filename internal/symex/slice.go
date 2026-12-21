@@ -170,6 +170,8 @@ func (ex *exec) builtin(n *node, in *ssa.Call, name string) value {
 			ex.clear(n, s, arg.Type().Underlying().(*types.Slice).Elem(), in.Pos())
 			return nil
 		}
+	case "ssa:wrapnilchk": // comes before copying the T that a *T points at
+		return ex.value(n, arg)
 	case "min", "max":
 		return ex.extreme(n, in, name == "min")
 	}

@@ -115,3 +115,8 @@ func mergedMemory(conds []*term.Term, mems []memory) memory {
 	}
 	return merged
 }
+
+// eitherMemory is "if cond then a else b".
+func eitherMemory(cond *term.Term, a, b memory) memory {
+	return mergedMemory([]*term.Term{cond, term.Not(cond)}, []memory{a, b})
+}

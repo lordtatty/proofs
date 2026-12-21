@@ -1097,19 +1097,9 @@ func Sorted(xs []int) bool {
 
 func NoSource(x int) bool
 
-func Assertion(x int) bool {
-	var v any = x
-	return v.(int) == x
-}
-
 type failure struct{}
 
 func (failure) Error() string { return "failed" }
-
-func Method(x int) bool {
-	var err error = failure{}
-	return err.Error() == "failed"
-}
 
 func Uncomparable(xs []int) bool {
 	var v any = xs
@@ -1136,10 +1126,11 @@ type lax struct{}
 
 func (lax) Error() string { return "" }
 
-func (lax) Is(error) bool { return true }
+func (lax) As(any) bool { return true }
 
-func OwnIs(x int) bool {
-	return errors.Is(lax{}, failure{})
+func OwnAs(x int) bool {
+	var f failure
+	return errors.As(lax{}, &f)
 }
 
 func Reordered(x int) bool {
@@ -1250,6 +1241,49 @@ func PrintsLoudField(x int) bool {
 	return fmt.Errorf("%w", loud{}) != nil
 }
 
+type swaps struct{ cause any }
+
+func (e swaps) Error() string {
+	e.cause = latest
+	return fmt.Sprint(e.cause)
+}
+
+func SwapsCause(x int) bool {
+	return fmt.Errorf("%v", swaps{1}) != nil
+}
+
+type because struct{ cause any }
+
+func (e because) Error() string { return fmt.Sprint(e.cause) }
+
+func LoudCause(x int) bool {
+	return fmt.Errorf("%v", because{&counter{x}}) != nil
+}
+
+func FormattedText(x int) bool {
+	err := fmt.Errorf("%d", x)
+	return err.Error() != ""
+}
+
+func AsksForUnwrap(x int) bool {
+	err := fmt.Errorf("%d", x)
+	_, ok := err.(interface{ Unwrap() error })
+	return !ok
+}
+
+var newest replaced
+
+type replaced struct{ cause any }
+
+func (e replaced) Error() string {
+	e = newest
+	return fmt.Sprint(e.cause)
+}
+
+func SwapsItself(x int) bool {
+	return fmt.Errorf("%v", replaced{1}) != nil
+}
+
 // end of unsupported
 `
 
@@ -1277,15 +1311,13 @@ func TestUnsupported(t *testing.T) {
 		{"FuncVar", "type func(int) int", "FuncVar(x int)"},
 		{"Sorted", "calling slices.Sort, as its Go source isn't available", "slices.Sort(xs)"},
 		{"NoSource", "calling NoSource, as its Go source isn't available", "NoSource(x int)"},
-		{"Assertion", "type assertions and type switches", "v.(int)"},
-		{"Method", "calling a method of an interface", "err.Error()"},
 		{"Uncomparable", "comparing interfaces that may hold a []int, which panics", "v == v"},
 		{"SideEffect", "fmt.Errorf with a *p.counter, whose String method may change something", "fmt.Errorf(\"%v\", c)"},
 		{"SideEffectInside", "fmt.Errorf with a p.order, which may hold a *p.counter, whose String method may change something", "fmt.Errorf(\"%v\", order"},
-		{"OwnIs", "errors.Is with a p.lax, which has its own Is method", "errors.Is(lax{}"},
+		{"OwnAs", "errors.As with a p.lax, which has its own As method", "errors.As(lax{}"},
 		{"Reordered", "fmt.Errorf with * or [ in its format", "%[1]w"},
 		{"PrintsAnother", "fmt.Errorf with a p.report, whose String method may change something", "fmt.Errorf(\"%v\", report"},
-		{"PrintsAny", "fmt.Errorf with a p.boxed, which may hold a any", "fmt.Errorf(\"%v\", boxed"},
+		{"PrintsAny", "fmt.Errorf with a p.boxed, which may hold a *p.counter, whose String method may change something", "fmt.Errorf(\"%v\", boxed"},
 		{"PrintsStored", "fmt.Errorf with a *p.last, whose String method may change something", "fmt.Errorf(\"%v\", &last"},
 		{"KeepsLog", "fmt.Errorf with a *p.journal, whose String method may change something", "fmt.Errorf(\"%v\", j)"},
 		{"Reassigned", "package-level variable errReset, which other code may change", "errReset != nil"},
@@ -1296,6 +1328,11 @@ func TestUnsupported(t *testing.T) {
 		{"NeverSet", "package-level variable errUnset, which isn't set by errors.New", "errUnset == nil"},
 		{"PrintsMap", "fmt.Errorf with a p.ledger, which may hold a *p.counter, whose String method may change something", "fmt.Errorf(\"%v\", ledger"},
 		{"PrintsLoudField", "fmt.Errorf with a p.loud, whose Error method may change something", "fmt.Errorf(\"%w\", loud"},
+		{"SwapsCause", "fmt.Errorf with a p.swaps, whose Error method may change something", "fmt.Errorf(\"%v\", swaps"},
+		{"LoudCause", "fmt.Errorf with a p.because, which may hold a *p.counter, whose String method may change something", "fmt.Errorf(\"%v\", because"},
+		{"FormattedText", "the text of an error from fmt.Errorf or errors.Join", "err.Error()"},
+		{"AsksForUnwrap", "asking whether an error has an Unwrap method; use errors.Is or errors.As", "err.(interface{ Unwrap"},
+		{"SwapsItself", "fmt.Errorf with a p.replaced, whose Error method may change something", "fmt.Errorf(\"%v\", replaced"},
 		// more cases
 	}
 	for _, c := range cases {

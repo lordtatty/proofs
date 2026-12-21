@@ -18,6 +18,7 @@ import (
 //   - *pointerVal
 //   - *sliceVal, for a slice or string
 //   - *interfaceVal
+//   - *errorVal, which only a modelledError points at
 //   - *iterator, for a range loop over a string
 //
 // Values are immutable, so they can be shared between paths.

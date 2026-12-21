@@ -97,10 +97,11 @@ It never passes without a proof.
 
 - **Supported:** integers, bools, strings, structs, pointers, arrays, slices,
   methods and generic functions.
-- **Partly supported:** errors and other interfaces. You can return them,
-  check them for nil and compare them. `errors.New`, `fmt.Errorf` and
-  `errors.Is` work. Type assertions, `errors.As` and calling a method of an
-  interface, such as `err.Error()`, don't yet.
+- **Partly supported:** errors and other interfaces. You can compare them, call
+  their methods, and use type assertions and type switches. `errors.New`,
+  `fmt.Errorf`, `errors.Is`, `errors.As` and `errors.Join` work, but reading
+  the text of an error made by `fmt.Errorf` doesn't yet. A property can't take
+  an interface as a parameter, so build it from simpler ones.
 - **Up to a limit:** slices and strings (say how long to cover with
   `proof.MaxLength`) and loops (16 rounds unless you set
   `proof.MaxIterations`).

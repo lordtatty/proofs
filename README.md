@@ -52,13 +52,9 @@ and the limits.
 
 ## Status
 
-Early. Proving works for integers, bools, strings, structs, pointers, arrays
-and slices (strings and slices up to a maximum length, with out-of-range
-detection): arithmetic including `/` and `%` (with divide-by-zero detection),
-bitwise operators, shifts, integer conversions, `if`/`else`, `&&`, `||`, loops (unrolled up to a
-limit), reading and writing through pointers (with nil detection), `panic`,
-and calls between such functions. Anything else is reported as
-"cannot prove", never passed silently.
+Early. Much everyday Go can be proved, but not all of it yet. See
+[what it can't do yet](docs/when-to-use.md#what-it-cant-do-yet). Anything else
+is reported as "cannot prove", never passed silently.
 
 ## Layout
 
