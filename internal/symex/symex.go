@@ -166,7 +166,7 @@ func Translate(fn *ssa.Function, opts Options) (tr *Translation, err error) {
 		arg, param := in.value(p.Name(), p.Type(), p.Pos())
 		args, params = append(args, arg), append(params, param)
 	}
-	t := &translator{opts: opts}
+	t := &translator{opts: opts, shared: map[*ssa.Global]*interfaceVal{}}
 	if fn.Signature.Results().Len() != 1 {
 		unsupported(fn, fn.Pos(), "function must return exactly one value: "+fn.Name())
 	}
@@ -190,9 +190,10 @@ func Translate(fn *ssa.Function, opts Options) (tr *Translation, err error) {
 // translator holds state shared across one Translate, including inlined calls.
 type translator struct {
 	opts    Options
-	stack   []*ssa.Function // functions being translated, to spot recursion
-	callers []frame         // where each function in stack but the last is waiting
-	vars    []*term.Term    // unknowns that aren't part of the input
+	stack   []*ssa.Function               // functions being translated, to spot recursion
+	callers []frame                       // where each function in stack but the last is waiting
+	vars    []*term.Term                  // unknowns that aren't part of the input
+	shared  map[*ssa.Global]*interfaceVal // see sharedError
 }
 
 // spareCapacity returns a new unknown: whether an append finds room that
@@ -381,6 +382,10 @@ func (ex *exec) instruction(n *node, instr ssa.Instruction) {
 	for i, v := range instr.Operands(nil) {
 		switch v := (*v).(type) {
 		case *ssa.Global:
+			if load, ok := instr.(*ssa.UnOp); ok {
+				n.env[load] = ex.sharedError(load, v)
+				return
+			}
 			unsupported(ex.fn, instrPos(instr), "package-level variable "+v.Name())
 		case *ssa.Function:
 			if i == 0 && namesItsFunction(instr) {
@@ -750,6 +755,10 @@ func (ex *exec) call(n *node, in *ssa.Call) {
 		return
 	}
 
+	if v, ok := ex.modelled(n, in, callee, args); ok {
+		n.env[in] = v
+		return
+	}
 	if slices.Contains(ex.t.stack, callee) {
 		unsupported(ex.fn, in.Pos(), "recursion, as "+callee.Name()+" ends up calling itself")
 	}

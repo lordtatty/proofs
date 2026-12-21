@@ -35,6 +35,7 @@ func inUse(frames []frame, mem memory) map[*object]bool {
 				if !found[tg.obj] {
 					found[tg.obj] = true
 					visit(mem[tg.obj])
+					visit(tg.obj.fixed)
 				}
 			}
 		}

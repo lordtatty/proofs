@@ -1015,8 +1015,11 @@ func TestStringsMatchGo(t *testing.T) {
 const unsupportedSrc = `package p
 
 import (
+	"errors"
+	"fmt"
 	"math/bits"
 	"slices"
+	"strings"
 )
 
 func Float(x float64) bool {
@@ -1113,6 +1116,140 @@ func Uncomparable(xs []int) bool {
 	return v == v
 }
 
+type counter struct{ n int }
+
+func (c *counter) String() string { c.n++; return "" }
+
+func SideEffect(x int) bool {
+	c := &counter{x}
+	_ = fmt.Errorf("%v", c)
+	return c.n == x
+}
+
+type order struct{ Lines []*counter }
+
+func SideEffectInside(x int) bool {
+	return fmt.Errorf("%v", order{}) != nil
+}
+
+type lax struct{}
+
+func (lax) Error() string { return "" }
+
+func (lax) Is(error) bool { return true }
+
+func OwnIs(x int) bool {
+	return errors.Is(lax{}, failure{})
+}
+
+func Reordered(x int) bool {
+	return fmt.Errorf("%[1]w", failure{}) != nil
+}
+
+type report struct{ c *counter }
+
+func (r report) String() string { return fmt.Sprint(r.c) }
+
+func PrintsAnother(x int) bool {
+	c := &counter{x}
+	_ = fmt.Errorf("%v", report{c})
+	return c.n == x
+}
+
+type boxed struct{ v any }
+
+func PrintsAny(x int) bool {
+	return fmt.Errorf("%v", boxed{&counter{x}}) != nil
+}
+
+var latest any
+
+type last struct{}
+
+func (*last) String() string { return fmt.Sprint(latest) }
+
+func PrintsStored(x int) bool {
+	return fmt.Errorf("%v", &last{}) != nil
+}
+
+type journal struct{ text strings.Builder }
+
+func (j *journal) String() string {
+	j.text.WriteString("printed")
+	return ""
+}
+
+func KeepsLog(j2 int) bool {
+	j := &journal{}
+	return fmt.Errorf("%v", j) != nil
+}
+
+var errReset = errors.New("reset")
+
+func reset() { errReset = nil }
+
+func Reassigned(x int) bool {
+	return errReset != nil
+}
+
+var errShown = errors.New("shown")
+
+func shown() *error { return &errShown }
+
+func AddressTaken(x int) bool {
+	return errShown != nil
+}
+
+var errMethod = errors.New("method")
+
+type resetter struct{}
+
+func (*resetter) reset() { func() { errMethod = nil }() }
+
+func InMethod(x int) bool {
+	return errMethod != nil
+}
+
+var errInit = errors.New("init")
+
+func init() { errInit = nil }
+
+func InInit(x int) bool {
+	return errInit != nil
+}
+
+var errOuter = fmt.Errorf("outer: %w", errShown)
+
+func NotPlain(x int) bool {
+	return errOuter != nil
+}
+
+var errUnset error
+
+func NeverSet(x int) bool {
+	return errUnset == nil
+}
+
+type ledger struct{ lines *map[string]*counter }
+
+func PrintsMap(x int) bool {
+	return fmt.Errorf("%v", ledger{}) != nil
+}
+
+var printed int
+
+type loudLevel int
+
+func (l loudLevel) String() string { printed++; return "" }
+
+type loud struct{ at loudLevel }
+
+func (e loud) Error() string { return fmt.Sprintf("at %v", e.at) }
+
+func PrintsLoudField(x int) bool {
+	return fmt.Errorf("%w", loud{}) != nil
+}
+
 // end of unsupported
 `
 
@@ -1143,6 +1280,22 @@ func TestUnsupported(t *testing.T) {
 		{"Assertion", "type assertions and type switches", "v.(int)"},
 		{"Method", "calling a method of an interface", "err.Error()"},
 		{"Uncomparable", "comparing interfaces that may hold a []int, which panics", "v == v"},
+		{"SideEffect", "fmt.Errorf with a *p.counter, whose String method may change something", "fmt.Errorf(\"%v\", c)"},
+		{"SideEffectInside", "fmt.Errorf with a p.order, which may hold a *p.counter, whose String method may change something", "fmt.Errorf(\"%v\", order"},
+		{"OwnIs", "errors.Is with a p.lax, which has its own Is method", "errors.Is(lax{}"},
+		{"Reordered", "fmt.Errorf with * or [ in its format", "%[1]w"},
+		{"PrintsAnother", "fmt.Errorf with a p.report, whose String method may change something", "fmt.Errorf(\"%v\", report"},
+		{"PrintsAny", "fmt.Errorf with a p.boxed, which may hold a any", "fmt.Errorf(\"%v\", boxed"},
+		{"PrintsStored", "fmt.Errorf with a *p.last, whose String method may change something", "fmt.Errorf(\"%v\", &last"},
+		{"KeepsLog", "fmt.Errorf with a *p.journal, whose String method may change something", "fmt.Errorf(\"%v\", j)"},
+		{"Reassigned", "package-level variable errReset, which other code may change", "errReset != nil"},
+		{"AddressTaken", "package-level variable errShown, which other code may change", "errShown != nil"},
+		{"InMethod", "package-level variable errMethod, which other code may change", "errMethod != nil"},
+		{"InInit", "package-level variable errInit, which other code may change", "errInit != nil"},
+		{"NotPlain", "package-level variable errOuter, which isn't set by errors.New", "errOuter != nil"},
+		{"NeverSet", "package-level variable errUnset, which isn't set by errors.New", "errUnset == nil"},
+		{"PrintsMap", "fmt.Errorf with a p.ledger, which may hold a *p.counter, whose String method may change something", "fmt.Errorf(\"%v\", ledger"},
+		{"PrintsLoudField", "fmt.Errorf with a p.loud, whose Error method may change something", "fmt.Errorf(\"%w\", loud"},
 		// more cases
 	}
 	for _, c := range cases {

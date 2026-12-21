@@ -124,3 +124,6 @@ func LiveAfterCall(fn *ssa.Function, name string) []string {
 	}
 	return live
 }
+
+// WrappedArgs is wrappedArgs, for tests.
+var WrappedArgs = wrappedArgs

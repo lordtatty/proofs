@@ -3,6 +3,7 @@ package proof_test
 import (
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"math/bits"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/lordtatty/go-proof/examples/bank"
 	"github.com/lordtatty/go-proof/examples/clamp"
@@ -1031,4 +1033,62 @@ func TestProvesFunctionsThatReturnErrors(t *testing.T) {
 
 	assert.Equal(t, []string{"proved for all inputs", "proved for all inputs"}, r.logs)
 	assert.Equal(t, []string{"counterexample: balance = 0, amount = 0"}, r.errors)
+}
+
+var errTooMuch = errors.New("not enough money")
+
+func spend(balance, amount int) (int, error) {
+	if amount <= 0 {
+		return balance, fmt.Errorf("spending %d: must be positive", amount)
+	}
+	if amount > balance {
+		return balance, fmt.Errorf("spending %d: %w", amount, errTooMuch)
+	}
+	return balance - amount, nil
+}
+
+func TestProvesWhichErrorAFunctionReturns(t *testing.T) {
+	// given a function that wraps a shared error
+	r := newRecorder(t)
+	proof.ForAll(r, func(balance, amount int) bool {
+		_, err := spend(balance, amount)
+		return errors.Is(err, errTooMuch) == (amount > 0 && amount > balance)
+	})
+	proof.ForAll(r, func(balance, amount int) bool {
+		_, err := spend(balance, amount)
+		return err == nil || errors.Is(err, errTooMuch)
+	})
+
+	assert.Equal(t, []string{"proved for all inputs"}, r.logs)
+	assert.Equal(t, []string{"counterexample: balance = 0, amount = 0"}, r.errors)
+}
+
+func readByte(left int) error {
+	if left == 0 {
+		return io.EOF
+	}
+	return nil
+}
+
+func TestProvesFunctionsThatReturnTheLibrarysErrors(t *testing.T) {
+	r := newRecorder(t)
+	proof.ForAll(r, func(left int) bool {
+		return (readByte(left) == io.EOF) == (left == 0)
+	})
+
+	assert.Equal(t, []string{"proved for all inputs"}, r.logs)
+	assert.Empty(t, r.errors)
+}
+
+// Never called, but it could be.
+func replaceShortBuffer() { io.ErrShortBuffer = nil }
+
+func TestCannotProveWithAnErrorThatAnotherPackageMayChange(t *testing.T) {
+	_ = replaceShortBuffer
+	r := newRecorder(t)
+	proof.ForAll(r, func(x int) bool { return io.ErrShortBuffer != nil })
+
+	assert.Empty(t, r.logs)
+	require.Len(t, r.errors, 1)
+	assert.Contains(t, r.errors[0], "package-level variable ErrShortBuffer, which other code may change")
 }
