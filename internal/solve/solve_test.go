@@ -136,7 +136,7 @@ func randomTerm(rng *rand.Rand, s term.Sort, names []string, depth int) *term.Te
 	}
 	x := randomTerm(rng, s, names, depth-1)
 	y := randomTerm(rng, s, names, depth-1)
-	switch rng.Intn(6) {
+	switch rng.Intn(19) {
 	case 0:
 		return term.Add(x, y)
 	case 1:
@@ -147,8 +147,36 @@ func randomTerm(rng *rand.Rand, s term.Sort, names []string, depth int) *term.Te
 		return term.Neg(x)
 	case 4:
 		return term.Ite(randomCondition(rng, s, names, depth-1), x, y)
-	default:
+	case 5:
 		return term.Ite(term.Slt(x, y), y, x)
+	case 6:
+		return term.Udiv(x, y)
+	case 7:
+		return term.Urem(x, y)
+	case 8:
+		return term.Sdiv(x, y)
+	case 9:
+		return term.Srem(x, y)
+	case 10:
+		return term.BvAnd(x, y)
+	case 11:
+		return term.BvOr(x, y)
+	case 12:
+		return term.BvXor(x, y)
+	case 13:
+		return term.BvNot(x)
+	case 14:
+		return term.Shl(x, y)
+	case 15:
+		return term.Lshr(x, y)
+	case 16:
+		return term.Ashr(x, y)
+	case 17:
+		// Round trip through a wider width.
+		w := s.Width() + 1 + rng.Intn(4)
+		return term.Trunc(term.Add(term.SignExt(x, w), term.ZeroExt(y, w)), s.Width())
+	default:
+		return term.Trunc(term.Lshr(term.SignExt(x, s.Width()+3), term.Int(s.Width()+3, 2)), s.Width())
 	}
 }
 

@@ -68,12 +68,33 @@ func TestEvalMatchesGo(t *testing.T) {
 		{"ule", term.Ule(x, y), func(a, b int8) uint64 { return bit(uint8(a) <= uint8(b)) }},
 		{"ugt", term.Ugt(x, y), func(a, b int8) uint64 { return bit(uint8(a) > uint8(b)) }},
 		{"uge", term.Uge(x, y), func(a, b int8) uint64 { return bit(uint8(a) >= uint8(b)) }},
+		{"sdiv", term.Sdiv(x, y), func(a, b int8) uint64 { return ifNonZero(b, func() int8 { return a / b }) }},
+		{"srem", term.Srem(x, y), func(a, b int8) uint64 { return ifNonZero(b, func() int8 { return a % b }) }},
+		{"udiv", term.Udiv(x, y), func(a, b int8) uint64 { return udiv(uint8(a), uint8(b)) }},
+		{"urem", term.Urem(x, y), func(a, b int8) uint64 { return urem(uint8(a), uint8(b)) }},
+		{"and", term.BvAnd(x, y), func(a, b int8) uint64 { return u(a & b) }},
+		{"or", term.BvOr(x, y), func(a, b int8) uint64 { return u(a | b) }},
+		{"xor", term.BvXor(x, y), func(a, b int8) uint64 { return u(a ^ b) }},
+		{"not", term.BvNot(x), func(a, b int8) uint64 { return u(^a) }},
+		{"shl", term.Shl(x, y), func(a, b int8) uint64 { return u(a << uint8(b)) }},
+		{"lshr", term.Lshr(x, y), func(a, b int8) uint64 { return uint64(uint8(a) >> uint8(b)) }},
+		{"ashr", term.Ashr(x, y), func(a, b int8) uint64 { return u(a >> uint8(b)) }},
+		{"sext", term.Trunc(term.SignExt(x, 16), 8), func(a, b int8) uint64 { return u(int8(int16(a))) }},
+		{"sext-high", term.Trunc(term.Lshr(term.SignExt(x, 16), term.Int(16, 8)), 8),
+			func(a, b int8) uint64 { return uint64(uint8(uint16(int16(a)) >> 8)) }},
+		{"zext-high", term.Trunc(term.Lshr(term.ZeroExt(x, 16), term.Int(16, 8)), 8),
+			func(a, b int8) uint64 { return 0 }},
+		{"resize", term.Resize(term.Mul(term.Resize(x, 32, true), term.Resize(y, 32, false)), 8, true),
+			func(a, b int8) uint64 { return u(int8(int32(a) * int32(uint8(b)))) }},
 	}
 	for _, op := range ops {
 		t.Run(op.name, func(t *testing.T) {
 			for a := math.MinInt8; a <= math.MaxInt8; a++ {
 				for b := math.MinInt8; b <= math.MaxInt8; b++ {
 					env := term.Env{"x": uint64(uint8(a)), "y": uint64(uint8(b))}
+					if b == 0 && (op.name == "sdiv" || op.name == "srem") {
+						continue // Go panics; see TestDivisionByZero
+					}
 					got := term.Eval(op.t, env)
 					if got != op.want(int8(a), int8(b)) {
 						t.Fatalf("%s(%d, %d) = %d, want %d", op.name, a, b, got, op.want(int8(a), int8(b)))
@@ -109,6 +130,47 @@ func TestEvalIte(t *testing.T) {
 func TestString(t *testing.T) {
 	x := term.Var("x", term.BV(8))
 	assert.Equal(t, "(<s x 0:bv8)", term.Slt(x, term.Int(8, 0)).String())
+}
+
+func u(v int8) uint64 { return uint64(uint8(v)) }
+
+// ifNonZero runs a signed division, or gives the value term.Eval defines
+// for division by zero (which Go would panic on): checked separately.
+func ifNonZero(b int8, f func() int8) uint64 {
+	if b == 0 {
+		return ^uint64(0) // placeholder; see TestDivisionByZero
+	}
+	return u(f())
+}
+
+func udiv(a, b uint8) uint64 {
+	if b == 0 {
+		return 0xff
+	}
+	return uint64(a / b)
+}
+
+func urem(a, b uint8) uint64 {
+	if b == 0 {
+		return uint64(a)
+	}
+	return uint64(a % b)
+}
+
+func TestDivisionByZero(t *testing.T) {
+	x := term.Var("x", term.BV(8))
+	zero := term.Int(8, 0)
+	for _, v := range []int8{-128, -5, 0, 7, 127} {
+		env := term.Env{"x": u(v)}
+		assert.Equal(t, uint64(0xff), term.Eval(term.Udiv(x, zero), env))
+		assert.Equal(t, u(v), term.Eval(term.Urem(x, zero), env))
+		assert.Equal(t, u(v), term.Eval(term.Srem(x, zero), env))
+		wantQ := u(-1)
+		if v < 0 {
+			wantQ = 1
+		}
+		assert.Equal(t, wantQ, term.Eval(term.Sdiv(x, zero), env), "%d / 0", v)
+	}
 }
 
 func bit(b bool) uint64 {

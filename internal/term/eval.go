@@ -57,8 +57,81 @@ func Eval(t *Term, env Env) uint64 {
 	case KindSlt:
 		w := t.args[0].sort.width
 		return boolBit(Signed(a[0], w) < Signed(a[1], w))
+	case KindUdiv:
+		if a[1] == 0 {
+			return m
+		}
+		return a[0] / a[1]
+	case KindUrem:
+		if a[1] == 0 {
+			return a[0]
+		}
+		return a[0] % a[1]
+	case KindSdiv, KindSrem:
+		return signedDivRem(t.kind, a[0], a[1], t.sort)
+	case KindBvAnd:
+		return a[0] & a[1]
+	case KindBvOr:
+		return a[0] | a[1]
+	case KindBvXor:
+		return a[0] ^ a[1]
+	case KindBvNot:
+		return ^a[0] & m
+	case KindShl:
+		if a[1] >= uint64(t.sort.width) {
+			return 0
+		}
+		return a[0] << a[1] & m
+	case KindLshr:
+		if a[1] >= uint64(t.sort.width) {
+			return 0
+		}
+		return a[0] >> a[1]
+	case KindAshr:
+		w := t.sort.width
+		n := min(a[1], uint64(w-1))
+		return uint64(Signed(a[0], w)>>n) & m
+	case KindZeroExt:
+		return a[0]
+	case KindSignExt:
+		return uint64(Signed(a[0], t.args[0].sort.width)) & m
+	case KindTrunc:
+		return a[0] & m
 	}
 	panic(fmt.Sprintf("term: Eval: unknown kind %v", t.kind))
+}
+
+// signedDivRem works on magnitudes, then fixes the sign: the quotient is
+// negative when exactly one operand is, and the remainder takes a's sign.
+func signedDivRem(k Kind, a, b uint64, s Sort) uint64 {
+	m := s.mask()
+	top := uint64(1) << (s.width - 1)
+	aNeg, bNeg := a&top != 0, b&top != 0
+	absA, absB := a, b
+	if aNeg {
+		absA = -a & m
+	}
+	if bNeg {
+		absB = -b & m
+	}
+	if k == KindSdiv {
+		q := m
+		if absB != 0 {
+			q = absA / absB
+		}
+		if aNeg != bNeg {
+			q = -q & m
+		}
+		return q
+	}
+	r := absA
+	if absB != 0 {
+		r = absA % absB
+	}
+	if aNeg {
+		r = -r & m
+	}
+	return r
 }
 
 // Signed reads the low width bits of v as a two's complement signed integer.

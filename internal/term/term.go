@@ -81,12 +81,30 @@ const (
 	KindMul
 	KindUlt
 	KindSlt
+	KindUdiv
+	KindUrem
+	KindSdiv
+	KindSrem
+	KindBvAnd
+	KindBvOr
+	KindBvXor
+	KindBvNot
+	KindShl
+	KindLshr
+	KindAshr
+	KindZeroExt
+	KindSignExt
+	KindTrunc
 )
 
 var kindNames = [...]string{
 	KindVar: "var", KindConst: "const", KindNot: "not", KindAnd: "and",
 	KindOr: "or", KindEq: "=", KindIte: "ite", KindAdd: "+", KindSub: "-",
 	KindNeg: "neg", KindMul: "*", KindUlt: "<u", KindSlt: "<s",
+	KindUdiv: "/u", KindUrem: "%u", KindSdiv: "/s", KindSrem: "%s",
+	KindBvAnd: "&", KindBvOr: "|", KindBvXor: "^", KindBvNot: "~",
+	KindShl: "<<", KindLshr: ">>u", KindAshr: ">>s",
+	KindZeroExt: "zext", KindSignExt: "sext", KindTrunc: "trunc",
 }
 
 func (k Kind) String() string { return kindNames[k] }
@@ -193,6 +211,73 @@ func Ult(a, b *Term) *Term { return op(KindUlt, Bool, bvArgs(a, b)...) }
 
 // Slt is a < b reading both as signed (two's complement) integers.
 func Slt(a, b *Term) *Term { return op(KindSlt, Bool, bvArgs(a, b)...) }
+
+// Udiv and Urem are a / b and a % b reading both as unsigned integers.
+//
+// Division by zero has no meaning in Go (it panics), but every term needs
+// a value, so this package fixes one, as the SMT-LIB standard does:
+// a / 0 is all ones and a % 0 is a. Callers that care must check for
+// zero themselves, as symex does to report the panic.
+func Udiv(a, b *Term) *Term { return bvOp(KindUdiv, a, b) }
+func Urem(a, b *Term) *Term { return bvOp(KindUrem, a, b) }
+
+// Sdiv and Srem are Go's a / b and a % b on signed integers: the quotient
+// is truncated towards zero and the remainder takes the sign of a. As in
+// Go, MinInt / -1 overflows back to MinInt and MinInt % -1 is 0. Division
+// by zero follows Udiv and Urem on the magnitudes.
+func Sdiv(a, b *Term) *Term { return bvOp(KindSdiv, a, b) }
+func Srem(a, b *Term) *Term { return bvOp(KindSrem, a, b) }
+
+// BvAnd, BvOr and BvXor are Go's bitwise &, | and ^ on integers.
+func BvAnd(a, b *Term) *Term { return bvOp(KindBvAnd, a, b) }
+func BvOr(a, b *Term) *Term  { return bvOp(KindBvOr, a, b) }
+func BvXor(a, b *Term) *Term { return bvOp(KindBvXor, a, b) }
+
+// BvNot is Go's bitwise complement, ^a.
+func BvNot(a *Term) *Term { return op(KindBvNot, mustBV(a).sort, a) }
+
+// Shl, Lshr and Ashr shift a by n bits: left, right filling with zeros
+// (Go's >> on unsigned), and right copying the sign bit (Go's >> on signed).
+// n is read as unsigned and has a's sort; shifting by the width or more
+// gives 0, or all copies of the sign bit for Ashr, as in Go.
+func Shl(a, n *Term) *Term  { return bvOp(KindShl, a, n) }
+func Lshr(a, n *Term) *Term { return bvOp(KindLshr, a, n) }
+func Ashr(a, n *Term) *Term { return bvOp(KindAshr, a, n) }
+
+// ZeroExt widens a to width bits, filling the new high bits with zeros,
+// like converting a uint8 to a uint64.
+func ZeroExt(a *Term, width int) *Term { return resize(KindZeroExt, a, width, true) }
+
+// SignExt widens a to width bits, copying its sign bit into the new high
+// bits, like converting an int8 to an int64.
+func SignExt(a *Term, width int) *Term { return resize(KindSignExt, a, width, true) }
+
+// Trunc keeps the low width bits of a, like converting an int64 to an int8.
+func Trunc(a *Term, width int) *Term { return resize(KindTrunc, a, width, false) }
+
+// Resize converts a to width bits the way a Go integer conversion does:
+// truncating if narrower, and sign- or zero-extending if wider depending
+// on whether a's Go type is signed.
+func Resize(a *Term, width int, signed bool) *Term {
+	switch {
+	case width == mustBV(a).sort.width:
+		return a
+	case width < a.sort.width:
+		return Trunc(a, width)
+	case signed:
+		return SignExt(a, width)
+	default:
+		return ZeroExt(a, width)
+	}
+}
+
+func resize(k Kind, a *Term, width int, wider bool) *Term {
+	from := mustBV(a).sort.width
+	if wider && width < from || !wider && width > from {
+		panic(fmt.Sprintf("term: cannot %v %v to %d bits", k, a.sort, width))
+	}
+	return op(k, BV(width), a)
+}
 
 // Ule, Ugt and Uge are the other unsigned comparisons.
 func Ule(a, b *Term) *Term { return Not(Ult(b, a)) }

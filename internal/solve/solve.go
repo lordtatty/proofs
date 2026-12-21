@@ -128,6 +128,38 @@ func (b *blaster) build(t *term.Term) []sat.Lit {
 		return []sat.Lit{b.ult(args[0], args[1])}
 	case term.KindSlt:
 		return []sat.Lit{b.slt(args[0], args[1])}
+	case term.KindUdiv:
+		q, _ := b.udivrem(args[0], args[1])
+		return q
+	case term.KindUrem:
+		_, r := b.udivrem(args[0], args[1])
+		return r
+	case term.KindSdiv:
+		q, _ := b.sdivrem(args[0], args[1])
+		return q
+	case term.KindSrem:
+		_, r := b.sdivrem(args[0], args[1])
+		return r
+	case term.KindBvAnd:
+		return b.bitwise(args[0], args[1], b.and)
+	case term.KindBvOr:
+		return b.bitwise(args[0], args[1], b.or)
+	case term.KindBvXor:
+		return b.bitwise(args[0], args[1], b.xor)
+	case term.KindBvNot:
+		return invert(args[0])
+	case term.KindShl:
+		return b.shift(args[0], args[1], true, b.low())
+	case term.KindLshr:
+		return b.shift(args[0], args[1], false, b.low())
+	case term.KindAshr:
+		return b.shift(args[0], args[1], false, args[0][len(args[0])-1])
+	case term.KindZeroExt:
+		return b.extend(args[0], t.Sort().Width(), b.low())
+	case term.KindSignExt:
+		return b.extend(args[0], t.Sort().Width(), args[0][len(args[0])-1])
+	case term.KindTrunc:
+		return args[0][:t.Sort().Width()]
 	}
 	panic(fmt.Sprintf("solve: unsupported term kind %v", t.Kind()))
 }
@@ -237,6 +269,91 @@ func (b *blaster) mul(x, y []sat.Lit) []sat.Lit {
 		acc, _ = b.add(acc, partial, b.low())
 	}
 	return acc
+}
+
+// udivrem is long division in binary, as done by hand: bring down one bit
+// of x at a time, and whenever the running remainder is at least y,
+// subtract y and write a 1 in the quotient. Dividing by zero gives a
+// quotient of all ones and a remainder of x, matching term.Eval.
+func (b *blaster) udivrem(x, y []sat.Lit) (q, r []sat.Lit) {
+	n := len(x)
+	yWide := append(append([]sat.Lit(nil), y...), b.low()) // one spare bit for the shifted remainder
+	rem := b.zeros(n + 1)
+	q = make([]sat.Lit, n)
+	for i := n - 1; i >= 0; i-- {
+		rem = append([]sat.Lit{x[i]}, rem[:n]...) // rem = rem<<1 | x[i]
+		diff, noBorrow := b.add(rem, invert(yWide), b.high)
+		q[i] = noBorrow // rem >= y
+		rem = b.ite(noBorrow, diff, rem)
+	}
+	return q, rem[:n]
+}
+
+// sdivrem divides the magnitudes, then fixes the signs as Go does: the
+// quotient is negative when exactly one operand is, and the remainder
+// takes x's sign.
+func (b *blaster) sdivrem(x, y []sat.Lit) (q, r []sat.Lit) {
+	top := len(x) - 1
+	xNeg, yNeg := x[top], y[top]
+	absX := b.ite(xNeg, b.negate(x), x)
+	absY := b.ite(yNeg, b.negate(y), y)
+	uq, ur := b.udivrem(absX, absY)
+	q = b.ite(b.xor(xNeg, yNeg), b.negate(uq), uq)
+	r = b.ite(xNeg, b.negate(ur), ur)
+	return q, r
+}
+
+func (b *blaster) negate(x []sat.Lit) []sat.Lit { return b.sub(b.zeros(len(x)), x) }
+
+func (b *blaster) bitwise(x, y []sat.Lit, gate func(sat.Lit, sat.Lit) sat.Lit) []sat.Lit {
+	out := make([]sat.Lit, len(x))
+	for i := range x {
+		out[i] = gate(x[i], y[i])
+	}
+	return out
+}
+
+// shift is a barrel shifter: one stage per bit of the shift amount n,
+// stage k shifting by 2^k when that bit is set. If n is at least the
+// width, every bit is shifted out and the result is all fill bits.
+func (b *blaster) shift(x, n []sat.Lit, left bool, fill sat.Lit) []sat.Lit {
+	width := len(x)
+	out := x
+	tooFar := b.low()
+	for k, bit := range n {
+		dist := 1 << k
+		if dist >= width {
+			tooFar = b.or(tooFar, bit)
+			continue
+		}
+		shifted := make([]sat.Lit, width)
+		for i := range shifted {
+			from := i + dist
+			if left {
+				from = i - dist
+			}
+			if from >= 0 && from < width {
+				shifted[i] = out[from]
+			} else {
+				shifted[i] = fill
+			}
+		}
+		out = b.ite(bit, shifted, out)
+	}
+	all := make([]sat.Lit, width)
+	for i := range all {
+		all[i] = fill
+	}
+	return b.ite(tooFar, all, out)
+}
+
+// extend widens x to width bits by repeating fill: zero, or the sign bit.
+func (b *blaster) extend(x []sat.Lit, width int, fill sat.Lit) []sat.Lit {
+	out := append([]sat.Lit(nil), x...)
+	for len(out) < width {
+		out = append(out, fill)
+	}
+	return out
 }
 
 func invert(x []sat.Lit) []sat.Lit {
