@@ -2,3 +2,8 @@
 *.test
 *.out
 /bin/
+
+# Local settings and secrets
+.env
+.env.*
+.claude/
