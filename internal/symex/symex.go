@@ -62,8 +62,8 @@ type Options struct {
 type Translation struct {
 	// Params holds the parameters' names. An integer or bool parameter is
 	// the variable of that name; a struct or array has one variable per field
-	// or element, named like "o.Addr.Zip" or "a[2]", and a slice also has
-	// "len(xs)" and "xs==nil".
+	// or element, named like "o.Addr.Zip" or "a[2]", and so does a slice
+	// or string. Those also have "len(xs)", and a slice has "xs==nil".
 	Params []string
 	// Vars holds every variable, whether or not the formulas below use it.
 	Vars []*term.Term
@@ -81,8 +81,8 @@ type Translation struct {
 	// a loop that needs more iterations than were unrolled. For those
 	// inputs it says nothing.
 	Limits []Site
-	// LongInputs lists the slices in Params, each with when it has more
-	// elements than Options.MaxLength.
+	// LongInputs lists the slices and strings in Params, each with when it
+	// is longer than Options.MaxLength.
 	LongInputs []Site
 	// Guesses lists where the code goes on in a way Go doesn't promise,
 	// such as an append finding spare capacity. The formulas cover every
@@ -391,16 +391,26 @@ func (ex *exec) instruction(n *node, instr ssa.Instruction) {
 		n.env[in] = ex.dereferenced(n, in.X, in.Pos()).field(in.Field)
 	case *ssa.IndexAddr:
 		if _, isSlice := in.X.Type().Underlying().(*types.Slice); isSlice {
-			n.env[in] = ex.sliceElementAddr(n, in)
+			n.env[in] = ex.slotAt(n, ex.value(n, in.X).(*sliceVal), in.Index, in.Pos())
 		} else {
 			n.env[in] = ex.elementAddr(n, in)
 		}
+	case *ssa.Range:
+		n.env[in] = ex.rangeOver(n, in)
+	case *ssa.Next:
+		n.env[in] = ex.next(n, in)
+	case *ssa.Extract:
+		n.env[in] = ex.value(n, in.Tuple).(*compositeVal).parts[in.Index]
 	case *ssa.MakeSlice:
 		n.env[in] = ex.madeSlice(n, in)
 	case *ssa.Slice:
 		n.env[in] = ex.sliceOf(n, in)
 	case *ssa.Index:
-		n.env[in] = ex.element(n, in)
+		if isString(in.X.Type()) {
+			n.env[in] = ex.stringByte(n, in)
+		} else {
+			n.env[in] = ex.element(n, in)
+		}
 	case *ssa.Field:
 		n.env[in] = ex.value(n, in.X).(*compositeVal).parts[in.Field]
 	default:
@@ -480,6 +490,9 @@ func (ex *exec) constant(c *ssa.Const) value {
 	if c.Value == nil {
 		return zeroValue(ex.fn, c.Type(), c.Pos())
 	}
+	if isString(c.Type()) {
+		return constantString(ex.fn, constant.StringVal(c.Value), c.Pos())
+	}
 	s := sortOf(ex.fn, c.Type(), c.Pos())
 	if s.IsBool() {
 		return term.Const(term.Bool, boolBit(constant.BoolVal(c.Value)))
@@ -528,12 +541,15 @@ func (ex *exec) limitAt(n *node, cond *term.Term, site Site) {
 	ex.out.limits = append(ex.out.limits, site)
 }
 
-func (ex *exec) binOp(n *node, in *ssa.BinOp) *term.Term {
+func (ex *exec) binOp(n *node, in *ssa.BinOp) value {
 	switch in.Op {
 	case token.EQL:
-		return equal(ex.fn, in.Pos(), in.X.Type(), ex.value(n, in.X), ex.value(n, in.Y))
+		return ex.equal(n, in.Pos(), in.X.Type(), ex.value(n, in.X), ex.value(n, in.Y))
 	case token.NEQ:
-		return term.Not(equal(ex.fn, in.Pos(), in.X.Type(), ex.value(n, in.X), ex.value(n, in.Y)))
+		return term.Not(ex.equal(n, in.Pos(), in.X.Type(), ex.value(n, in.X), ex.value(n, in.Y)))
+	}
+	if isString(in.X.Type()) {
+		return ex.stringOp(n, in)
 	}
 	x, y := ex.scalar(n, in.X), ex.scalar(n, in.Y)
 	unsigned := isUnsigned(in.X.Type())
@@ -623,8 +639,12 @@ func (ex *exec) unOp(n *node, in *ssa.UnOp) value {
 	return nil
 }
 
-// convert handles conversions between integer types, such as int8(x).
-func (ex *exec) convert(n *node, in *ssa.Convert) *term.Term {
+// convert handles conversions between integer types, such as int8(x), and
+// between strings and byte slices.
+func (ex *exec) convert(n *node, in *ssa.Convert) value {
+	if isString(in.X.Type()) || isString(in.Type()) {
+		return ex.convertString(n, in)
+	}
 	from := sortOf(ex.fn, in.X.Type(), in.Pos())
 	to := sortOf(ex.fn, in.Type(), in.Pos())
 	if from.IsBool() || to.IsBool() {

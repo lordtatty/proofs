@@ -17,6 +17,9 @@ type object struct {
 	// grows marks an array whose real length isn't known, so that append
 	// may find room past the elements tracked so far.
 	grows bool
+	// fixed, if set, is what the object always holds, as nothing can write
+	// to it. It isn't in memory.
+	fixed value
 }
 
 // memory is what each object holds at one point in the code.
@@ -69,7 +72,10 @@ func (m memory) makeRoom(p *pointerVal, more *compositeVal) {
 
 // at returns what tg holds.
 func (m memory) at(tg target) value {
-	v := m[tg.obj]
+	v := tg.obj.fixed
+	if v == nil {
+		v = m[tg.obj]
+	}
 	for _, i := range tg.path {
 		v = v.(*compositeVal).parts[i]
 	}

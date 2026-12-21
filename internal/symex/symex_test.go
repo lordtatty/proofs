@@ -725,6 +725,14 @@ func TestAppendMatchesGo(t *testing.T) {
 		"AppendNothing":        appendNothing,
 		"Stack":                stack,
 	}
+	assertMatchesGo(t, pkg, cases)
+}
+
+// assertMatchesGo compares each named function in pkg with the same one
+// compiled by Go, on a spread of inputs, with every unknown that isn't an
+// input all false and then all true.
+func assertMatchesGo(t *testing.T, pkg *ssa.Package, cases map[string]func(a, b int8) int8) {
+	t.Helper()
 	for name, goFn := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -750,6 +758,259 @@ func TestAppendMatchesGo(t *testing.T) {
 	}
 }
 
+func stringBytes(a, b int8) int8 {
+	s := "hello"
+	if a > 50 {
+		s = "hi"
+	} else if a < -50 {
+		s = ""
+	}
+	return int8(s[b]) + int8(len(s))
+}
+
+func stringEquals(a, b int8) int8 {
+	type named struct{ name string }
+	s, u := named{"abc"}, named{"abd"}
+	if a > 50 {
+		s.name = "abd"
+	} else if a < -50 {
+		s.name = "ab"
+	}
+	if b > 0 {
+		u.name = "ab"
+	}
+	n := int8(0)
+	if s == u {
+		n++
+	}
+	if s.name != "" && s.name != u.name {
+		n += 2
+	}
+	return n
+}
+
+func stringJoin(a, b int8) int8 {
+	s, u := "ab", "xyz"
+	if a > 0 {
+		s = ""
+	}
+	if a%2 == 0 {
+		u = "q"
+	}
+	joined := s + u + "!"
+	s += "zzz" // must leave joined alone
+	return int8(joined[b%8]) + int8(len(joined)) + int8(len(s))
+}
+
+func stringOrder(a, b int8) int8 {
+	words := [5]string{"", "a", "ab", "b", "a\xff"}
+	x, y := words[(a%5+5)%5], words[(b%5+5)%5]
+	n := int8(0)
+	if x < y {
+		n++
+	}
+	if x <= y {
+		n += 2
+	}
+	if x > y {
+		n += 4
+	}
+	if x >= y {
+		n += 8
+	}
+	return n
+}
+
+func substring(a, b int8) int8 {
+	s := "hello"[a%8:]
+	s = s[:b%8] // can't reach past s, though "hello" goes on
+	if s == "ell" {
+		return 100
+	}
+	return int8(len(s))
+}
+
+func bytesToString(a, b int8) int8 {
+	bytes := []byte{'a', 'b', 'c'}
+	s := string(bytes[:a%4])
+	bytes[0] = byte(b) // must leave s alone
+	if s == "ab" {
+		return 50
+	}
+	if string([]byte(nil)) != "" {
+		return 51
+	}
+	return int8(len(s)) + int8(bytes[0])
+}
+
+func stringToBytes(a, b int8) int8 {
+	s := "abc"[:a%4]
+	bytes := []byte(s)
+	if bytes == nil {
+		return 99
+	}
+	bytes[0] = byte(b)
+	return int8(bytes[0]) + int8(s[0]) + int8(len(bytes))
+}
+
+func appendString(a, b int8) int8 {
+	bytes := append([]byte{'x'}, "hello"[:a%6]...)
+	n := copy(bytes, "ab"[b&1:])
+	if string(bytes) == "bhe" {
+		return 100
+	}
+	return int8(n) + int8(bytes[len(bytes)-1])
+}
+
+func rangeInLoop(a, b int8) int8 {
+	n := int8(0)
+	for i := int8(0); i < 3; i++ {
+		if i > 0 && (a>>i)&1 == 0 {
+			continue
+		}
+		for _, r := range "ab"[b&1:] {
+			n = n*3 + int8(r)
+		}
+	}
+	return n
+}
+
+const stringSrc = `package p
+
+func RangeInLoop(a, b int8) int8 {
+	n := int8(0)
+	for i := int8(0); i < 3; i++ {
+		if i > 0 && (a>>i)&1 == 0 {
+			continue
+		}
+		for _, r := range "ab"[b&1:] {
+			n = n*3 + int8(r)
+		}
+	}
+	return n
+}
+
+func AppendString(a, b int8) int8 {
+	bytes := append([]byte{'x'}, "hello"[:a%6]...)
+	n := copy(bytes, "ab"[b&1:])
+	if string(bytes) == "bhe" {
+		return 100
+	}
+	return int8(n) + int8(bytes[len(bytes)-1])
+}
+
+func StringToBytes(a, b int8) int8 {
+	s := "abc"[:a%4]
+	bytes := []byte(s)
+	if bytes == nil {
+		return 99
+	}
+	bytes[0] = byte(b)
+	return int8(bytes[0]) + int8(s[0]) + int8(len(bytes))
+}
+
+func BytesToString(a, b int8) int8 {
+	bytes := []byte{'a', 'b', 'c'}
+	s := string(bytes[:a%4])
+	bytes[0] = byte(b) // must leave s alone
+	if s == "ab" {
+		return 50
+	}
+	if string([]byte(nil)) != "" {
+		return 51
+	}
+	return int8(len(s)) + int8(bytes[0])
+}
+
+func Substring(a, b int8) int8 {
+	s := "hello"[a%8:]
+	s = s[:b%8] // can't reach past s, though "hello" goes on
+	if s == "ell" {
+		return 100
+	}
+	return int8(len(s))
+}
+
+func StringOrder(a, b int8) int8 {
+	words := [5]string{"", "a", "ab", "b", "a\xff"}
+	x, y := words[(a%5+5)%5], words[(b%5+5)%5]
+	n := int8(0)
+	if x < y {
+		n++
+	}
+	if x <= y {
+		n += 2
+	}
+	if x > y {
+		n += 4
+	}
+	if x >= y {
+		n += 8
+	}
+	return n
+}
+
+func StringJoin(a, b int8) int8 {
+	s, u := "ab", "xyz"
+	if a > 0 {
+		s = ""
+	}
+	if a%2 == 0 {
+		u = "q"
+	}
+	joined := s + u + "!"
+	s += "zzz" // must leave joined alone
+	return int8(joined[b%8]) + int8(len(joined)) + int8(len(s))
+}
+
+func StringEquals(a, b int8) int8 {
+	type named struct{ name string }
+	s, u := named{"abc"}, named{"abd"}
+	if a > 50 {
+		s.name = "abd"
+	} else if a < -50 {
+		s.name = "ab"
+	}
+	if b > 0 {
+		u.name = "ab"
+	}
+	n := int8(0)
+	if s == u {
+		n++
+	}
+	if s.name != "" && s.name != u.name {
+		n += 2
+	}
+	return n
+}
+
+func StringBytes(a, b int8) int8 {
+	s := "hello"
+	if a > 50 {
+		s = "hi"
+	} else if a < -50 {
+		s = ""
+	}
+	return int8(s[b]) + int8(len(s))
+}
+`
+
+func TestStringsMatchGo(t *testing.T) {
+	pkg := build(t, stringSrc)
+	stringCases := map[string]func(a, b int8) int8{
+		"RangeInLoop":   rangeInLoop,
+		"AppendString":  appendString,
+		"StringToBytes": stringToBytes,
+		"BytesToString": bytesToString,
+		"Substring":     substring,
+		"StringOrder":   stringOrder,
+		"StringJoin":    stringJoin,
+		"StringEquals":  stringEquals,
+		"StringBytes":   stringBytes,
+	}
+	assertMatchesGo(t, pkg, stringCases)
+}
+
 const unsupportedSrc = `package p
 
 func Float(x float64) bool {
@@ -763,8 +1024,8 @@ func Fact(n int) int {
 	return n * Fact(n-1)
 }
 
-func Str(s string) bool {
-	return s == ""
+func Map(m map[int]bool) bool {
+	return m[0]
 }
 
 func Two(x int) (int, int) {
@@ -783,7 +1044,7 @@ func TestUnsupported(t *testing.T) {
 	}{
 		{"Float", "type float64", 3},
 		{"Fact", "recursive call to Fact", 7},
-		{"Str", "type string", 14},
+		{"Map", "type map[int]bool", 14},
 		{"Two", "exactly one value", 18},
 	}
 	for _, c := range cases {
@@ -856,4 +1117,43 @@ func TestLoopWithAKnownCountHasNoLimit(t *testing.T) {
 	tr := translate(t, pkg, "Triple")
 	assert.Empty(t, tr.Limits)
 	assert.Equal(t, uint64(21), term.Eval(tr.Result, term.Env{"x": 7}))
+}
+
+const rangeSrc = `package p
+
+func Runes(a, b byte, tail int) int {
+	s := string([]byte{a, b}) + [4]string{"", "\x80", "\xbf\x80", "\x80\xc0z"}[tail]
+	total := 0
+	for i, r := range s {
+		total = total*31 + int(r) + i
+	}
+	return total
+}
+`
+
+func runes(a, b byte, tail int) int {
+	s := string([]byte{a, b}) + [4]string{"", "\x80", "\xbf\x80", "\x80\xc0z"}[tail]
+	total := 0
+	for i, r := range s {
+		total = total*31 + int(r) + i
+	}
+	return total
+}
+
+// TestRangeOverStringDecodesAsGoDoes covers valid UTF-8 of every length and
+// text broken in every way: the second bytes are those either side of the
+// limits in the encoding.
+func TestRangeOverStringDecodesAsGoDoes(t *testing.T) {
+	tr := translate(t, build(t, rangeSrc), "Runes")
+	for a := range 256 {
+		if a%32 != 0 && a%32 != 31 && a < 0xc0 {
+			continue // first bytes below 0xc0 come in ranges of 32 alike
+		}
+		for _, b := range []byte{0, 'z', 0x7f, 0x80, 0x8f, 0x90, 0x9f, 0xa0, 0xbf, 0xc0, 0xc2, 0xe1, 0xff} {
+			for tail := range 4 {
+				env := term.Env{"a": uint64(a), "b": uint64(b), "tail": uint64(tail)}
+				require.Equal(t, uint64(runes(byte(a), b, tail)), term.Eval(tr.Result, env), "a = %#x, b = %#x, tail = %d", a, b, tail)
+			}
+		}
+	}
 }

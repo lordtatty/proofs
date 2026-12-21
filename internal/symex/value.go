@@ -16,7 +16,8 @@ import (
 //   - *term.Term, for an integer or bool
 //   - *compositeVal
 //   - *pointerVal
-//   - *sliceVal
+//   - *sliceVal, for a slice or string
+//   - *iterator, for a range loop over a string
 //
 // Values are immutable, so they can be shared between paths.
 type value interface{}
@@ -118,12 +119,12 @@ func itePointer(cond *term.Term, a, b *pointerVal) *pointerVal {
 // inputs makes the unknown values a function is called with.
 type inputs struct {
 	fn        *ssa.Function
-	maxLength int // how many elements each slice has room for
+	maxLength int // how many elements each slice or string has room for
 
 	exists *term.Term   // when the value being made is part of the input, not past a slice's end
 	vars   []*term.Term // every variable made so far
 	mem    memory       // the arrays behind the slices made so far
-	long   []Site       // when a slice has more than maxLength elements
+	long   []Site       // when a slice or string is longer than maxLength
 	assume *term.Term   // what holds for every real Go value, such as len >= 0
 }
 
@@ -146,25 +147,46 @@ func (in *inputs) value(name string, typ types.Type, pos token.Pos) value {
 		}
 		return v
 	}
+	if isString(typ) {
+		return in.text(name, pos)
+	}
 	return in.variable(name, sortOf(in.fn, typ, pos))
 }
 
-// slice returns an unknown slice of up to maxLength elements, whose length
-// is the variable "len(name)". It is nil when "name==nil" is true.
+// slice returns an unknown slice, which is nil when "name==nil" is true.
 func (in *inputs) slice(name string, elem types.Type, pos token.Pos) *sliceVal {
-	length := in.variable("len("+name+")", term.BV(64))
-	in.assume = term.And(in.assume, term.Sge(length, term.Int(64, 0)))
+	array := &object{name: name, grows: true}
+	length, elems := in.sequence(array, "slice", "elements", elem, pos)
+	in.mem[array] = elems
+
 	isNil := in.variable(name+"==nil", term.Bool)
 	in.assume = term.And(in.assume, term.Implies(isNil, term.Eq(length, term.Int(64, 0))))
-	tooLong := term.Sgt(length, term.Int(64, int64(in.maxLength)))
+	return &sliceVal{array: nilWhen(isNil, array), off: term.Int(64, 0), len: length, cap: length, capIsMin: term.Not(isNil)}
+}
+
+// text returns an unknown string.
+func (in *inputs) text(name string, pos token.Pos) *sliceVal {
+	array := &object{name: name}
+	length, bytes := in.sequence(array, "string", "bytes", byteType, pos)
+	array.fixed = bytes
+	return &sliceVal{array: pointerTo(array), off: term.Int(64, 0), len: length, cap: length, capIsMin: term.False()}
+}
+
+// sequence returns an unknown length, which is the variable "len(name)" for
+// array's name, and the first maxLength elements of array. kind and unit
+// describe it to the user.
+func (in *inputs) sequence(array *object, kind, unit string, elem types.Type, pos token.Pos) (*term.Term, *compositeVal) {
+	name := array.name
+	length := in.variable("len("+name+")", term.BV(64))
+	in.assume = term.And(in.assume, term.Sge(length, term.Int(64, 0)))
+	array.cutOff, array.kept = term.Sgt(length, term.Int(64, int64(in.maxLength))), in.maxLength
 	in.long = append(in.long, Site{
-		When:   term.And(in.exists, tooLong),
+		When:   term.And(in.exists, array.cutOff),
 		Pos:    position(in.fn, pos),
-		Reason: fmt.Sprintf("slice %s may have more than %d elements", name, in.maxLength),
+		Reason: fmt.Sprintf("%s %s may have more than %d %s", kind, name, in.maxLength, unit),
 		Remedy: maxLengthRemedy,
 	})
 
-	array := &object{name: name, grows: true, cutOff: tooLong, kept: in.maxLength}
 	elems := &compositeVal{}
 	exists := in.exists
 	defer func() { in.exists = exists }()
@@ -172,8 +194,7 @@ func (in *inputs) slice(name string, elem types.Type, pos token.Pos) *sliceVal {
 		in.exists = term.And(exists, term.Slt(term.Int(64, int64(i)), length))
 		elems.parts = append(elems.parts, in.value(fmt.Sprintf("%s[%d]", name, i), elem, pos))
 	}
-	in.mem[array] = elems
-	return &sliceVal{array: nilWhen(isNil, array), off: term.Int(64, 0), len: length, cap: length, capIsMin: term.Not(isNil)}
+	return length, elems
 }
 
 func (in *inputs) variable(name string, s term.Sort) *term.Term {
@@ -197,6 +218,10 @@ func zeroValue(fn *ssa.Function, typ types.Type, pos token.Pos) value {
 		return v
 	case *types.Array:
 		return zeroArray(fn, u.Elem(), arrayLen(fn, u, pos), pos)
+	case *types.Basic:
+		if isString(u) {
+			return constantString(fn, "", pos)
+		}
 	}
 	return term.Const(sortOf(fn, typ, pos), 0)
 }
@@ -242,6 +267,8 @@ func ite(cond *term.Term, a, b value) value {
 		return itePointer(cond, a, b.(*pointerVal))
 	case *sliceVal:
 		return iteSlice(cond, a, b.(*sliceVal))
+	case *iterator:
+		return a // left over from a loop that has ended, so nothing uses it
 	}
 	panic(fmt.Sprintf("symex: unexpected value %T", a))
 }
@@ -256,12 +283,12 @@ func firstWhere(conds []*term.Term, vals []value) value {
 	return v
 }
 
-// equal is a == b for two values of Go type typ, compared at pos in fn.
-func equal(fn *ssa.Function, pos token.Pos, typ types.Type, a, b value) *term.Term {
+// equal is a == b for two values of Go type typ, compared at pos in n.
+func (ex *exec) equal(n *node, pos token.Pos, typ types.Type, a, b value) *term.Term {
 	switch u := typ.Underlying().(type) {
 	case *types.Pointer:
 		if isZeroSize(u.Elem()) {
-			unsupported(fn, pos, "comparing pointers to zero-size variables")
+			unsupported(ex.fn, pos, "comparing pointers to zero-size variables")
 		}
 		return samePointer(a.(*pointerVal), b.(*pointerVal))
 	case *types.Slice: // Go only compares slices with nil
@@ -272,15 +299,19 @@ func equal(fn *ssa.Function, pos token.Pos, typ types.Type, a, b value) *term.Te
 			if u.Field(i).Name() == "_" {
 				continue // Go's == ignores blank fields
 			}
-			eq = term.And(eq, equal(fn, pos, u.Field(i).Type(), a.(*compositeVal).parts[i], b.(*compositeVal).parts[i]))
+			eq = term.And(eq, ex.equal(n, pos, u.Field(i).Type(), a.(*compositeVal).parts[i], b.(*compositeVal).parts[i]))
 		}
 		return eq
 	case *types.Array:
 		eq := term.True()
 		for i := range a.(*compositeVal).parts {
-			eq = term.And(eq, equal(fn, pos, u.Elem(), a.(*compositeVal).parts[i], b.(*compositeVal).parts[i]))
+			eq = term.And(eq, ex.equal(n, pos, u.Elem(), a.(*compositeVal).parts[i], b.(*compositeVal).parts[i]))
 		}
 		return eq
+	case *types.Basic:
+		if isString(u) {
+			return ex.sameBytes(n, a.(*sliceVal), b.(*sliceVal), pos)
+		}
 	}
 	return term.Eq(a.(*term.Term), b.(*term.Term))
 }

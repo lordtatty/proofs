@@ -42,11 +42,11 @@ func iteSlice(cond *term.Term, a, b *sliceVal) *sliceVal {
 	}
 }
 
-// sliceElementAddr handles &s[i], where s is a slice.
-func (ex *exec) sliceElementAddr(n *node, in *ssa.IndexAddr) *pointerVal {
-	s := ex.value(n, in.X).(*sliceVal)
-	i := ex.index(n, in.Index, s.len, in.Pos())
-	ex.reachesInto(n, s, term.Ult(i, s.len), term.Add(i, term.Int(64, 1)), in.Pos())
+// slotAt returns a pointer to s[index] for the code at pos, recording that
+// it panics when the index is out of range.
+func (ex *exec) slotAt(n *node, s *sliceVal, index ssa.Value, pos token.Pos) *pointerVal {
+	i := ex.index(n, index, s.len, pos)
+	ex.reachesInto(n, s, term.Ult(i, s.len), term.Add(i, term.Int(64, 1)), pos)
 	return n.mem.slot(s, i)
 }
 
@@ -66,12 +66,12 @@ func (ex *exec) reachesInto(n *node, s *sliceVal, cond, count *term.Term, pos to
 	}
 }
 
-// sliceOf handles x[low:high:max], where x is a slice or a pointer to an
-// array and each bound may be missing.
+// sliceOf handles x[low:high:max], where x is a slice, a string or a pointer
+// to an array and each bound may be missing.
 func (ex *exec) sliceOf(n *node, in *ssa.Slice) *sliceVal {
 	var x *sliceVal
 	switch u := in.X.Type().Underlying().(type) {
-	case *types.Slice:
+	case *types.Slice, *types.Basic:
 		x = ex.value(n, in.X).(*sliceVal)
 	case *types.Pointer:
 		size := term.Int(64, u.Elem().Underlying().(*types.Array).Len())
@@ -102,7 +102,9 @@ func (ex *exec) sliceOf(n *node, in *ssa.Slice) *sliceVal {
 	})
 
 	s := &sliceVal{array: x.array, off: term.Add(x.off, low), len: term.Sub(high, low)}
-	if in.Max == nil {
+	if isString(in.Type()) {
+		s.cap, s.capIsMin = s.len, x.capIsMin // a string can't be extended again
+	} else if in.Max == nil {
 		s.cap, s.capIsMin = term.Sub(x.cap, low), x.capIsMin
 	} else {
 		s.cap, s.capIsMin = term.Sub(top, low), term.False()

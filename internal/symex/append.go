@@ -76,7 +76,12 @@ func (ex *exec) copyInto(n *node, dst, src *sliceVal, elem types.Type, pos token
 // elements returns a copy of what s holds: as many elements as it could
 // have, of which the first s.len are real.
 func (ex *exec) elements(n *node, s *sliceVal, elem types.Type, pos token.Pos) []value {
-	ex.reachesInto(n, s, term.True(), s.len, pos)
+	return ex.elementsWhere(n, term.True(), s, elem, pos)
+}
+
+// elementsWhere is elements for code that only uses them when cond holds.
+func (ex *exec) elementsWhere(n *node, cond *term.Term, s *sliceVal, elem types.Type, pos token.Pos) []value {
+	ex.reachesInto(n, s, cond, s.len, pos)
 	most := 0
 	for _, tg := range s.array.targets {
 		most = max(most, len(n.mem.at(tg).(*compositeVal).parts))

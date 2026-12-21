@@ -18,6 +18,7 @@ Every property here is proved, so `-v` shows `proved for all inputs` for each.
 | `digits` | Loops |
 | `bank` | Structs, methods that change them through pointers, and nil pointers |
 | `scores` | Slices and arrays, the maximum length of a slice, and `append` sharing memory |
+| `names` | Strings, and characters that take several bytes |
 
 ## Writing a property
 
@@ -40,22 +41,23 @@ someone loosens them later, the proof is checked again against the new
 rules.
 
 - The property is a function literal (or named function) returning `bool`.
-- Its parameters can be any integer type, `bool`, or structs, arrays and
-  slices of these. Struct fields must all be exported. The proof covers every value of each, apart from
-  those ruled out by `proof.Given`.
+- Its parameters can be any integer type, `bool`, `string`, or structs,
+  arrays and slices of these. Struct fields must all be exported. The proof
+  covers every value of each, apart from those ruled out by `proof.Given`.
 - It can't take a pointer. Take the struct, and pass its address on.
 - It can't capture variables from the test. Pass everything as a parameter.
 - A guard clause that returns `true` early means the same as `proof.Given`.
 - Loops are unrolled 16 times by default. If some input needs more, the test
   fails with `cannot prove` and an example input. Narrow the inputs with
   `proof.Given`, or pass `proof.MaxIterations(n)` to `ForAll`.
-- Slices are covered up to 8 elements by default. Limit the length with
-  `proof.Given`, as in `proof.Given(len(xs) <= 5)`, or the test fails with
-  `cannot prove`. For longer slices, pass `proof.MaxLength(n)` to `ForAll`.
-  Two slice parameters never share memory.
+- Slices and strings are covered up to 8 elements or bytes by default. Limit
+  the length with `proof.Given`, as in `proof.Given(len(xs) <= 5)`, or the
+  test fails with `cannot prove`. For longer ones, pass `proof.MaxLength(n)`
+  to `ForAll`. Two slice parameters never share memory.
 - Go doesn't promise how much spare capacity `append` leaves, so a property
   that relies on it fails with `cannot prove`.
-- Supported so far: integers, bools, structs, pointers, arrays and slices
+- Supported so far: integers, bools, strings (including `range`, and
+  converting to and from `[]byte`), structs, pointers, arrays and slices
   (indexing, slicing, `len`, `cap`, `make`, `append` and `copy`), arithmetic
   including `/` and `%`, bitwise operators and shifts, conversions between
   integer types, comparisons, `if`/`else`, `&&`, `||`, loops, `panic`, and
@@ -75,6 +77,8 @@ $ go test -tags demo ./examples/...
     bank_demo_test.go:17: panics with main = {Balance:767114999 Overdraft:306758154}, savings = {Balance:688309610 Overdraft:939212288}, amount = 4611686018553217022: nil pointer dereference at bank_demo_test.go:20:52
 --- FAIL: TestFourDigitNumbersWithTooFewIterations
     digits_demo_test.go:18: cannot prove: digits.go:7:8: loop runs more than 3 times, for example with n = 3309; limit the inputs with proof.Given, or raise the limit with proof.MaxIterations
+--- FAIL: TestShorteningKeepsTextReadable
+    names_demo_test.go:17: counterexample: s = "\x00}р"
 --- FAIL: TestTotalIsPositiveForAnyPositiveOrder
     pricing_demo_test.go:17: counterexample: qty = 2763881315066121247, unitPrice = 7863817856009454045
 --- FAIL: TestBestIsOneOfTheScoresEvenWithNone

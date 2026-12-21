@@ -176,9 +176,9 @@ func TestCapturedVariablesAreRejected(t *testing.T) {
 
 func TestBadSignatures(t *testing.T) {
 	cases := map[string]any{
-		"not a function":  42,
-		"returns int":     func(x int) int { return x },
-		"string argument": func(s string) bool { return s == "" },
+		"not a function": 42,
+		"returns int":    func(x int) int { return x },
+		"map argument":   func(m map[int]bool) bool { return m[0] },
 	}
 	for name, prop := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -772,5 +772,89 @@ func TestLimitOfARangeLoopIsReportedWithItsPosition(t *testing.T) {
 	}, proof.MaxIterations(3))
 	if assert.Len(t, r.errors, 1) {
 		assert.Regexp(t, `^cannot prove: .*proof_test\.go:\d+:\d+: loop runs more than 3 times`, r.errors[0])
+	}
+}
+
+func isBlank(s string) bool {
+	for i := range len(s) {
+		if s[i] != ' ' {
+			return false
+		}
+	}
+	return true
+}
+
+func TestStringParameterCounterexampleIsQuoted(t *testing.T) {
+	// given a property taking a string
+	r := newRecorder(t)
+
+	// when it is false for exactly one string
+	proof.ForAll(r, func(s string) bool {
+		proof.Given(len(s) == 3)
+		return !isBlank(s)
+	})
+
+	// then the counterexample shows it in quotes
+	assert.Equal(t, []string{`counterexample: s = "   "`}, r.errors)
+}
+
+func TestStringsInsideStructsAndSlicesAreQuotedToo(t *testing.T) {
+	type tag struct {
+		Name  string
+		Codes []string
+	}
+	r := newRecorder(t)
+	proof.ForAll(r, func(g tag) bool {
+		proof.Given(len(g.Codes) == 1)
+		return g.Name != "a b" || g.Codes[0] != "\x00"
+	})
+	assert.Equal(t, []string{`counterexample: g = {Name:"a b" Codes:["\x00"]}`}, r.errors)
+}
+
+func TestComparingWithAKnownStringLimitsTheLength(t *testing.T) {
+	r := newRecorder(t)
+	proof.ForAll(r, func(s string) bool {
+		proof.Given(s == "ok" || s == "no")
+		return len(s) == 2
+	})
+	assert.Equal(t, []string{"proved for all inputs"}, r.logs)
+	assert.Empty(t, r.errors)
+}
+
+func TestGivenReadingPastTheMaximumLengthOfAStringDoesNotHideInputs(t *testing.T) {
+	// given properties that are false only for a 4-byte string
+	// when only 3 bytes are covered
+	covered := proof.MaxLength(3)
+	cases := map[string]func(t testing.TB){
+		"index": func(t testing.TB) {
+			proof.ForAll(t, func(s string) bool {
+				proof.Given(len(s) < 4 || s[3] == 'x')
+				return len(s) != 4
+			}, covered)
+		},
+		"order": func(t testing.TB) {
+			proof.ForAll(t, func(s string) bool {
+				proof.Given(len(s) < 4 || s > "abcw" && s < "abcy")
+				return len(s) != 4
+			}, covered)
+		},
+		"join": func(t testing.TB) {
+			proof.ForAll(t, func(s string) bool {
+				proof.Given(len(s) < 4 || s+"y" == "abcxy")
+				return len(s) != 4
+			}, covered)
+		},
+	}
+	for name, prove := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newRecorder(t)
+			prove(r)
+
+			// then they aren't proved
+			assert.Empty(t, r.logs)
+			if assert.Len(t, r.errors, 1) {
+				assert.Contains(t, r.errors[0], "string s may have more than 3 bytes")
+			}
+		})
 	}
 }

@@ -1,0 +1,127 @@
+package symex
+
+import (
+	"fmt"
+	"go/token"
+	"go/types"
+	"slices"
+
+	"golang.org/x/tools/go/ssa"
+
+	"github.com/lordtatty/go-proof/internal/term"
+)
+
+// A string is a sliceVal over an array of bytes that nothing can write to.
+
+var byteType = types.Typ[types.Uint8]
+
+func isString(typ types.Type) bool {
+	b, ok := typ.Underlying().(*types.Basic)
+	return ok && b.Info()&types.IsString != 0
+}
+
+// newString returns a string of the first length of bytes.
+func newString(bytes []value, length *term.Term) *sliceVal {
+	array := &object{name: "string", fixed: &compositeVal{parts: bytes}}
+	return &sliceVal{array: pointerTo(array), off: term.Int(64, 0), len: length, cap: length, capIsMin: term.False()}
+}
+
+func constantString(fn *ssa.Function, s string, pos token.Pos) *sliceVal {
+	if len(s) > maxArrayLen {
+		unsupported(fn, pos, fmt.Sprintf("string of more than %d bytes", maxArrayLen))
+	}
+	var bytes []value
+	for i := range len(s) {
+		bytes = append(bytes, term.Const(term.BV(8), uint64(s[i])))
+	}
+	return newString(bytes, term.Int(64, int64(len(s))))
+}
+
+// stringByte handles s[i], where s is a string.
+func (ex *exec) stringByte(n *node, in *ssa.Index) value {
+	s := ex.value(n, in.X).(*sliceVal)
+	return ex.loaded(n, ex.slotAt(n, s, in.Index, in.Pos()), byteType, in.Pos())
+}
+
+// sameBytes is a == b for two strings.
+func (ex *exec) sameBytes(n *node, a, b *sliceVal, pos token.Pos) *term.Term {
+	same := term.Eq(a.len, b.len)
+	if same.IsFalse() {
+		return same
+	}
+	as, bs := ex.elementsWhere(n, same, a, byteType, pos), ex.elementsWhere(n, same, b, byteType, pos)
+	for i := range min(len(as), len(bs)) {
+		past := term.Uge(term.Int(64, int64(i)), a.len)
+		same = term.And(same, term.Or(past, term.Eq(as[i].(*term.Term), bs[i].(*term.Term))))
+	}
+	return same
+}
+
+// stringOp handles operators on strings other than == and !=.
+func (ex *exec) stringOp(n *node, in *ssa.BinOp) value {
+	x, y := ex.value(n, in.X).(*sliceVal), ex.value(n, in.Y).(*sliceVal)
+	switch in.Op {
+	case token.ADD:
+		return ex.joined(n, x, y, in.Pos())
+	case token.LSS:
+		return ex.sortsBefore(n, x, y, in.Pos())
+	case token.GTR:
+		return ex.sortsBefore(n, y, x, in.Pos())
+	case token.LEQ:
+		return term.Not(ex.sortsBefore(n, y, x, in.Pos()))
+	case token.GEQ:
+		return term.Not(ex.sortsBefore(n, x, y, in.Pos()))
+	}
+	unsupported(ex.fn, in.Pos(), fmt.Sprintf("operator %v on strings", in.Op))
+	return nil
+}
+
+// sortsBefore is x < y. It works back from the last byte: whether the rest
+// of x sorts before the rest of y is settled by the first bytes, or if they
+// are equal, by what follows them.
+func (ex *exec) sortsBefore(n *node, x, y *sliceVal, pos token.Pos) *term.Term {
+	xs, ys := ex.elements(n, x, byteType, pos), ex.elements(n, y, byteType, pos)
+	before := term.Ult(x.len, y.len) // when one is the start of the other
+	for i := min(len(xs), len(ys)) - 1; i >= 0; i-- {
+		at := term.Int(64, int64(i))
+		inBoth := term.And(term.Ult(at, x.len), term.Ult(at, y.len))
+		xb, yb := xs[i].(*term.Term), ys[i].(*term.Term)
+		byBytes := term.Ite(term.Eq(xb, yb), before, term.Ult(xb, yb))
+		before = term.Ite(inBoth, byBytes, term.Ult(x.len, y.len))
+	}
+	return before
+}
+
+// joined is x + y.
+func (ex *exec) joined(n *node, x, y *sliceVal, pos token.Pos) *sliceVal {
+	xs, ys := ex.elements(n, x, byteType, pos), ex.elements(n, y, byteType, pos)
+	bytes := slices.Concat(xs, zeroArray(ex.fn, byteType, len(ys), pos).parts)
+	for i := range bytes {
+		for j := range ys {
+			at := term.Add(x.len, term.Int(64, int64(j)))
+			bytes[i] = ite(term.Eq(at, term.Int(64, int64(i))), ys[j], bytes[i])
+		}
+	}
+	return newString(bytes, term.Add(x.len, y.len))
+}
+
+// convertString handles conversions to and from strings. Each makes a copy.
+func (ex *exec) convertString(n *node, in *ssa.Convert) value {
+	if isString(in.Type()) && isBytes(in.X.Type()) {
+		b := ex.value(n, in.X).(*sliceVal)
+		return newString(ex.elements(n, b, byteType, in.Pos()), b.len)
+	}
+	if isString(in.X.Type()) && isBytes(in.Type()) {
+		s := ex.value(n, in.X).(*sliceVal)
+		array := &object{name: "bytes", grows: true}
+		n.mem[array] = &compositeVal{parts: ex.elements(n, s, byteType, in.Pos())}
+		return &sliceVal{array: pointerTo(array), off: term.Int(64, 0), len: s.len, cap: s.len, capIsMin: term.True()}
+	}
+	unsupported(ex.fn, in.Pos(), fmt.Sprintf("conversion from %v to %v", in.X.Type(), in.Type()))
+	return nil
+}
+
+func isBytes(typ types.Type) bool {
+	s, ok := typ.Underlying().(*types.Slice)
+	return ok && types.Identical(s.Elem().Underlying(), byteType)
+}

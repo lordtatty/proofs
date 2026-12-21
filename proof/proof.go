@@ -37,9 +37,9 @@
 // rules. A guard clause that returns true for other inputs means the same
 // thing as Given, if you prefer plain Go.
 //
-// Only part of Go can be proved so far: integers, bools, structs,
+// Only part of Go can be proved so far: integers, bools, strings, structs,
 // arrays, slices and pointers, and functions built from these. Anything else
-// (strings, maps, interfaces, ...) fails the test with "cannot prove" and the
+// (maps, interfaces, floats, ...) fails the test with "cannot prove" and the
 // reason, rather than passing without a proof.
 package proof
 
@@ -47,6 +47,7 @@ import (
 	"fmt"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -60,9 +61,9 @@ import (
 //
 // prop must be a function returning a bool, written as a function literal or
 // a named function. It can take any number of parameters, each an integer, a
-// bool, or a struct, array or slice of these. Struct fields must all be
-// exported. Slices are covered up to a maximum length (see MaxLength), and
-// two slice parameters never share memory.
+// bool, a string, or a struct, array or slice of these. Struct fields must
+// all be exported. Slices and strings are covered up to a maximum length (see
+// MaxLength), and two slice parameters never share memory.
 // It must not capture variables from the surrounding test.
 //
 // ForAll passes silently when the property is proved (go test -v shows
@@ -73,7 +74,8 @@ import (
 //     dividing by zero, following a nil pointer or indexing out of range;
 //   - "cannot prove", with the reason, such as code that isn't supported
 //     yet, a loop that may run more times than ForAll unrolls it (see
-//     MaxIterations), or a slice that may be too long (see MaxLength).
+//     MaxIterations), or a slice or string that may be too long
+//     (see MaxLength).
 func ForAll(t testing.TB, prop any, opts ...Option) {
 	t.Helper()
 
@@ -159,8 +161,9 @@ type config struct {
 	maxLength     int
 }
 
-// MaxLength sets how many elements ForAll gives each slice, 8 by default.
-// Longer slices aren't covered, and ForAll says so rather than passing.
+// MaxLength sets how many elements ForAll gives each slice, and bytes each
+// string, 8 by default. Longer ones aren't covered, and ForAll says so
+// rather than passing.
 func MaxLength(n int) Option {
 	return func(c *config) { c.maxLength = n }
 }
@@ -219,13 +222,33 @@ func show(tr *symex.Translation, fv reflect.Value, model term.Env) string {
 	args := goArgs(tr, fv, model)
 	parts := make([]string, len(args))
 	for i, p := range tr.Params {
-		if args[i].Kind() == reflect.Slice && args[i].IsNil() {
-			parts[i] = p + " = nil" // %v would show it as empty
-			continue
-		}
-		parts[i] = fmt.Sprintf("%s = %+v", p, args[i])
+		parts[i] = p + " = " + shown(args[i])
 	}
 	return strings.Join(parts, ", ")
+}
+
+// shown formats v like %+v, but tells strings and nil slices apart from
+// other text and empty slices.
+func shown(v reflect.Value) string {
+	var parts []string
+	switch v.Kind() {
+	case reflect.String:
+		return strconv.Quote(v.String())
+	case reflect.Struct:
+		for i := range v.NumField() {
+			parts = append(parts, v.Type().Field(i).Name+":"+shown(v.Field(i)))
+		}
+		return "{" + strings.Join(parts, " ") + "}"
+	case reflect.Slice, reflect.Array:
+		if v.Kind() == reflect.Slice && v.IsNil() {
+			return "nil"
+		}
+		for i := range v.Len() {
+			parts = append(parts, shown(v.Index(i)))
+		}
+		return "[" + strings.Join(parts, " ") + "]"
+	}
+	return fmt.Sprint(v)
 }
 
 // anyOf is true when any of the sites happens.
@@ -280,7 +303,8 @@ func unsupportedInput(typ reflect.Type) string {
 	switch typ.Kind() {
 	case reflect.Bool,
 		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.String:
 		return ""
 	case reflect.Struct:
 		for i := 0; i < typ.NumField(); i++ {
@@ -299,7 +323,7 @@ func unsupportedInput(typ reflect.Type) string {
 		}
 		return ""
 	}
-	return "; only integers, bools, and structs, arrays and slices of them are supported"
+	return "; only integers, bools, strings, and structs, arrays and slices of them are supported"
 }
 
 // goValue builds the Go value of type typ that the solver chose for the
@@ -321,6 +345,12 @@ func goValue(typ reflect.Type, name string, model term.Env) reflect.Value {
 		for i := 0; i < v.Len(); i++ {
 			v.Index(i).Set(goValue(typ.Elem(), fmt.Sprintf("%s[%d]", name, i), model))
 		}
+	case reflect.String:
+		bytes := make([]byte, model["len("+name+")"])
+		for i := range bytes {
+			bytes[i] = byte(model[fmt.Sprintf("%s[%d]", name, i)])
+		}
+		v.SetString(string(bytes))
 	case reflect.Bool:
 		v.SetBool(model[name] == 1)
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
