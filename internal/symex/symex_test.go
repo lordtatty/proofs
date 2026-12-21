@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"go/types"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -27,7 +28,7 @@ func build(t *testing.T, src string) *ssa.Package {
 	require.NoError(t, err)
 	pkg, _, err := ssautil.BuildPackage(
 		&types.Config{Importer: importer.Default()},
-		fset, types.NewPackage("p", "p"), []*ast.File{f}, ssa.SanityCheckFunctions)
+		fset, types.NewPackage("p", "p"), []*ast.File{f}, ssa.SanityCheckFunctions|ssa.InstantiateGenerics)
 	require.NoError(t, err)
 	return pkg
 }
@@ -1013,6 +1014,11 @@ func TestStringsMatchGo(t *testing.T) {
 
 const unsupportedSrc = `package p
 
+import (
+	"math/bits"
+	"slices"
+)
+
 func Float(x float64) bool {
 	return x > 0
 }
@@ -1031,6 +1037,73 @@ func Map(m map[int]bool) bool {
 func Two(x int) (int, int) {
 	return x, x
 }
+
+func CallsTwo(x int) bool {
+	a, _ := Two(x)
+	return a == x
+}
+
+func Elsewhere(x uint) bool {
+	return bits.OnesCount(x) <= 64
+}
+
+func Maps(x int) bool {
+	m := map[int]int{}
+	return m[x] == 0
+}
+
+func Channels(x int) bool {
+	c := make(chan int, 1)
+	c <- x
+	return true
+}
+
+func Deferred(x int) bool {
+	defer Two(x)
+	return true
+}
+
+func Goroutine(x int) bool {
+	go Two(x)
+	return true
+}
+
+func Closure(x int) bool {
+	add := func(y int) int { return x + y }
+	return add(1) == x+1
+}
+
+func isNil(v any) bool { return v == nil }
+
+func Interface(x int) bool {
+	return isNil(x)
+}
+
+var limit = 10
+
+func Global(x int) bool {
+	return x < limit
+}
+
+func double(x int) int { return 2 * x }
+
+func apply(f func(int) int, x int) int { return f(x) }
+
+func FuncValue(x int) bool {
+	return apply(double, x) == 2*x
+}
+
+func FuncVar(x int) bool {
+	var f func(int) int
+	return f == nil
+}
+
+func Sorted(xs []int) bool {
+	slices.Sort(xs)
+	return true
+}
+
+// end of unsupported
 `
 
 // TestUnsupported checks that code outside the supported subset is
@@ -1038,22 +1111,37 @@ func Two(x int) (int, int) {
 func TestUnsupported(t *testing.T) {
 	pkg := build(t, unsupportedSrc)
 	cases := []struct {
-		fn       string
-		contains string
-		line     int
+		fn   string
+		what string
+		at   string // the source text where it is reported
 	}{
-		{"Float", "type float64", 3},
-		{"Fact", "recursive call to Fact", 7},
-		{"Map", "type map[int]bool", 14},
-		{"Two", "exactly one value", 18},
+		{"Float", "type float64", "Float(x float64)"},
+		{"Fact", "recursion, as Fact ends up calling itself", "n * Fact(n-1)"},
+		{"Map", "type map[int]bool", "Map(m map"},
+		{"Two", "function must return exactly one value: Two", "Two(x int)"},
+		{"CallsTwo", "calling Two, which returns several values", "a, _ := Two(x)"},
+		{"Elsewhere", "calling math/bits.OnesCount, as only code in the same folder as the test is followed", "bits.OnesCount(x)"},
+		{"Maps", "maps", "map[int]int{}"},
+		{"Channels", "channels", "make(chan int"},
+		{"Deferred", "defer", "defer Two(x)"},
+		{"Goroutine", "goroutines", "go Two(x)"},
+		{"Closure", "a function literal that uses variables from outside it", "func(y int) int"},
+		{"Interface", "interfaces, such as any and error", "return isNil(x)"},
+		{"Global", "package-level variable limit", "return x < limit"},
+		{"FuncValue", "functions used as values", "apply(double, x)"},
+		{"FuncVar", "type func(int) int", "FuncVar(x int)"},
+		{"Sorted", "calling slices.Sort, as only code in the same folder as the test is followed", "slices.Sort(xs)"},
+		// more cases
 	}
 	for _, c := range cases {
 		t.Run(c.fn, func(t *testing.T) {
 			_, err := symex.Translate(pkg.Func(c.fn), symex.Options{})
 			var u *symex.UnsupportedError
 			require.ErrorAs(t, err, &u)
-			assert.Contains(t, u.What, c.contains)
-			assert.Equal(t, c.line, u.Pos.Line, "reported at %v", u.Pos)
+			assert.Equal(t, c.what, u.What)
+			if assert.True(t, u.Pos.IsValid(), "no position") {
+				assert.Contains(t, strings.Split(unsupportedSrc, "\n")[u.Pos.Line-1], c.at)
+			}
 		})
 	}
 }

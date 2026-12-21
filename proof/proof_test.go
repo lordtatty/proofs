@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"testing"
+	"unicode"
 
 	"github.com/stretchr/testify/assert"
 
@@ -922,5 +923,42 @@ func TestCounterexampleIsShownEvenWhenSimplifyingItTakesTooLong(t *testing.T) {
 	// then the first counterexample found is reported
 	if assert.Len(t, r.errors, 1) {
 		assert.Regexp(t, `^counterexample: a = \d+, b = \d+, unused = 0$`, r.errors[0])
+	}
+}
+
+func TestPropertyWithNoInputsIsReportedAsFalse(t *testing.T) {
+	r := newRecorder(t)
+	proof.ForAll(r, func() bool { return abs(-2) == 3 })
+	assert.Equal(t, []string{"the property is false"}, r.errors)
+}
+
+func TestPropertyWithNoInputsThatPanicsIsReported(t *testing.T) {
+	r := newRecorder(t)
+	proof.ForAll(r, func() bool {
+		var p *int
+		return *p == 0
+	})
+	if assert.Len(t, r.errors, 1) {
+		assert.Regexp(t, `^panics: nil pointer dereference at `, r.errors[0])
+	}
+}
+
+func TestPlacesInTheCodeAreShownRelativeToTheTest(t *testing.T) {
+	// given one property that panics, and one with code that isn't supported
+	r := newRecorder(t)
+	proof.ForAll(r, func(x int) bool { return 1/x < 2 })
+	proof.ForAll(r, func(x int) bool { return float64(x) < 2 })
+
+	if assert.Len(t, r.errors, 2) {
+		assert.Regexp(t, `^panics with x = 0: integer divide by zero at proof_test\.go:\d+:\d+$`, r.errors[0])
+		assert.Regexp(t, `^cannot prove: proof_test\.go:\d+:\d+: unsupported: type float64$`, r.errors[1])
+	}
+}
+
+func TestPropertyFromAnotherPackageCannotBeProved(t *testing.T) {
+	r := newRecorder(t)
+	proof.ForAll(r, unicode.IsUpper)
+	if assert.Len(t, r.errors, 1) {
+		assert.Regexp(t, `^cannot prove: .*unsupported: calling unicode\.IsUpper, as only code in the same folder as the test is followed$`, r.errors[0])
 	}
 }

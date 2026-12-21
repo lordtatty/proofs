@@ -44,7 +44,9 @@
 package proof
 
 import (
+	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"runtime"
 	"testing"
@@ -92,7 +94,9 @@ func ForAll(t testing.TB, prop any, opts ...Option) {
 		t.Fatalf("proof.ForAll: cannot find the calling test")
 		return
 	}
-	report(t, verdictOn(fv, file, line, cfg))
+	v := verdictOn(fv, file, line, cfg)
+	v.Pos.Filename = shortPath(v.Pos.Filename, filepath.Dir(file))
+	report(t, v)
 }
 
 // finder is shared by every ForAll in the test run, so that each package's
@@ -107,10 +111,23 @@ func verdictOn(prop reflect.Value, file string, line int, cfg config) verdict.Ve
 		return verdict.Verdict{Outcome: verdict.CannotProve, Reason: err.Error()}
 	}
 	tr, err := symex.Translate(fn, symex.Options{MaxIterations: cfg.maxIterations, MaxLength: cfg.maxLength})
-	if err != nil {
+	var unsupported *symex.UnsupportedError
+	switch {
+	case errors.As(err, &unsupported):
+		return verdict.Verdict{Outcome: verdict.CannotProve, Pos: unsupported.Pos, Reason: "unsupported: " + unsupported.What}
+	case err != nil:
 		return verdict.Verdict{Outcome: verdict.CannotProve, Reason: err.Error()}
 	}
 	return verdict.Of(prop, tr)
+}
+
+// shortPath returns path relative to dir if it is inside it, as go test
+// shows paths, and otherwise unchanged.
+func shortPath(path, dir string) string {
+	if rel, err := filepath.Rel(dir, path); err == nil && filepath.IsLocal(rel) {
+		return rel
+	}
+	return path
 }
 
 // report passes or fails t by v.

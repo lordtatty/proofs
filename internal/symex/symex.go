@@ -34,6 +34,7 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
+	"slices"
 
 	"golang.org/x/tools/go/ssa"
 
@@ -152,6 +153,10 @@ func Translate(fn *ssa.Function, opts Options) (tr *Translation, err error) {
 		opts.MaxLength = DefaultMaxLength
 	}
 
+	if len(fn.Blocks) == 0 {
+		return nil, &UnsupportedError{What: notFollowed(fn)}
+	}
+
 	in := &inputs{fn: fn, maxLength: opts.MaxLength, mem: memory{}, exists: term.True(), assume: term.True()}
 	var params []Input
 	var args []value
@@ -209,20 +214,9 @@ type outcome struct {
 // call translates fn applied to args, starting with mem. Conditions in the
 // outcome are relative to the call happening at all; the caller adds its own.
 func (t *translator) call(fn *ssa.Function, args []value, mem memory) outcome {
-	for _, f := range t.stack {
-		if f == fn {
-			unsupported(fn, fn.Pos(), "recursive call to "+fn.Name())
-		}
-	}
 	t.stack = append(t.stack, fn)
 	defer func() { t.stack = t.stack[:len(t.stack)-1] }()
 
-	if len(fn.Blocks) == 0 {
-		unsupported(fn, fn.Pos(), "function without a body: "+fn.Name())
-	}
-	if fn.Signature.Results().Len() > 1 {
-		unsupported(fn, fn.Pos(), "function returning several values: "+fn.Name())
-	}
 	if len(fn.FreeVars) > 0 {
 		unsupported(fn, fn.Pos(), "closure capturing variables")
 	}
@@ -372,6 +366,17 @@ func (ex *exec) merge(n *node) {
 
 // instruction translates one SSA instruction.
 func (ex *exec) instruction(n *node, instr ssa.Instruction) {
+	for i, v := range instr.Operands(nil) {
+		switch v := (*v).(type) {
+		case *ssa.Global:
+			unsupported(ex.fn, instrPos(instr), "package-level variable "+v.Name())
+		case *ssa.Function:
+			if i == 0 && namesItsFunction(instr) {
+				continue
+			}
+			unsupported(ex.fn, instrPos(instr), "functions used as values")
+		}
+	}
 	switch in := instr.(type) {
 	case *ssa.Jump, *ssa.If, *ssa.DebugRef:
 		// Control flow is handled by the unfolded graph's edges.
@@ -381,7 +386,7 @@ func (ex *exec) instruction(n *node, instr ssa.Instruction) {
 		ex.panicAt(n, term.True(), in.Pos(), panicReason(in))
 	case *ssa.MakeInterface:
 		if !onlyPanics(in) {
-			unsupported(ex.fn, in.Pos(), "conversion to an interface")
+			unsupported(ex.fn, sourcePos(in), feature(in))
 		}
 	case *ssa.BinOp:
 		n.env[in] = ex.binOp(n, in)
@@ -426,8 +431,37 @@ func (ex *exec) instruction(n *node, instr ssa.Instruction) {
 	case *ssa.Field:
 		n.env[in] = ex.value(n, in.X).(*compositeVal).parts[in.Field]
 	default:
-		unsupported(ex.fn, instr.Pos(), fmt.Sprintf("instruction %q", instr))
+		unsupported(ex.fn, instrPos(instr), feature(instr))
 	}
+}
+
+// namesItsFunction reports whether instr's first operand is the function it
+// calls, or makes a closure of, rather than an ordinary value.
+func namesItsFunction(instr ssa.Instruction) bool {
+	switch instr.(type) {
+	case ssa.CallInstruction, *ssa.MakeClosure:
+		return true
+	}
+	return false
+}
+
+// feature names the part of Go that instr, which isn't translated, belongs to.
+func feature(instr ssa.Instruction) string {
+	switch instr.(type) {
+	case *ssa.MakeMap, *ssa.MapUpdate, *ssa.Lookup:
+		return "maps"
+	case *ssa.MakeChan, *ssa.Send, *ssa.Select:
+		return "channels"
+	case *ssa.Defer:
+		return "defer"
+	case *ssa.Go:
+		return "goroutines"
+	case *ssa.MakeInterface, *ssa.ChangeInterface, *ssa.TypeAssert:
+		return "interfaces, such as any and error"
+	case *ssa.MakeClosure:
+		return "a function literal that uses variables from outside it"
+	}
+	return fmt.Sprintf("instruction %q", instr)
 }
 
 func (ex *exec) value(n *node, v ssa.Value) value { return ex.valueIn(n.env, v) }
@@ -473,18 +507,28 @@ func (ex *exec) element(n *node, in *ssa.Index) value {
 	return firstWhere(conds, array.parts)
 }
 
-// loadPos picks a source position for a read through a pointer. A read with
-// no star in the source, as in p.ValueMethod(), takes that of its first use.
-func loadPos(load *ssa.UnOp) token.Pos {
-	if load.Pos().IsValid() {
-		return load.Pos()
+func instrPos(instr ssa.Instruction) token.Pos {
+	if v, ok := instr.(ssa.Value); ok {
+		return sourcePos(v)
 	}
-	for _, user := range *load.Referrers() {
+	return instr.Pos()
+}
+
+// sourcePos picks a source position for v. One that isn't written out, such
+// as the read through p in p.ValueMethod(), takes that of its first use.
+func sourcePos(v ssa.Value) token.Pos {
+	if c, ok := v.(*ssa.MakeClosure); ok {
+		return c.Fn.Pos()
+	}
+	if v.Pos().IsValid() {
+		return v.Pos()
+	}
+	for _, user := range *v.Referrers() {
 		if user.Pos().IsValid() {
 			return user.Pos()
 		}
 	}
-	return load.Parent().Pos()
+	return v.Parent().Pos()
 }
 
 func (ex *exec) valueIn(e env, v ssa.Value) value {
@@ -636,7 +680,7 @@ func (ex *exec) shift(n *node, in *ssa.BinOp, x, y *term.Term, unsigned bool) *t
 
 func (ex *exec) unOp(n *node, in *ssa.UnOp) value {
 	if in.Op == token.MUL {
-		return ex.loaded(n, ex.dereferenced(n, in.X, loadPos(in)), in.Type(), in.Pos())
+		return ex.loaded(n, ex.dereferenced(n, in.X, sourcePos(in)), in.Type(), in.Pos())
 	}
 	x := ex.scalar(n, in.X)
 	switch in.Op {
@@ -677,7 +721,7 @@ func (ex *exec) call(n *node, in *ssa.Call) {
 	}
 	callee := in.Call.StaticCallee()
 	if callee == nil || in.Call.IsInvoke() {
-		unsupported(ex.fn, in.Pos(), "call through a function value or interface")
+		unsupported(ex.fn, in.Pos(), "calling a function held in a variable, or an interface method")
 	}
 	args := make([]value, len(in.Call.Args))
 	for i, a := range in.Call.Args {
@@ -687,6 +731,16 @@ func (ex *exec) call(n *node, in *ssa.Call) {
 	if callee.Pkg != nil && callee.Pkg.Pkg.Path() == assumePkg && callee.Name() == assumeName {
 		ex.out.assume = term.And(ex.out.assume, term.Implies(ex.arrivesAt(n), args[0].(*term.Term)))
 		return
+	}
+
+	if slices.Contains(ex.t.stack, callee) {
+		unsupported(ex.fn, in.Pos(), "recursion, as "+callee.Name()+" ends up calling itself")
+	}
+	if len(callee.Blocks) == 0 {
+		unsupported(ex.fn, in.Pos(), notFollowed(callee))
+	}
+	if callee.Signature.Results().Len() > 1 {
+		unsupported(ex.fn, in.Pos(), "calling "+callee.Name()+", which returns several values")
 	}
 
 	ex.t.callers = append(ex.t.callers, frame{n, in})
@@ -701,6 +755,14 @@ func (ex *exec) call(n *node, in *ssa.Call) {
 	ex.out.panics = append(ex.out.panics, within(n.reach, sub.panics)...)
 	ex.out.limits = append(ex.out.limits, within(arrives, sub.limits)...)
 	ex.out.guesses = append(ex.out.guesses, within(n.reach, sub.guesses)...)
+}
+
+// notFollowed says why fn, whose code wasn't loaded, can't be translated.
+func notFollowed(fn *ssa.Function) string {
+	if generic := fn.Origin(); generic != nil {
+		fn = generic
+	}
+	return "calling " + fn.String() + ", as only code in the same folder as the test is followed"
 }
 
 // within returns a called function's sites as they apply to its caller,
@@ -789,6 +851,11 @@ func position(fn *ssa.Function, pos token.Pos) token.Position {
 	return token.Position{}
 }
 
+// unsupported gives up on fn because of what, found at pos. If pos isn't
+// known, it reports where fn starts.
 func unsupported(fn *ssa.Function, pos token.Pos, what string) {
+	if !pos.IsValid() {
+		pos = fn.Pos()
+	}
 	panic(&UnsupportedError{Pos: position(fn, pos), What: what})
 }

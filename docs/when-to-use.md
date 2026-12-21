@@ -87,8 +87,10 @@ It never passes without a proof.
   `proof.MaxLength`) and loops (16 rounds unless you set
   `proof.MaxIterations`).
 - **Not supported:** floats, maps, interfaces, channels and goroutines,
-  recursion, closures, `defer`, package-level variables, functions that
-  return several values, and many standard library functions.
+  recursion, closures, `defer`, package-level variables, and functions that
+  return several values.
+- **Not followed:** calls to other packages, including the standard library.
+  Only code in the same folder as the test is.
 - **Can be slow:** rules that mix several multiplications or divisions, and
   long slices. A few never finish.
 

@@ -47,8 +47,14 @@ func (v Verdict) String() string {
 	case Proved:
 		return "proved for all inputs"
 	case Counterexample:
+		if v.Inputs == "" {
+			return "the property is false"
+		}
 		return "counterexample: " + v.Inputs
 	case Panics:
+		if v.Inputs == "" {
+			return fmt.Sprintf("panics: %s at %v", v.Reason, v.Pos)
+		}
 		return fmt.Sprintf("panics with %s: %s at %v", v.Inputs, v.Reason, v.Pos)
 	case CannotProve:
 		text := "cannot prove: "
