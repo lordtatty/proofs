@@ -77,20 +77,20 @@ func (ex *exec) postpone(n *node, in *ssa.Defer) {
 		ex.panicAt(n, d.callee.(*interfaceVal).isNil, in.Pos(), "nil pointer dereference")
 	}
 	calls := n.mem[ex.deferred].(*deferVal).calls
-	n.mem[ex.deferred] = &deferVal{calls: append(calls[:len(calls):len(calls)], d)}
+	n.mem[ex.deferred] = &deferVal{calls: append(slices.Clip(calls), d)}
 }
 
 // runDeferred makes the deferred calls as the function returns, last first.
 func (ex *exec) runDeferred(n *node) {
 	calls := n.mem[ex.deferred].(*deferVal).calls
-	for i := len(calls) - 1; i >= 0; i-- {
+	for i, call := range slices.Backward(calls) {
 		n.mem[ex.deferred] = &deferVal{calls: calls[:i]}
-		if calls[i].when.IsFalse() {
+		if call.when.IsFalse() {
 			continue
 		}
-		path := n.when(calls[i].when)
-		ex.callDeferred(path, calls[i], term.False(), &interfaceVal{isNil: term.True()})
-		n.mem = eitherMemory(calls[i].when, path.mem, n.mem)
+		path := n.when(call.when)
+		ex.callDeferred(path, call, term.False(), &interfaceVal{isNil: term.True()})
+		n.mem = eitherMemory(call.when, path.mem, n.mem)
 	}
 }
 
@@ -135,9 +135,9 @@ func (ex *exec) afterPanics(entry *node) {
 	n := &node{block: entry.block, env: entry.env, reach: anyFires(goingOn), mem: mem}
 
 	calls := n.mem[ex.deferred].(*deferVal).calls
-	for i := len(calls) - 1; i >= 0; i-- {
+	for i, d := range slices.Backward(calls) {
 		n.mem[ex.deferred] = &deferVal{calls: calls[:i]}
-		d := calls[i]
+
 		if d.when.IsFalse() {
 			continue
 		}

@@ -18,53 +18,103 @@ func (ex *exec) modelled(n *node, in ssa.CallInstruction, callee *ssa.Function, 
 	if generic := callee.Origin(); generic != nil {
 		callee = generic
 	}
-	switch callee.String() {
+	c := modelledCall{n: n, in: in, name: callee.String(), args: args}
+	for _, model := range []func(modelledCall) (value, bool){ex.textCall, ex.builderCall, ex.mathCall, ex.errorCall} {
+		if v, ok := model(c); ok {
+			return v, true
+		}
+	}
+	return nil, false
+}
+
+// modelledCall is a call that modelled may translate. name is the callee's,
+// as ssa writes it.
+type modelledCall struct {
+	n    *node
+	in   ssa.CallInstruction
+	name string
+	args []value
+}
+
+func (c modelledCall) pos() token.Pos { return c.in.Pos() }
+
+// textCall models functions on strings, slices of bytes and maps.
+func (ex *exec) textCall(c modelledCall) (value, bool) {
+	n, args := c.n, c.args
+	switch c.name {
 	case "maps.clone": // behind maps.Clone, and not written in Go
-		return ex.clonedMap(n, args[0].(*interfaceVal), in.Pos()), true
+		return ex.clonedMap(n, args[0].(*interfaceVal), c.pos()), true
 	case "internal/bytealg.IndexByteString", "internal/bytealg.IndexByte":
-		return ex.indexOf(n, args[0].(*sliceVal), oneByte(args[1]), in.Pos()), true
+		return ex.indexOf(n, args[0].(*sliceVal), oneByte(args[1]), c.pos()), true
 	case "internal/stringslite.Index", "bytes.Index": // behind strings.Index and more
-		return ex.indexOf(n, args[0].(*sliceVal), args[1].(*sliceVal), in.Pos()), true
+		return ex.indexOf(n, args[0].(*sliceVal), args[1].(*sliceVal), c.pos()), true
 	case "internal/bytealg.CountString", "internal/bytealg.Count":
-		return ex.countOf(n, args[0].(*sliceVal), args[1].(*term.Term), in.Pos()), true
+		return ex.countOf(n, args[0].(*sliceVal), args[1].(*term.Term), c.pos()), true
 	case "internal/stringslite.Clone": // behind strings.Clone
 		return args[0], true // nothing can tell a copy of a string apart
 	case "strings.Repeat":
-		return ex.repeated(n, args[0].(*sliceVal), args[1].(*term.Term), in.Pos()), true
+		return ex.repeated(n, args[0].(*sliceVal), args[1].(*term.Term), c.pos()), true
+	}
+	return nil, false
+}
+
+// builderCall models the methods of strings.Builder that need it.
+func (ex *exec) builderCall(c modelledCall) (value, bool) {
+	n, pos := c.n, c.pos()
+	switch c.name {
 	case "(*strings.Builder).copyCheck":
-		ex.builderInUse(n, args[0].(*pointerVal), in.Pos())
+		ex.builderInUse(n, c.args[0].(*pointerVal), pos)
 		return nil, true
 	case "(*strings.Builder).Grow":
-		ex.builderInUse(n, args[0].(*pointerVal), in.Pos())
-		ex.growBuilder(n, args[0].(*pointerVal), args[1].(*term.Term), in.Pos())
+		ex.builderInUse(n, c.args[0].(*pointerVal), pos)
+		ex.growBuilder(n, c.args[0].(*pointerVal), c.args[1].(*term.Term), pos)
 		return nil, true
 	case "(*strings.Builder).Cap":
-		b := args[0].(*pointerVal)
-		ex.panicAt(n, b.isNil, in.Pos(), "nil pointer dereference")
-		return ex.builderCap(n, n.mem.load(b.field(builderBuf)).(*sliceVal), in.Pos()), true
+		b := c.args[0].(*pointerVal)
+		ex.panicAt(n, b.isNil, pos, "nil pointer dereference")
+		return ex.builderCap(n, n.mem.load(b.field(builderBuf)).(*sliceVal), pos), true
 	case "(*strings.Builder).String":
-		b := args[0].(*pointerVal)
-		ex.panicAt(n, b.isNil, in.Pos(), "nil pointer dereference")
+		b := c.args[0].(*pointerVal)
+		ex.panicAt(n, b.isNil, pos, "nil pointer dereference")
 		built := n.mem.load(b.field(builderBuf)).(*sliceVal)
-		return newString(ex.elements(n, built, byteType, in.Pos()), built.len), true
+		return newString(ex.elements(n, built, byteType, pos), built.len), true
+	}
+	return nil, false
+}
+
+// mathCall models functions of package math.
+func (ex *exec) mathCall(c modelledCall) (value, bool) {
+	args := c.args
+	switch c.name {
 	case "math.Float64bits":
-		return ex.floatBits(n, float.Float64, args[0].(*term.Term), in.Pos()), true
+		return ex.floatBits(c.n, float.Float64, args[0].(*term.Term), c.pos()), true
 	case "math.Float32bits":
-		return ex.floatBits(n, float.Float32, args[0].(*term.Term), in.Pos()), true
+		return ex.floatBits(c.n, float.Float32, args[0].(*term.Term), c.pos()), true
 	case "math.Float64frombits", "math.Float32frombits":
 		return args[0], true
-	case "math.Abs":
-		return float.Float64.Abs(args[0].(*term.Term)), true
-	case "math.Floor":
-		return float.Float64.Floor(args[0].(*term.Term)), true
-	case "math.Ceil":
-		return float.Float64.Ceil(args[0].(*term.Term)), true
-	case "math.Trunc":
-		return float.Float64.Trunc(args[0].(*term.Term)), true
-	case "math.Sqrt":
-		return float.Float64.Sqrt(args[0].(*term.Term)), true
 	case "math.Max", "math.Min":
-		return extremeOf(callee.Name() == "Min", args[0].(*term.Term), args[1].(*term.Term)), true
+		return extremeOf(c.name == "math.Min", args[0].(*term.Term), args[1].(*term.Term)), true
+	}
+	if f, ok := roundings[c.name]; ok {
+		return f(args[0].(*term.Term)), true
+	}
+	return nil, false
+}
+
+// roundings are the functions of package math from a float64 to another.
+var roundings = map[string]func(*term.Term) *term.Term{
+	"math.Abs":   float.Float64.Abs,
+	"math.Floor": float.Float64.Floor,
+	"math.Ceil":  float.Float64.Ceil,
+	"math.Trunc": float.Float64.Trunc,
+	"math.Sqrt":  float.Float64.Sqrt,
+}
+
+// errorCall models functions of packages errors and fmt that make or
+// inspect errors.
+func (ex *exec) errorCall(c modelledCall) (value, bool) {
+	n, in, args := c.n, c.in, c.args
+	switch c.name {
 	case "errors.New":
 		return newError(&errorVal{text: args[0].(*sliceVal)}), true
 	case "fmt.Errorf":

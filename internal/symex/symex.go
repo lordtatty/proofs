@@ -29,11 +29,13 @@
 package symex
 
 import (
+	"errors"
 	"fmt"
 	"go/constant"
 	"go/token"
 	"go/types"
 	"maps"
+	"slices"
 	"time"
 
 	"golang.org/x/tools/go/ssa"
@@ -202,7 +204,7 @@ func returnGivingUp(tr **Translation, err *error) {
 	case *UnsupportedError:
 		*tr, *err = nil, r
 	case error:
-		if r != solve.ErrOutOfTime {
+		if !errors.Is(r, solve.ErrOutOfTime) {
 			panic(r)
 		}
 		*tr, *err = nil, r
@@ -237,7 +239,7 @@ func (t *translator) translation(params []Input, in *inputs, out outcome, result
 			}
 		}
 	}
-	vars := append(in.vars, t.vars...)
+	vars := slices.Concat(in.vars, t.vars)
 	for _, r := range t.rows {
 		vars = append(vars, r.Index)
 		in.assume = term.And(in.assume, term.Ult(r.Index, term.Int(64, int64(r.Count))))
@@ -509,13 +511,34 @@ func (ex *exec) merge(n *node) {
 
 // instruction translates one SSA instruction.
 func (ex *exec) instruction(n *node, instr ssa.Instruction) {
+	ex.sharedVarsUsed(n, instr)
+	if ex.acted(n, instr) {
+		return
+	}
+	for _, valueOf := range []func(*node, ssa.Instruction) (value, bool){ex.operation, ex.memory, ex.collection} {
+		if v, ok := valueOf(n, instr); ok {
+			n.env[instr.(ssa.Value)] = v
+			return
+		}
+	}
+	unsupported(ex.fn, instrPos(instr), feature(instr))
+}
+
+// sharedVarsUsed sets up the package variables instr uses, so that the
+// translation can give up at instr if one can't be.
+func (ex *exec) sharedVarsUsed(n *node, instr ssa.Instruction) {
 	for _, v := range instr.Operands(nil) {
 		if g, ok := (*v).(*ssa.Global); ok {
 			if _, known := n.env[g]; !known {
-				ex.sharedVar(g, instrPos(instr)) // so that it can give up here
+				ex.sharedVar(g, instrPos(instr))
 			}
 		}
 	}
+}
+
+// acted translates instr if it is one that does something rather than give
+// a value, and reports whether it was.
+func (ex *exec) acted(n *node, instr ssa.Instruction) bool {
 	switch in := instr.(type) {
 	case *ssa.Jump, *ssa.If, *ssa.DebugRef:
 		// Control flow is handled by the unfolded graph's edges.
@@ -527,73 +550,95 @@ func (ex *exec) instruction(n *node, instr ssa.Instruction) {
 		ex.returns = append(ex.returns, n)
 	case *ssa.Panic:
 		ex.panicWith(n, term.True(), in.Pos(), panicReason(in), ex.panicValue(n, in))
+	case *ssa.Call:
+		ex.call(n, in)
+	case *ssa.Store:
+		n.mem.store(ex.dereferenced(n, in.Addr, in.Pos()), ex.value(n, in.Val))
+	case *ssa.MapUpdate:
+		ex.setEntry(n, in)
 	case *ssa.MakeInterface:
 		if ex.t.defers > 0 || !onlyPanics(in) {
 			n.env[in] = holding(in.X.Type(), ex.value(n, in.X))
 		}
-	case *ssa.ChangeInterface:
-		n.env[in] = ex.value(n, in.X)
-	case *ssa.TypeAssert:
-		n.env[in] = ex.asserted(n, in)
+	default:
+		return false
+	}
+	return true
+}
+
+// operation returns the value of instr if it computes one from others.
+func (ex *exec) operation(n *node, instr ssa.Instruction) (value, bool) {
+	switch in := instr.(type) {
 	case *ssa.BinOp:
-		n.env[in] = ex.binOp(n, in)
+		return ex.binOp(n, in), true
 	case *ssa.UnOp:
-		n.env[in] = ex.unOp(n, in)
+		return ex.unOp(n, in), true
 	case *ssa.Convert:
-		n.env[in] = ex.convert(n, in)
+		return ex.convert(n, in), true
 	case *ssa.ChangeType:
-		n.env[in] = ex.value(n, in.X) // same bits, different named type
-	case *ssa.Call:
-		ex.call(n, in)
+		return ex.value(n, in.X), true // same bits, different named type
+	case *ssa.ChangeInterface:
+		return ex.value(n, in.X), true
+	case *ssa.TypeAssert:
+		return ex.asserted(n, in), true
 	case *ssa.MakeClosure:
 		var free []value
 		for _, v := range in.Bindings {
 			free = append(free, ex.value(n, v))
 		}
-		n.env[in] = funcOf(in.Fn.(*ssa.Function), free...)
+		return funcOf(in.Fn.(*ssa.Function), free...), true
+	}
+	return nil, false
+}
+
+// memory returns the value of instr if it makes a variable, or finds one or
+// a part of one.
+func (ex *exec) memory(n *node, instr ssa.Instruction) (value, bool) {
+	switch in := instr.(type) {
 	case *ssa.Alloc:
 		obj := &object{name: in.Comment}
 		n.mem[obj] = zeroValue(ex.fn, in.Type().Underlying().(*types.Pointer).Elem(), in.Pos())
-		n.env[in] = pointerTo(obj)
-	case *ssa.Store:
-		n.mem.store(ex.dereferenced(n, in.Addr, in.Pos()), ex.value(n, in.Val))
+		return pointerTo(obj), true
 	case *ssa.FieldAddr:
-		n.env[in] = ex.dereferenced(n, in.X, in.Pos()).field(in.Field)
+		return ex.dereferenced(n, in.X, in.Pos()).field(in.Field), true
 	case *ssa.IndexAddr:
 		if _, isSlice := in.X.Type().Underlying().(*types.Slice); isSlice {
-			n.env[in] = ex.slotAt(n, ex.value(n, in.X).(*sliceVal), in.Index, in.Pos())
-		} else {
-			n.env[in] = ex.elementAddr(n, in)
+			return ex.slotAt(n, ex.value(n, in.X).(*sliceVal), in.Index, in.Pos()), true
 		}
-	case *ssa.Range:
-		n.env[in] = ex.rangeOver(n, in)
-	case *ssa.Next:
-		n.env[in] = ex.next(n, in)
+		return ex.elementAddr(n, in), true
+	case *ssa.Field:
+		return ex.value(n, in.X).(*compositeVal).parts[in.Field], true
 	case *ssa.Extract:
-		n.env[in] = ex.value(n, in.Tuple).(*compositeVal).parts[in.Index]
+		return ex.value(n, in.Tuple).(*compositeVal).parts[in.Index], true
+	case *ssa.Index:
+		if isString(in.X.Type()) {
+			return ex.stringByte(n, in), true
+		}
+		return ex.element(n, in), true
+	}
+	return nil, false
+}
+
+// collection returns the value of instr if it makes, reads or ranges over a
+// slice, string or map.
+func (ex *exec) collection(n *node, instr ssa.Instruction) (value, bool) {
+	switch in := instr.(type) {
+	case *ssa.MakeSlice:
+		return ex.madeSlice(n, in), true
+	case *ssa.Slice:
+		return ex.sliceOf(n, in), true
 	case *ssa.MakeMap:
 		obj := &object{name: "map"}
 		n.mem[obj] = emptyMap()
-		n.env[in] = pointerTo(obj)
+		return pointerTo(obj), true
 	case *ssa.Lookup:
-		n.env[in] = ex.lookup(n, in)
-	case *ssa.MapUpdate:
-		ex.setEntry(n, in)
-	case *ssa.MakeSlice:
-		n.env[in] = ex.madeSlice(n, in)
-	case *ssa.Slice:
-		n.env[in] = ex.sliceOf(n, in)
-	case *ssa.Index:
-		if isString(in.X.Type()) {
-			n.env[in] = ex.stringByte(n, in)
-		} else {
-			n.env[in] = ex.element(n, in)
-		}
-	case *ssa.Field:
-		n.env[in] = ex.value(n, in.X).(*compositeVal).parts[in.Field]
-	default:
-		unsupported(ex.fn, instrPos(instr), feature(instr))
+		return ex.lookup(n, in), true
+	case *ssa.Range:
+		return ex.rangeOver(n, in), true
+	case *ssa.Next:
+		return ex.next(n, in), true
 	}
+	return nil, false
 }
 
 // feature names the part of Go that instr, which isn't translated, belongs to.
@@ -786,47 +831,60 @@ func (ex *exec) binOp(n *node, in *ssa.BinOp) value {
 	if f, ok := formatOf(in.X.Type()); ok {
 		return ex.floatOp(n, in, f, x, y)
 	}
+	return ex.intOp(n, in, x, y)
+}
+
+// intOp is binOp for integers, other than == and !=.
+func (ex *exec) intOp(n *node, in *ssa.BinOp, x, y *term.Term) value {
 	unsigned := isUnsigned(in.X.Type())
+	if op, ok := intOps[in.Op]; ok {
+		return op(x, y)
+	}
+	if ops, ok := comparisons[in.Op]; ok {
+		return pick(unsigned, ops[0], ops[1])(x, y)
+	}
 	switch in.Op {
-	case token.ADD:
-		return term.Add(x, y)
-	case token.SUB:
-		return term.Sub(x, y)
-	case token.MUL:
-		return term.Mul(x, y)
 	case token.QUO, token.REM:
 		ex.panicAt(n, term.Eq(y, term.Const(y.Sort(), 0)), in.Pos(), "integer divide by zero")
-		switch {
-		case in.Op == token.QUO && unsigned:
-			return term.Udiv(x, y)
-		case in.Op == token.QUO:
-			return term.Sdiv(x, y)
-		case unsigned:
-			return term.Urem(x, y)
-		default:
-			return term.Srem(x, y)
-		}
-	case token.AND:
-		return term.BvAnd(x, y)
-	case token.OR:
-		return term.BvOr(x, y)
-	case token.XOR:
-		return term.BvXor(x, y)
-	case token.AND_NOT:
-		return term.BvAnd(x, term.BvNot(y))
+		return divided(in.Op, unsigned, x, y)
 	case token.SHL, token.SHR:
 		return ex.shift(n, in, x, y, unsigned)
-	case token.LSS:
-		return pick(unsigned, term.Ult, term.Slt)(x, y)
-	case token.LEQ:
-		return pick(unsigned, term.Ule, term.Sle)(x, y)
-	case token.GTR:
-		return pick(unsigned, term.Ugt, term.Sgt)(x, y)
-	case token.GEQ:
-		return pick(unsigned, term.Uge, term.Sge)(x, y)
 	}
 	unsupported(ex.fn, in.Pos(), fmt.Sprintf("operator %v", in.Op))
 	return nil
+}
+
+// intOps are the operators on integers that don't depend on their sign.
+var intOps = map[token.Token]func(x, y *term.Term) *term.Term{
+	token.ADD:     term.Add,
+	token.SUB:     term.Sub,
+	token.MUL:     term.Mul,
+	token.AND:     term.BvAnd,
+	token.OR:      term.BvOr,
+	token.XOR:     term.BvXor,
+	token.AND_NOT: func(x, y *term.Term) *term.Term { return term.BvAnd(x, term.BvNot(y)) },
+}
+
+// comparisons are the ordering operators: for unsigned integers, then signed.
+var comparisons = map[token.Token][2]func(x, y *term.Term) *term.Term{
+	token.LSS: {term.Ult, term.Slt},
+	token.LEQ: {term.Ule, term.Sle},
+	token.GTR: {term.Ugt, term.Sgt},
+	token.GEQ: {term.Uge, term.Sge},
+}
+
+// divided is x / y for QUO, or x % y for REM, where y isn't 0.
+func divided(op token.Token, unsigned bool, x, y *term.Term) *term.Term {
+	switch {
+	case op == token.QUO && unsigned:
+		return term.Udiv(x, y)
+	case op == token.QUO:
+		return term.Sdiv(x, y)
+	case unsigned:
+		return term.Urem(x, y)
+	default:
+		return term.Srem(x, y)
+	}
 }
 
 // shift handles x << y and x >> y, where y may be any integer type. A

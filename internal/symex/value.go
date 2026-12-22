@@ -26,7 +26,7 @@ import (
 //   - *mapIterator, for a range loop over a map
 //
 // Values are immutable, so they can be shared between paths.
-type value interface{}
+type value any
 
 // compositeVal is a struct or array: one value per field, in declaration
 // order, or per element.
@@ -343,12 +343,12 @@ func (in *inputs) covered() *term.Term {
 
 // each calls make for each element to keep of something with this length, to
 // make its value.
-func (in *inputs) each(length *term.Term, make func(i int)) {
+func (in *inputs) each(length *term.Term, build func(i int)) {
 	exists := in.exists
 	defer func() { in.exists = exists }()
 	for i := range in.maxLength {
 		in.exists = term.And(exists, term.Slt(term.Int(64, int64(i)), length))
-		make(i)
+		build(i)
 	}
 }
 

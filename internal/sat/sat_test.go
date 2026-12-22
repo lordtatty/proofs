@@ -141,7 +141,7 @@ func TestPigeonsCantEachHaveAHoleOfTheirOwn(t *testing.T) {
 		require.Equal(t, sat.Unsatisfiable, s.Solve(), "%d holes", n)
 
 		clauses, lemmas := s.Steps()
-		assert.NoError(t, refute.Flaw(clauses, lemmas), "%d holes", n)
+		require.NoError(t, refute.Flaw(clauses, lemmas), "%d holes", n)
 		if n >= 3 {
 			assert.Error(t, refute.Flaw(clauses, lemmas[1:]), "%d holes, missing the first lemma", n)
 		}
@@ -155,13 +155,13 @@ func TestPigeonsCantEachHaveAHoleOfTheirOwn(t *testing.T) {
 func TestAgainstBruteForce(t *testing.T) {
 	rng := rand.New(rand.NewSource(1))
 	counts := map[sat.Result]int{}
-	for iter := 0; iter < 3000; iter++ {
+	for iter := range 3000 {
 		n := 3 + rng.Intn(10)
 		m := int(float64(n) * (3 + 2.5*rng.Float64()))
 		clauses := make([][]sat.Lit, m)
 		for i := range clauses {
 			width := 2 + rng.Intn(2)
-			for j := 0; j < width; j++ {
+			for range width {
 				v := sat.Var(rng.Intn(n))
 				l := v.Pos()
 				if rng.Intn(2) == 0 {
@@ -231,12 +231,12 @@ func bruteForce(n int, clauses [][]sat.Lit) bool {
 func TestLargerRandomModels(t *testing.T) {
 	rng := rand.New(rand.NewSource(2))
 	found := 0
-	for iter := 0; iter < 50; iter++ {
+	for iter := range 50 {
 		n := 150
 		m := int(float64(n) * 4.0)
 		clauses := make([][]sat.Lit, m)
 		for i := range clauses {
-			for j := 0; j < 3; j++ {
+			for range 3 {
 				v := sat.Var(rng.Intn(n))
 				l := v.Pos()
 				if rng.Intn(2) == 0 {

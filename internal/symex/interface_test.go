@@ -263,6 +263,7 @@ type failure struct{ code int8 }
 func (f *failure) Error() string { return "failed" }
 
 func TestInterfacesMatchGo(t *testing.T) {
+	t.Parallel()
 	assertMatchesGo(t, build(t, interfaceSrc), map[string]func(a, b int8) int8{
 		"NilOrNot":           nilOrNot,
 		"SameError":          sameError,

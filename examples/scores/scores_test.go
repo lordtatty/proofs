@@ -17,9 +17,9 @@ func TestBestIsOneOfTheScoresAndNoneIsHigher(t *testing.T) {
 }
 
 func TestAtLeastKeepsExactlyTheScoresOfMinOrMore(t *testing.T) {
-	prove.ForAll(t, func(all []int, min, score int) bool {
-		kept := scores.Contains(scores.AtLeast(all, min), score)
-		return kept == (score >= min && scores.Contains(all, score))
+	prove.ForAll(t, func(all []int, least, score int) bool {
+		kept := scores.Contains(scores.AtLeast(all, least), score)
+		return kept == (score >= least && scores.Contains(all, score))
 	}, prove.MaxLength(8))
 }
 

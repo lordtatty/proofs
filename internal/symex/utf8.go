@@ -136,8 +136,8 @@ func decodedRune(b, there [4]*term.Term) (r, size *term.Term) {
 	four := all(between(b[0], 0xF0, 0xF4), follows(1), after(0xF0, 0x90, 0xBF), after(0xF4, 0x80, 0x8F), follows(2), follows(3))
 
 	r, size = term.Int(32, 0xFFFD), term.Int(64, 1)
-	choose := func(when, rune *term.Term, bytes int64) {
-		r, size = term.Ite(when, rune, r), term.Ite(when, term.Int(64, bytes), size)
+	choose := func(when, char *term.Term, bytes int64) {
+		r, size = term.Ite(when, char, r), term.Ite(when, term.Int(64, bytes), size)
 	}
 	choose(between(b[0], 0, 0x7F), bits(b[0], 7, 0), 1)
 	choose(two, term.BvOr(bits(b[0], 5, 6), bits(b[1], 6, 0)), 2)

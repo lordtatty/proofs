@@ -289,51 +289,67 @@ func unsupportedInput(typ reflect.Type, pkg string, within ...reflect.Type) stri
 		return ", which leads back to itself; take simpler parameters and build it in the property"
 	}
 	within = append(slices.Clone(within), typ)
+	if isScalar(typ) || typ == reflect.TypeFor[error]() {
+		return ""
+	}
+	parts, why, composite := partsOf(typ, pkg)
+	switch {
+	case why != "":
+		return why
+	case !composite:
+		return "; only integers, floats, bools, strings, errors, and structs, arrays, slices, maps and pointers of them are supported"
+	}
+	for _, part := range parts {
+		if why := unsupportedInput(part.typ, pkg, within...); why != "" {
+			return fmt.Sprintf("%s%v%s", part.called, part.typ, why)
+		}
+	}
+	return ""
+}
+
+func isScalar(typ reflect.Type) bool {
 	switch typ.Kind() {
 	case reflect.Bool,
 		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
 		reflect.Float32, reflect.Float64,
 		reflect.String:
-		return ""
+		return true
+	}
+	return false
+}
+
+// part is a type that makes up another, and how a message calls it, such as
+// ", whose elements are ".
+type part struct {
+	called string
+	typ    reflect.Type
+}
+
+// partsOf returns the types typ is made up of, if it is a struct, pointer,
+// array, slice or map. why says what makes it unsupported, whatever its parts.
+func partsOf(typ reflect.Type, pkg string) (parts []part, why string, composite bool) {
+	switch typ.Kind() {
 	case reflect.Struct:
-		for i := 0; i < typ.NumField(); i++ {
-			f := typ.Field(i)
+		for f := range typ.Fields() {
 			if !f.IsExported() && f.PkgPath != pkg { // Given couldn't rule out values the package never makes
-				return fmt.Sprintf(", whose field %s is unexported in another package; take simpler parameters and build it in the property", f.Name)
+				return nil, fmt.Sprintf(", whose field %s is unexported in another package; take simpler parameters and build it in the property", f.Name), true
 			}
-			if why := unsupportedInput(f.Type, pkg, within...); why != "" {
-				return fmt.Sprintf(", whose field %s is %v%s", f.Name, f.Type, why)
-			}
+			parts = append(parts, part{", whose field " + f.Name + " is ", f.Type})
 		}
-		return ""
 	case reflect.Pointer:
-		if why := unsupportedInput(typ.Elem(), pkg, within...); why != "" {
-			return fmt.Sprintf(", which points at %v%s", typ.Elem(), why)
-		}
-		return ""
-	case reflect.Interface:
-		if typ == reflect.TypeFor[error]() {
-			return ""
-		}
+		parts = []part{{", which points at ", typ.Elem()}}
 	case reflect.Array, reflect.Slice:
-		if why := unsupportedInput(typ.Elem(), pkg, within...); why != "" {
-			return fmt.Sprintf(", whose elements are %v%s", typ.Elem(), why)
-		}
-		return ""
+		parts = []part{{", whose elements are ", typ.Elem()}}
 	case reflect.Map:
 		if holdsReference(typ.Key()) {
-			return fmt.Sprintf(", whose keys are %v; keys can't hold pointers or errors", typ.Key())
+			return nil, fmt.Sprintf(", whose keys are %v; keys can't hold pointers or errors", typ.Key()), true
 		}
-		if why := unsupportedInput(typ.Key(), pkg, within...); why != "" {
-			return fmt.Sprintf(", whose keys are %v%s", typ.Key(), why)
-		}
-		if why := unsupportedInput(typ.Elem(), pkg, within...); why != "" {
-			return fmt.Sprintf(", whose values are %v%s", typ.Elem(), why)
-		}
-		return ""
+		parts = []part{{", whose keys are ", typ.Key()}, {", whose values are ", typ.Elem()}}
+	default:
+		return nil, "", false
 	}
-	return "; only integers, floats, bools, strings, errors, and structs, arrays, slices, maps and pointers of them are supported"
+	return parts, "", true
 }
 
 // holdsReference reports whether typ is a pointer or interface, or a struct or
@@ -345,8 +361,8 @@ func holdsReference(typ reflect.Type) bool {
 	case reflect.Array:
 		return holdsReference(typ.Elem())
 	case reflect.Struct:
-		for i := range typ.NumField() {
-			if holdsReference(typ.Field(i).Type) {
+		for field := range typ.Fields() {
+			if holdsReference(field.Type) {
 				return true
 			}
 		}

@@ -24,10 +24,10 @@ func Flaw(clauses, lemmas [][]sat.Lit) error {
 	if !k.follows(nil, len(k.clauses)) {
 		return fmt.Errorf("refute: the last step doesn't reach a contradiction")
 	}
-	for i := len(lemmas) - 1; i >= 0; i-- {
+	for i, lemma := range slices.Backward(lemmas) {
 		id := len(clauses) + i
-		if k.needed[id] && !k.follows(lemmas[i], id) {
-			return fmt.Errorf("refute: lemma %d (%s) doesn't follow", i+1, text(lemmas[i]))
+		if k.needed[id] && !k.follows(lemma, id) {
+			return fmt.Errorf("refute: lemma %d (%s) doesn't follow", i+1, text(lemma))
 		}
 	}
 	return nil
@@ -173,24 +173,8 @@ func (k *known) value(l sat.Lit) int8 {
 // literal false. That is none if there is no contradiction, or clash if an
 // assumption contradicts what is known without a clause.
 func (k *known) propagate(assumed []sat.Lit, units []int, limit int) (set []sat.Lit, conflict int) {
-	makeTrue := func(l sat.Lit, reason int) bool {
-		switch k.value(l) {
-		case 1:
-			return true
-		case -1:
-			return false
-		}
-		if l.IsNeg() {
-			k.values[l.Var()] = -1
-		} else {
-			k.values[l.Var()] = 1
-		}
-		k.reason[l.Var()] = reason
-		set = append(set, l)
-		return true
-	}
 	for _, l := range assumed {
-		if !makeTrue(l, -1) {
+		if !k.makeTrue(l, -1, &set) {
 			if r := k.reason[l.Var()]; r >= 0 {
 				return set, r
 			}
@@ -199,7 +183,7 @@ func (k *known) propagate(assumed []sat.Lit, units []int, limit int) (set []sat.
 	}
 	for _, id := range units {
 		c := k.clauses[id]
-		if len(c) == 0 || !makeTrue(c[0], id) {
+		if len(c) == 0 || !k.makeTrue(c[0], id, &set) {
 			return set, id
 		}
 	}
@@ -211,36 +195,68 @@ func (k *known) propagate(assumed []sat.Lit, units []int, limit int) (set []sat.
 			if id >= limit {
 				continue
 			}
-			c := k.clauses[id]
-			if c[0] == falseLit {
-				c[0], c[1] = c[1], c[0]
-			}
-			if k.value(c[0]) == 1 {
-				continue
-			}
-			moved := false
-			for j := 2; j < len(c); j++ {
-				if k.value(c[j]) != -1 {
-					c[1], c[j] = c[j], c[1]
-					k.watches[c[1]] = append(k.watches[c[1]], id)
-					ws[i] = ws[len(ws)-1]
-					ws = ws[:len(ws)-1]
-					i--
-					moved = true
-					break
+			switch k.rewatch(id, falseLit) {
+			case moved:
+				ws[i] = ws[len(ws)-1]
+				ws = ws[:len(ws)-1]
+				i--
+			case forcing:
+				if !k.makeTrue(k.clauses[id][0], id, &set) {
+					k.watches[falseLit] = ws
+					return set, id
 				}
-			}
-			if moved {
-				continue
-			}
-			if !makeTrue(c[0], id) {
-				k.watches[falseLit] = ws
-				return set, id
 			}
 		}
 		k.watches[falseLit] = ws
 	}
 	return set, none
+}
+
+// makeTrue makes l true for the reason given, adding it to set, and
+// reports false if l is false already.
+func (k *known) makeTrue(l sat.Lit, reason int, set *[]sat.Lit) bool {
+	switch k.value(l) {
+	case 1:
+		return true
+	case -1:
+		return false
+	}
+	if l.IsNeg() {
+		k.values[l.Var()] = -1
+	} else {
+		k.values[l.Var()] = 1
+	}
+	k.reason[l.Var()] = reason
+	*set = append(*set, l)
+	return true
+}
+
+// watchChange is what rewatch did.
+type watchChange int
+
+const (
+	kept    watchChange = iota // the clause is true, so it keeps its watch
+	moved                      // it watches another literal instead
+	forcing                    // it has one literal left: its first
+)
+
+// rewatch handles falseLit, which clause id watches, becoming false.
+func (k *known) rewatch(id int, falseLit sat.Lit) watchChange {
+	c := k.clauses[id]
+	if c[0] == falseLit {
+		c[0], c[1] = c[1], c[0]
+	}
+	if k.value(c[0]) == 1 {
+		return kept
+	}
+	for j := 2; j < len(c); j++ {
+		if k.value(c[j]) != -1 {
+			c[1], c[j] = c[j], c[1]
+			k.watches[c[1]] = append(k.watches[c[1]], id)
+			return moved
+		}
+	}
+	return forcing
 }
 
 const (

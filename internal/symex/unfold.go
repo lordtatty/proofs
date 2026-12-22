@@ -70,7 +70,7 @@ func (e *edge) choice() *term.Term {
 
 // unfold unrolls fn's loops up to max iterations each. It calls giveUpIfLate
 // at every step, as nested loops can take very many.
-func unfold(fn *ssa.Function, max int, giveUpIfLate func()) *unfolded {
+func unfold(fn *ssa.Function, limit int, giveUpIfLate func()) *unfolded {
 	loops := findLoops(fn)
 	nodes := map[string]*node{}
 	var made []*node // the same nodes, in an order that doesn't change from run to run
@@ -97,7 +97,7 @@ func unfold(fn *ssa.Function, max int, giveUpIfLate func()) *unfolded {
 			if _, isHeader := loops[succ]; isHeader {
 				if _, inside := n.iters[succ]; inside {
 					iters[succ] = n.iters[succ] + 1 // going round again
-					if iters[succ] >= max {
+					if iters[succ] >= limit {
 						u.exits = append(u.exits, e)
 						continue
 					}

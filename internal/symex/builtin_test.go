@@ -36,6 +36,7 @@ func ClearedNil(a, b int8) int8 {
 `
 
 func TestBuiltinsMatchGo(t *testing.T) {
+	t.Parallel()
 	assertMatchesGo(t, build(t, builtinSrc), map[string]func(a, b int8) int8{
 		"MinMax":         minMax,
 		"MinMaxUnsigned": minMaxUnsigned,

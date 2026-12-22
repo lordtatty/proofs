@@ -31,13 +31,13 @@ func TestLemmasThatEachFollowReachAContradiction(t *testing.T) {
 }
 
 func TestWithoutEnoughLemmasThereIsNoContradiction(t *testing.T) {
-	assert.EqualError(t, refute.Flaw(allFour, nil), "refute: the last step doesn't reach a contradiction")
+	require.EqualError(t, refute.Flaw(allFour, nil), "refute: the last step doesn't reach a contradiction")
 	assert.EqualError(t, refute.Flaw([][]sat.Lit{{x.Pos()}}, nil), "refute: the last step doesn't reach a contradiction")
 }
 
 func TestALemmaThatDoesNotFollowIsAFlaw(t *testing.T) {
 	clauses := [][]sat.Lit{{x.Pos(), y.Pos()}}
-	assert.EqualError(t, refute.Flaw(clauses, [][]sat.Lit{{x.Pos()}, {}}), "refute: lemma 2 () doesn't follow")
+	require.EqualError(t, refute.Flaw(clauses, [][]sat.Lit{{x.Pos()}, {}}), "refute: lemma 2 () doesn't follow")
 	assert.EqualError(t, refute.Flaw(clauses, [][]sat.Lit{{x.Pos()}, {x.Neg()}, {}}), "refute: lemma 2 (¬x0) doesn't follow")
 }
 

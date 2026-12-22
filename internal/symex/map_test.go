@@ -144,6 +144,7 @@ func Emptied(a, b int8) int8 {
 `
 
 func TestMapsMatchGo(t *testing.T) {
+	t.Parallel()
 	assertMatchesGo(t, build(t, mapsSrc), map[string]func(a, b int8) int8{
 		"ReadAndWrite":     readAndWrite,
 		"NilAndShared":     nilAndShared,

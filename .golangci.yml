@@ -1,0 +1,58 @@
+# Only linters that find bugs or real smells: no layout, naming or style rules.
+# gofmt is the only formatting rule.
+version: "2"
+
+linters:
+  default: standard # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - errorlint   # wrap errors with %w; compare with errors.Is and errors.As
+    - wrapcheck   # wrap errors from other modules before returning them
+    - errname     # error types end in Error, error variables start with Err
+    - nilerr      # no returning nil just after finding an error
+    - nilnil      # no returning a nil value and a nil error together
+    - unparam     # no parameters nothing uses, or results that never vary
+    - gocritic    # its bug-finding checks only
+    - testifylint # testify used as it means to be, such as require for errors
+    - nolintlint  # each //nolint names its linter and says why
+    - gocyclo     # functions that have grown too complex
+    - nestif      # if statements nested too deeply
+    - noctx       # network calls take a context, so they can be cancelled
+    - gosec       # security mistakes, such as unchecked integer conversions
+    - predeclared # no shadowing of Go's own names, such as len or new
+    - tparallel   # t.Parallel used consistently within a test
+    - usestdlibvars # http.MethodGet and the like, not their literal values
+    - errchkjson  # errors from encoding/json checked
+    - misspell
+    - modernize   # use newer standard library functions and language features
+  settings:
+    gocritic:
+      enabled-tags: [diagnostic]
+      disabled-checks: [ifElseChain] # a style preference
+    gocyclo:
+      min-complexity: 15
+    nestif:
+      min-complexity: 5
+    wrapcheck:
+      ignore-package-globs: [github.com/lordtatty/proofs/*]
+  exclusions:
+    rules:
+      # Tests hold code written for the prover to analyse, mistakes included.
+      - path: _test\.go
+        linters: [errorlint, errname, gocritic, unparam, gocyclo]
+      # Code for the prover to analyse is kept in the shapes it is meant to
+      # handle, even where newer standard library functions would do.
+      - path: (examples/|prove/.*_test\.go|internal/symex/.*_test\.go)
+        linters: [modernize]
+      # The bug collection is code with mistakes in it, on purpose.
+      - path: examples/bugs/
+        linters: [errorlint, errname, gocritic, unparam]
+      - path: _test\.go
+        text: QF1001
+      - path: _test\.go
+        linters: [noctx]
+      # Tests use math/rand, and index out of range on purpose.
+      - path: _test\.go
+        linters: [gosec]
+      # Integers are bit patterns here, and wrap when converted on purpose.
+      - path: (internal/|examples/bugs/)
+        text: G115

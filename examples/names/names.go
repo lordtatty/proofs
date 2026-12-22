@@ -30,11 +30,11 @@ func Lower(s string) string {
 }
 
 // Shorten returns at most the first max bytes of s.
-func Shorten(s string, max int) string {
-	if len(s) <= max {
+func Shorten(s string, limit int) string {
+	if len(s) <= limit {
 		return s
 	}
-	return s[:max]
+	return s[:limit]
 }
 
 // Readable reports whether s has no broken characters.

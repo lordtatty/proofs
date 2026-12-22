@@ -7,20 +7,20 @@ import (
 )
 
 // Shorten cuts text to max bytes, which may be halfway through a character.
-func Shorten(text string, max int) string {
-	if len(text) <= max {
+func Shorten(text string, limit int) string {
+	if len(text) <= limit {
 		return text
 	}
-	return text[:max]
+	return text[:limit]
 }
 
-func ShortenFixed(text string, max int) string {
-	if len(text) <= max {
+func ShortenFixed(text string, limit int) string {
+	if len(text) <= limit {
 		return text
 	}
 	end := 0
 	for i := range text {
-		if i <= max {
+		if i <= limit {
 			end = i
 		}
 	}

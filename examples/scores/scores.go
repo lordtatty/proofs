@@ -23,10 +23,10 @@ func Contains(scores []int, want int) bool {
 }
 
 // AtLeast returns the scores of min or more, in order.
-func AtLeast(scores []int, min int) []int {
+func AtLeast(scores []int, least int) []int {
 	var kept []int
 	for _, s := range scores {
-		if s >= min {
+		if s >= least {
 			kept = append(kept, s)
 		}
 	}

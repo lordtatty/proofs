@@ -172,6 +172,7 @@ func Recursive(a, b int8) int8 {
 `
 
 func TestFunctionValuesMatchGo(t *testing.T) {
+	t.Parallel()
 	assertMatchesGo(t, build(t, funcsSrc), map[string]func(a, b int8) int8{
 		"PassedAlong":  passedAlong,
 		"Captured":     captured,

@@ -112,6 +112,15 @@ func (s *spans) decided(t *term.Term) truth {
 	case term.KindOr:
 		a, b := s.truthOf(args[0]), s.truthOf(args[1])
 		return truth{canBeTrue: a.canBeTrue || b.canBeTrue, canBeFalse: a.canBeFalse && b.canBeFalse}
+	}
+	return s.compared(t)
+}
+
+// compared is decided for a comparison of integers; for any other term,
+// it may be true or false.
+func (s *spans) compared(t *term.Term) truth {
+	args := t.Args()
+	switch t.Kind() {
 	case term.KindSlt:
 		return less(s.of(args[0]), s.of(args[1]))
 	case term.KindUlt:

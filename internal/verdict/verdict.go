@@ -112,23 +112,36 @@ func Of(prop reflect.Value, tr *symex.Translation, deadline time.Time) (Verdict,
 		return v, nil
 	}
 
-	proved := Verdict{Outcome: Proved}
-	model, found, err = q.solution(nil, tooLong)
+	proved, err := q.proved(tooLong)
+	if err != nil || proved.Outcome != Proved {
+		return proved, err
+	}
+	return q.covering(proved)
+}
+
+// proved is the verdict, Proved or CannotProve, when nothing within the
+// limits breaks the property, given whether inputs are too long.
+func (q question) proved(tooLong *term.Term) (Verdict, error) {
+	model, found, err := q.solution(nil, tooLong)
 	if err != nil {
 		return Verdict{}, err
 	}
-	if found {
-		_, coversAny, err := q.solution(nil, term.Not(tooLong))
-		if err != nil {
-			return Verdict{}, err
-		}
-		if tr.MaxLength == 0 || !coversAny {
-			return cannotProve(firing(tr.LongInputs, model)), nil // too long to show an example
-		}
-		proved.UpTo = tr.MaxLength
+	if !found {
+		return Verdict{Outcome: Proved}, nil
 	}
+	_, coversAny, err := q.solution(nil, term.Not(tooLong))
+	if err != nil {
+		return Verdict{}, err
+	}
+	if q.tr.MaxLength == 0 || !coversAny {
+		return cannotProve(firing(q.tr.LongInputs, model)), nil // too long to show an example
+	}
+	return Verdict{Outcome: Proved, UpTo: q.tr.MaxLength}, nil
+}
 
-	// A proof that covers no inputs at all proves nothing, so say so.
+// covering returns proved, unless Given rules out every input, or every
+// input with some row of a table. A proof that covers none proves nothing.
+func (q question) covering(proved Verdict) (Verdict, error) {
 	_, covered, err := q.solution(nil)
 	if err != nil {
 		return Verdict{}, err
@@ -136,7 +149,7 @@ func Of(prop reflect.Value, tr *symex.Translation, deadline time.Time) (Verdict,
 	if !covered {
 		return Verdict{Outcome: CannotProve, Reason: "the Given conditions can never all be true, so no input is covered"}, nil
 	}
-	for _, r := range tr.Rows {
+	for _, r := range q.tr.Rows {
 		for i := range r.Count {
 			row := term.Eq(r.Index, term.Int(64, int64(i)))
 			_, covered, err := q.solution(nil, row)

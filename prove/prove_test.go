@@ -862,10 +862,10 @@ func TestGivenReadingPastTheMaximumLengthOfAStringDoesNotHideInputs(t *testing.T
 	}
 }
 
-func atLeast(xs []int, min int) []int {
+func atLeast(xs []int, least int) []int {
 	var kept []int
 	for _, x := range xs {
-		if x >= min {
+		if x >= least {
 			kept = append(kept, x)
 		}
 	}
@@ -877,10 +877,10 @@ func TestLoopThatAppendsIsProvedForEverySliceUpToTheDefaultLength(t *testing.T) 
 	r := newRecorder(t)
 
 	// when a second loop goes over those it kept
-	prove.ForAll(r, func(xs []int, min int) bool {
+	prove.ForAll(r, func(xs []int, least int) bool {
 		prove.Given(len(xs) <= 8)
-		for _, x := range atLeast(xs, min) {
-			if x < min {
+		for _, x := range atLeast(xs, least) {
+			if x < least {
 				return false
 			}
 		}

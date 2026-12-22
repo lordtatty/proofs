@@ -69,45 +69,16 @@ func (f *Finder) funcsGivenTo(name string, count int, file string, line int) ([]
 	if p.err != nil {
 		return nil, p.err
 	}
-
-	// A call spanning several lines may be reported at any of them, so
-	// take the last such call that starts at or before line.
-	var best *ssa.Call
-	var bestPos token.Position
-	shared := false // whether another call starts on the same line as best
-	for _, fn := range p.funcs {
-		for _, b := range fn.Blocks {
-			for _, instr := range b.Instrs {
-				call, ok := instr.(*ssa.Call)
-				if !ok || !isProofFunc(call.Call.StaticCallee(), name) {
-					continue
-				}
-				pos := p.fset.Position(call.Pos())
-				if !sameFile(pos.Filename, file) || pos.Line > line || pos.Line < bestPos.Line {
-					continue
-				}
-				if pos.Line == bestPos.Line {
-					// The same call turns up twice if its package is also
-					// loaded with its tests.
-					shared = shared || pos.Column != bestPos.Column
-					continue
-				}
-				best, bestPos, shared = call, pos, false
-			}
-		}
+	call, pos, err := p.callAt(name, file, line)
+	if err != nil {
+		return nil, err
 	}
-	if best == nil {
-		return nil, fmt.Errorf("locate: no call to prove.%s found at %s:%d", name, file, line)
-	}
-	if shared {
-		return nil, fmt.Errorf("%s:%d: more than one call to prove.%s on this line; put each on its own line", file, bestPos.Line, name)
-	}
-	if len(best.Call.Args) <= count {
-		return nil, fmt.Errorf("locate: unexpected prove.%s call at %v", name, bestPos)
+	if len(call.Call.Args) <= count {
+		return nil, fmt.Errorf("locate: unexpected prove.%s call at %v", name, pos)
 	}
 
 	var funcs []*ssa.Function
-	for _, arg := range best.Call.Args[1 : 1+count] {
+	for _, arg := range call.Call.Args[1 : 1+count] {
 		// It arrives as an `any`, so it is wrapped in a conversion.
 		if mi, ok := arg.(*ssa.MakeInterface); ok {
 			arg = mi.X
@@ -118,10 +89,54 @@ func (f *Finder) funcsGivenTo(name string, count int, file string, line int) ([]
 		case *ssa.MakeClosure:
 			funcs = append(funcs, fn.Fn.(*ssa.Function))
 		default:
-			return nil, fmt.Errorf("%v: unsupported: property must be a function literal or a named function", bestPos)
+			return nil, fmt.Errorf("%v: unsupported: property must be a function literal or a named function", pos)
 		}
 	}
 	return funcs, nil
+}
+
+// callAt returns the call to the proof function name at file:line. A call
+// spanning several lines may be reported at any of them, so it is the last
+// such call that starts at or before line.
+func (p *program) callAt(name, file string, line int) (*ssa.Call, token.Position, error) {
+	var best *ssa.Call
+	var bestPos token.Position
+	shared := false // whether another call starts on the same line as best
+	for _, call := range p.callsTo(name) {
+		pos := p.fset.Position(call.Pos())
+		if !sameFile(pos.Filename, file) || pos.Line > line || pos.Line < bestPos.Line {
+			continue
+		}
+		if pos.Line == bestPos.Line {
+			// The same call turns up twice if its package is also loaded
+			// with its tests.
+			shared = shared || pos.Column != bestPos.Column
+			continue
+		}
+		best, bestPos, shared = call, pos, false
+	}
+	if best == nil {
+		return nil, bestPos, fmt.Errorf("locate: no call to prove.%s found at %s:%d", name, file, line)
+	}
+	if shared {
+		return nil, bestPos, fmt.Errorf("%s:%d: more than one call to prove.%s on this line; put each on its own line", file, bestPos.Line, name)
+	}
+	return best, bestPos, nil
+}
+
+// callsTo returns every call to the proof function name.
+func (p *program) callsTo(name string) []*ssa.Call {
+	var calls []*ssa.Call
+	for _, fn := range p.funcs {
+		for _, b := range fn.Blocks {
+			for _, instr := range b.Instrs {
+				if call, ok := instr.(*ssa.Call); ok && isProofFunc(call.Call.StaticCallee(), name) {
+					calls = append(calls, call)
+				}
+			}
+		}
+	}
+	return calls
 }
 
 func isProofFunc(fn *ssa.Function, name string) bool {
@@ -163,8 +178,27 @@ func load(dir string, allSource bool) *program {
 	for _, pkg := range listed {
 		isInDir[pkg.ID] = true
 	}
+	paths, isWanted := wanted(cfg, listed, isInDir)
+	if allSource {
+		cfg.Mode |= packages.NeedDeps
+	}
+	loaded, err := packages.Load(cfg, paths...)
+	if err != nil {
+		return &program{err: fmt.Errorf("locate: loading %s: %w", dir, err)}
+	}
+	pkgs := source(loaded, isWanted, allSource)
+	for _, pkg := range pkgs {
+		if isWanted[pkg.ID] && len(pkg.Errors) > 0 {
+			return &program{err: fmt.Errorf("locate: loading %s: %w", dir, pkg.Errors[0])}
+		}
+	}
+	return built(pkgs, isWanted, isInDir)
+}
 
-	// Name the module's packages, so as to load only their source.
+// wanted returns the paths of the module's packages that the listed ones
+// import, so as to load only their source, and which packages those are.
+// It sets cfg up to load them.
+func wanted(cfg *packages.Config, listed []*packages.Package, isInDir map[string]bool) ([]string, map[string]bool) {
 	cfg.Mode = packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles |
 		packages.NeedImports | packages.NeedTypes | packages.NeedSyntax |
 		packages.NeedTypesInfo | packages.NeedTypesSizes
@@ -182,27 +216,25 @@ func load(dir string, allSource bool) *program {
 			cfg.Mode |= packages.NeedDeps
 		}
 	})
-	if allSource {
-		cfg.Mode |= packages.NeedDeps
-	}
-	loaded, err := packages.Load(cfg, paths...)
-	if err != nil {
-		return &program{err: fmt.Errorf("locate: loading %s: %w", dir, err)}
-	}
+	return paths, isWanted
+}
+
+// source returns the wanted packages of those loaded and their imports, or
+// all of them if allSource is set.
+func source(loaded []*packages.Package, isWanted map[string]bool, allSource bool) []*packages.Package {
 	var pkgs []*packages.Package
 	packages.Visit(loaded, nil, func(pkg *packages.Package) {
 		if isWanted[pkg.ID] || allSource {
 			pkgs = append(pkgs, pkg)
 		}
 	})
-	for _, pkg := range pkgs {
-		if isWanted[pkg.ID] && len(pkg.Errors) > 0 {
-			return &program{err: fmt.Errorf("locate: loading %s: %v", dir, pkg.Errors[0])}
-		}
-	}
+	return pkgs
+}
 
-	// Packages outside the module are left for symex to build when something
-	// calls them, as there are many.
+// built builds the wanted packages, and returns the functions of those in
+// the directory. Packages outside the module are left for symex to build
+// when something calls them, as there are many.
+func built(pkgs []*packages.Package, isWanted, isInDir map[string]bool) *program {
 	prog, ssaPkgs := ssautil.Packages(pkgs, ssa.InstantiateGenerics)
 	inDir := map[*ssa.Package]bool{}
 	for i, p := range ssaPkgs {

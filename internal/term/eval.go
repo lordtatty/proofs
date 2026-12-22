@@ -44,77 +44,73 @@ func evalUncached(t *Term, env Env, memo map[*Term]uint64) uint64 {
 	for i, arg := range t.args {
 		a[i] = eval(arg, env, memo)
 	}
-	m := t.sort.mask()
+	if int(t.kind) >= len(operations) || operations[t.kind] == nil {
+		panic(fmt.Sprintf("term: Eval: unknown kind %v", t.kind))
+	}
+	return operations[t.kind](t, a)
+}
 
-	switch t.kind {
-	case KindNot:
-		return a[0] ^ 1
-	case KindAnd:
-		return a[0] & a[1]
-	case KindOr:
-		return a[0] | a[1]
-	case KindEq:
-		return boolBit(a[0] == a[1])
-	case KindIte:
+// operations gives the value of each kind of term but variables and
+// constants, from those of its arguments.
+var operations = [...]func(t *Term, a []uint64) uint64{
+	KindNot: func(_ *Term, a []uint64) uint64 { return a[0] ^ 1 },
+	KindAnd: func(_ *Term, a []uint64) uint64 { return a[0] & a[1] },
+	KindOr:  func(_ *Term, a []uint64) uint64 { return a[0] | a[1] },
+	KindEq:  func(_ *Term, a []uint64) uint64 { return boolBit(a[0] == a[1]) },
+	KindIte: func(_ *Term, a []uint64) uint64 {
 		if a[0] == 1 {
 			return a[1]
 		}
 		return a[2]
-	case KindAdd:
-		return (a[0] + a[1]) & m
-	case KindSub:
-		return (a[0] - a[1]) & m
-	case KindMul:
-		return (a[0] * a[1]) & m
-	case KindNeg:
-		return -a[0] & m
-	case KindUlt:
-		return boolBit(a[0] < a[1])
-	case KindSlt:
+	},
+	KindAdd: func(t *Term, a []uint64) uint64 { return (a[0] + a[1]) & t.sort.mask() },
+	KindSub: func(t *Term, a []uint64) uint64 { return (a[0] - a[1]) & t.sort.mask() },
+	KindMul: func(t *Term, a []uint64) uint64 { return (a[0] * a[1]) & t.sort.mask() },
+	KindNeg: func(t *Term, a []uint64) uint64 { return -a[0] & t.sort.mask() },
+	KindUlt: func(_ *Term, a []uint64) uint64 { return boolBit(a[0] < a[1]) },
+	KindSlt: func(t *Term, a []uint64) uint64 {
 		w := t.args[0].sort.width
 		return boolBit(Signed(a[0], w) < Signed(a[1], w))
-	case KindUdiv:
+	},
+	KindUdiv: func(t *Term, a []uint64) uint64 {
 		if a[1] == 0 {
-			return m
+			return t.sort.mask()
 		}
 		return a[0] / a[1]
-	case KindUrem:
+	},
+	KindUrem: func(_ *Term, a []uint64) uint64 {
 		if a[1] == 0 {
 			return a[0]
 		}
 		return a[0] % a[1]
-	case KindSdiv, KindSrem:
-		return signedDivRem(t.kind, a[0], a[1], t.sort)
-	case KindBvAnd:
-		return a[0] & a[1]
-	case KindBvOr:
-		return a[0] | a[1]
-	case KindBvXor:
-		return a[0] ^ a[1]
-	case KindBvNot:
-		return ^a[0] & m
-	case KindShl:
+	},
+	KindSdiv:  func(t *Term, a []uint64) uint64 { return signedDivRem(t.kind, a[0], a[1], t.sort) },
+	KindSrem:  func(t *Term, a []uint64) uint64 { return signedDivRem(t.kind, a[0], a[1], t.sort) },
+	KindBvAnd: func(_ *Term, a []uint64) uint64 { return a[0] & a[1] },
+	KindBvOr:  func(_ *Term, a []uint64) uint64 { return a[0] | a[1] },
+	KindBvXor: func(_ *Term, a []uint64) uint64 { return a[0] ^ a[1] },
+	KindBvNot: func(t *Term, a []uint64) uint64 { return ^a[0] & t.sort.mask() },
+	KindShl: func(t *Term, a []uint64) uint64 {
 		if a[1] >= uint64(t.sort.width) {
 			return 0
 		}
-		return a[0] << a[1] & m
-	case KindLshr:
+		return a[0] << a[1] & t.sort.mask()
+	},
+	KindLshr: func(t *Term, a []uint64) uint64 {
 		if a[1] >= uint64(t.sort.width) {
 			return 0
 		}
 		return a[0] >> a[1]
-	case KindAshr:
+	},
+	KindAshr: func(t *Term, a []uint64) uint64 {
 		w := t.sort.width
-		n := min(a[1], uint64(w-1))
-		return uint64(Signed(a[0], w)>>n) & m
-	case KindZeroExt:
-		return a[0]
-	case KindSignExt:
-		return uint64(Signed(a[0], t.args[0].sort.width)) & m
-	case KindTrunc:
-		return a[0] & m
-	}
-	panic(fmt.Sprintf("term: Eval: unknown kind %v", t.kind))
+		return uint64(Signed(a[0], w)>>min(a[1], uint64(w-1))) & t.sort.mask()
+	},
+	KindZeroExt: func(_ *Term, a []uint64) uint64 { return a[0] },
+	KindSignExt: func(t *Term, a []uint64) uint64 {
+		return uint64(Signed(a[0], t.args[0].sort.width)) & t.sort.mask()
+	},
+	KindTrunc: func(t *Term, a []uint64) uint64 { return a[0] & t.sort.mask() },
 }
 
 // signedDivRem works on magnitudes, then fixes the sign: the quotient is

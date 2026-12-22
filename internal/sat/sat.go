@@ -363,7 +363,7 @@ func (s *Solver) propagate() int {
 
 		ws := s.watches[falseLit]
 		kept := ws[:0]
-		for i := 0; i < len(ws); i++ {
+		for i := range ws {
 			id := ws[i]
 			c := s.clauses[id]
 			if c[0] == falseLit {

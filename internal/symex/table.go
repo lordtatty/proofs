@@ -45,6 +45,25 @@ func (c *captures) tableAt(at place, name string) *table {
 	if tb, ok := t.tables[at]; ok {
 		return tb
 	}
+	tb := c.contents(at, name)
+	count := len(tb.vals)
+	if k, ok := at.by.(*ssa.Const); ok { // always the same row
+		i, exact := constant.Int64Val(k.Value)
+		if !exact || i < 0 || i >= int64(count) {
+			c.giveUp(name)
+		}
+		tb.row = Row{Name: name, Index: term.Int(64, i), Count: count}
+		t.tables[at] = tb
+		return tb
+	}
+	tb.row = Row{Name: name, Index: term.Var(fmt.Sprintf("row#%d", len(t.rows)), term.BV(64)), Count: count}
+	t.covered = term.And(t.covered, term.Ult(tb.row.Index, term.Int(64, int64(count))))
+	t.tables[at], t.rows = tb, append(t.rows, tb.row)
+	return tb
+}
+
+// contents returns the table at reads its rows from, without a row chosen.
+func (c *captures) contents(at place, name string) *table {
 	tb := &table{}
 	made := at.table
 	if load, ok := made.(*ssa.UnOp); ok {
@@ -77,19 +96,6 @@ func (c *captures) tableAt(at place, name string) *table {
 	if len(tb.vals) == 0 {
 		c.giveUp(name)
 	}
-	count := len(tb.vals)
-	if k, ok := at.by.(*ssa.Const); ok { // always the same row
-		i, exact := constant.Int64Val(k.Value)
-		if !exact || i < 0 || i >= int64(count) {
-			c.giveUp(name)
-		}
-		tb.row = Row{Name: name, Index: term.Int(64, i), Count: count}
-		t.tables[at] = tb
-		return tb
-	}
-	tb.row = Row{Name: name, Index: term.Var(fmt.Sprintf("row#%d", len(t.rows)), term.BV(64)), Count: count}
-	t.covered = term.And(t.covered, term.Ult(tb.row.Index, term.Int(64, int64(count))))
-	t.tables[at], t.rows = tb, append(t.rows, tb.row)
 	return tb
 }
 

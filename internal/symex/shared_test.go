@@ -176,6 +176,7 @@ func ReturnedEntries(a, b int8) int8 {
 `
 
 func TestPackageVariablesMatchGo(t *testing.T) {
+	t.Parallel()
 	assertMatchesGo(t, build(t, sharedSrc), map[string]func(a, b int8) int8{
 		"PackageValues":   packageValues,
 		"PackageTables":   packageTables,

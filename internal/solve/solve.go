@@ -159,64 +159,84 @@ func (b *blaster) build(t *term.Term) []sat.Lit {
 		args[i] = b.blast(a)
 	}
 
-	switch t.Kind() {
-	case term.KindNot:
-		return []sat.Lit{args[0][0].Not()}
-	case term.KindAnd:
+	k := t.Kind()
+	if int(k) >= len(circuits) || circuits[k] == nil {
+		panic(fmt.Sprintf("solve: unsupported term kind %v", k))
+	}
+	return circuits[k](b, t, args)
+}
+
+// circuits builds each kind of term but variables and constants, from the
+// bits of its arguments.
+var circuits = [...]func(b *blaster, t *term.Term, args [][]sat.Lit) []sat.Lit{
+	term.KindNot: func(_ *blaster, _ *term.Term, args [][]sat.Lit) []sat.Lit { return []sat.Lit{args[0][0].Not()} },
+	term.KindAnd: func(b *blaster, _ *term.Term, args [][]sat.Lit) []sat.Lit {
 		return []sat.Lit{b.and(args[0][0], args[1][0])}
-	case term.KindOr:
+	},
+	term.KindOr: func(b *blaster, _ *term.Term, args [][]sat.Lit) []sat.Lit {
 		return []sat.Lit{b.or(args[0][0], args[1][0])}
-	case term.KindEq:
+	},
+	term.KindEq: func(b *blaster, _ *term.Term, args [][]sat.Lit) []sat.Lit {
 		return []sat.Lit{b.equal(args[0], args[1])}
-	case term.KindIte:
-		return b.ite(args[0][0], args[1], args[2])
-	case term.KindAdd:
+	},
+	term.KindIte: func(b *blaster, _ *term.Term, args [][]sat.Lit) []sat.Lit { return b.ite(args[0][0], args[1], args[2]) },
+	term.KindAdd: func(b *blaster, _ *term.Term, args [][]sat.Lit) []sat.Lit {
 		sum, _ := b.add(args[0], args[1], b.low())
 		return sum
-	case term.KindSub:
-		return b.sub(args[0], args[1])
-	case term.KindNeg:
+	},
+	term.KindSub: func(b *blaster, _ *term.Term, args [][]sat.Lit) []sat.Lit { return b.sub(args[0], args[1]) },
+	term.KindNeg: func(b *blaster, _ *term.Term, args [][]sat.Lit) []sat.Lit {
 		return b.sub(b.zeros(len(args[0])), args[0])
-	case term.KindMul:
-		return b.mul(args[0], args[1])
-	case term.KindUlt:
+	},
+	term.KindMul: func(b *blaster, _ *term.Term, args [][]sat.Lit) []sat.Lit { return b.mul(args[0], args[1]) },
+	term.KindUlt: func(b *blaster, _ *term.Term, args [][]sat.Lit) []sat.Lit {
 		return []sat.Lit{b.ult(args[0], args[1])}
-	case term.KindSlt:
+	},
+	term.KindSlt: func(b *blaster, _ *term.Term, args [][]sat.Lit) []sat.Lit {
 		return []sat.Lit{b.slt(args[0], args[1])}
-	case term.KindUdiv:
+	},
+	term.KindUdiv: func(b *blaster, _ *term.Term, args [][]sat.Lit) []sat.Lit {
 		q, _ := b.udivrem(args[0], args[1])
 		return q
-	case term.KindUrem:
+	},
+	term.KindUrem: func(b *blaster, _ *term.Term, args [][]sat.Lit) []sat.Lit {
 		_, r := b.udivrem(args[0], args[1])
 		return r
-	case term.KindSdiv:
+	},
+	term.KindSdiv: func(b *blaster, _ *term.Term, args [][]sat.Lit) []sat.Lit {
 		q, _ := b.sdivrem(args[0], args[1])
 		return q
-	case term.KindSrem:
+	},
+	term.KindSrem: func(b *blaster, _ *term.Term, args [][]sat.Lit) []sat.Lit {
 		_, r := b.sdivrem(args[0], args[1])
 		return r
-	case term.KindBvAnd:
+	},
+	term.KindBvAnd: func(b *blaster, _ *term.Term, args [][]sat.Lit) []sat.Lit {
 		return b.bitwise(args[0], args[1], b.and)
-	case term.KindBvOr:
+	},
+	term.KindBvOr: func(b *blaster, _ *term.Term, args [][]sat.Lit) []sat.Lit {
 		return b.bitwise(args[0], args[1], b.or)
-	case term.KindBvXor:
+	},
+	term.KindBvXor: func(b *blaster, _ *term.Term, args [][]sat.Lit) []sat.Lit {
 		return b.bitwise(args[0], args[1], b.xor)
-	case term.KindBvNot:
-		return invert(args[0])
-	case term.KindShl:
+	},
+	term.KindBvNot: func(_ *blaster, _ *term.Term, args [][]sat.Lit) []sat.Lit { return invert(args[0]) },
+	term.KindShl: func(b *blaster, _ *term.Term, args [][]sat.Lit) []sat.Lit {
 		return b.shift(args[0], args[1], true, b.low())
-	case term.KindLshr:
+	},
+	term.KindLshr: func(b *blaster, _ *term.Term, args [][]sat.Lit) []sat.Lit {
 		return b.shift(args[0], args[1], false, b.low())
-	case term.KindAshr:
+	},
+	term.KindAshr: func(b *blaster, _ *term.Term, args [][]sat.Lit) []sat.Lit {
 		return b.shift(args[0], args[1], false, args[0][len(args[0])-1])
-	case term.KindZeroExt:
+	},
+	term.KindZeroExt: func(b *blaster, t *term.Term, args [][]sat.Lit) []sat.Lit {
 		return b.extend(args[0], t.Sort().Width(), b.low())
-	case term.KindSignExt:
+	},
+	term.KindSignExt: func(b *blaster, t *term.Term, args [][]sat.Lit) []sat.Lit {
 		return b.extend(args[0], t.Sort().Width(), args[0][len(args[0])-1])
-	case term.KindTrunc:
-		return args[0][:t.Sort().Width()]
-	}
-	panic(fmt.Sprintf("solve: unsupported term kind %v", t.Kind()))
+	},
+	term.KindTrunc: func(_ *blaster, t *term.Term, args [][]sat.Lit) []sat.Lit { return args[0][:t.Sort().Width()] },
 }
 
 // maxComparisons limits how many comparisons one is split into.
@@ -378,7 +398,7 @@ func (b *blaster) mul(x, y []sat.Lit) []sat.Lit {
 	}
 	n := len(x)
 	acc := b.zeros(n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		partial := b.zeros(n)
 		for j := i; j < n; j++ {
 			partial[j] = b.and(x[j-i], y[i])

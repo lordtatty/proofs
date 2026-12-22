@@ -418,6 +418,7 @@ func SearchOrder(a, b int8) int8 {
 `
 
 func TestErrorsMatchGo(t *testing.T) {
+	t.Parallel()
 	assertMatchesGo(t, build(t, errorsSrc), map[string]func(a, b int8) int8{
 		"Formatted":       formatted,
 		"Wrapped":         wrapped,
@@ -523,7 +524,7 @@ func TestFormatWrapsTheSameArgumentsAsErrorf(t *testing.T) {
 	for _, format := range formats {
 		// given the arguments that a real fmt.Errorf wraps
 		var want []int
-		err := fmt.Errorf(format, args...) //nolint:govet // some are wrong on purpose
+		err := fmt.Errorf(format, args...)
 		for i, arg := range args {
 			if errors.Is(err, arg.(error)) {
 				want = append(want, i)
@@ -818,12 +819,11 @@ func printsItsCause(a, b int8) int8 {
 		err = noteError{err}
 	}
 	outer := fmt.Errorf("outer: %w", err)
-	var step *stepError
 	n := int8(0)
 	if errors.Is(outer, cause) {
 		n += 1
 	}
-	if errors.As(outer, &step) {
+	if _, ok := errors.AsType[*stepError](outer); ok {
 		n += 2
 	}
 	return n

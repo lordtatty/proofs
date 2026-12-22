@@ -40,54 +40,68 @@ type shower struct{ names map[any]string }
 // shown formats v like %+v, but tells strings apart from other text, and nil
 // slices and maps from empty ones. name is what to call v.
 func (s shower) shown(name string, v reflect.Value) string {
-	var parts []string
 	switch v.Kind() {
 	case reflect.String:
 		return strconv.Quote(v.String())
 	case reflect.Struct:
+		var fields []string
 		for i := range v.NumField() {
-			parts = append(parts, v.Type().Field(i).Name+":"+s.shown(name+"."+v.Type().Field(i).Name, v.Field(i)))
+			field := v.Type().Field(i).Name
+			fields = append(fields, field+":"+s.shown(name+"."+field, v.Field(i)))
 		}
-		return "{" + strings.Join(parts, " ") + "}"
+		return "{" + strings.Join(fields, " ") + "}"
 	case reflect.Slice, reflect.Array:
 		if v.Kind() == reflect.Slice && v.IsNil() {
 			return "nil"
 		}
+		var elems []string
 		for i := range v.Len() {
-			parts = append(parts, s.shown(fmt.Sprintf("%s[%d]", name, i), v.Index(i)))
+			elems = append(elems, s.shown(fmt.Sprintf("%s[%d]", name, i), v.Index(i)))
 		}
-		return "[" + strings.Join(parts, " ") + "]"
+		return "[" + strings.Join(elems, " ") + "]"
 	case reflect.Pointer:
-		if v.IsNil() {
-			return "nil"
-		}
-		if v.Elem().Type().Size() > 0 { // others may be equal by chance
-			if known, ok := s.names[v.UnsafePointer()]; ok {
-				return known
-			}
-			s.names[v.UnsafePointer()] = name
-		}
-		if v.Elem().Kind() != reflect.Struct {
-			name = "*" + name
-		}
-		return "&" + s.shown(name, v.Elem())
+		return s.shownPointer(name, v)
 	case reflect.Interface:
 		if v.IsNil() {
 			return "nil"
 		}
 		return "errors.New(" + strconv.Quote(v.Elem().Elem().Field(0).String()) + ")"
 	case reflect.Map:
-		if v.IsNil() {
-			return "nil"
-		}
-		for key, val := range v.Seq2() {
-			shownKey := s.shown("", key)
-			parts = append(parts, shownKey+":"+s.shown(name+"["+shownKey+"]", val))
-		}
-		slices.Sort(parts)
-		return "map[" + strings.Join(parts, " ") + "]"
+		return s.shownMap(name, v)
 	}
 	return fmt.Sprint(v)
+}
+
+// shownPointer is shown for a pointer: by the name of an earlier one equal
+// to it, if there is one.
+func (s shower) shownPointer(name string, v reflect.Value) string {
+	if v.IsNil() {
+		return "nil"
+	}
+	if v.Elem().Type().Size() > 0 { // others may be equal by chance
+		if known, ok := s.names[v.UnsafePointer()]; ok {
+			return known
+		}
+		s.names[v.UnsafePointer()] = name
+	}
+	if v.Elem().Kind() != reflect.Struct {
+		name = "*" + name
+	}
+	return "&" + s.shown(name, v.Elem())
+}
+
+// shownMap is shown for a map, its entries sorted.
+func (s shower) shownMap(name string, v reflect.Value) string {
+	if v.IsNil() {
+		return "nil"
+	}
+	var entries []string
+	for key, val := range v.Seq2() {
+		shownKey := s.shown("", key)
+		entries = append(entries, shownKey+":"+s.shown(name+"["+shownKey+"]", val))
+	}
+	slices.Sort(entries)
+	return "map[" + strings.Join(entries, " ") + "]"
 }
 
 // builder builds the Go values that the solver chose.
@@ -98,26 +112,35 @@ type builder struct {
 
 // value builds the Go value of type typ that in describes.
 func (b builder) value(typ reflect.Type, in symex.Input) reflect.Value {
-	model := b.model
 	v := reflect.New(typ).Elem()
+	if !b.setComposite(v, in) {
+		b.setScalar(v, in)
+	}
+	return v
+}
+
+// setComposite sets v from in if it is a struct, pointer, interface, array,
+// slice or map, and reports whether it was.
+func (b builder) setComposite(v reflect.Value, in symex.Input) bool {
+	model, typ := b.model, v.Type()
+	isNil := in.IsNil != nil && term.Eval(in.IsNil, model) == 1
 	switch typ.Kind() {
 	case reflect.Struct:
 		for i := range v.NumField() {
 			Settable(v.Field(i)).Set(b.value(typ.Field(i).Type, in.Parts[i]))
 		}
 	case reflect.Pointer:
-		if term.Eval(in.IsNil, model) == 1 {
-			break
+		if !isNil {
+			v.Set(b.pointee(typ.Elem(), in))
+			b.pointers[in.Name] = v
 		}
-		v.Set(b.pointee(typ.Elem(), in))
-		b.pointers[in.Name] = v
 	case reflect.Interface: // an error
-		if term.Eval(in.IsNil, model) == 0 {
+		if !isNil {
 			text := b.value(reflect.TypeFor[string](), in.Parts[0]).String()
 			v.Set(reflect.ValueOf(errors.New(text)))
 		}
 	case reflect.Array, reflect.Slice:
-		if typ.Kind() == reflect.Slice && term.Eval(in.IsNil, model) == 0 {
+		if typ.Kind() == reflect.Slice && !isNil {
 			length := int(term.Eval(in.Len, model))
 			v.Set(reflect.MakeSlice(typ, length, length))
 		}
@@ -125,12 +148,22 @@ func (b builder) value(typ reflect.Type, in symex.Input) reflect.Value {
 			v.Index(i).Set(b.value(typ.Elem(), in.Parts[i]))
 		}
 	case reflect.Map:
-		if term.Eval(in.IsNil, model) == 0 {
+		if !isNil {
 			v.Set(reflect.MakeMap(typ))
 			for i := range int(term.Eval(in.Len, model)) {
 				v.SetMapIndex(b.value(typ.Key(), in.Keys[i]), b.value(typ.Elem(), in.Parts[i]))
 			}
 		}
+	default:
+		return false
+	}
+	return true
+}
+
+// setScalar sets v, a string, bool, integer or float, from in.
+func (b builder) setScalar(v reflect.Value, in symex.Input) {
+	model, typ := b.model, v.Type()
+	switch typ.Kind() {
 	case reflect.String:
 		bytes := make([]byte, term.Eval(in.Len, model))
 		for i := range bytes {
@@ -148,7 +181,6 @@ func (b builder) value(typ reflect.Type, in symex.Input) reflect.Value {
 	default:
 		v.SetUint(term.Eval(in.Var, model))
 	}
-	return v
 }
 
 // Settable returns field, which must be addressable, in a form that can be set

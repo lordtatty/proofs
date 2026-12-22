@@ -150,47 +150,16 @@ func (ex *exec) builtin(n *node, in *ssa.Call, name string) value {
 	arg := in.Call.Args[0]
 	switch name {
 	case "append", "copy":
-		s := ex.value(n, arg).(*sliceVal)
-		if len(in.Call.Args) == 1 {
-			return s // append(s) with nothing to add
-		}
-		t, ok := ex.value(n, in.Call.Args[1]).(*sliceVal)
-		if !ok {
-			unsupported(ex.fn, in.Pos(), name+" from type "+in.Call.Args[1].Type().String())
-		}
-		elem := arg.Type().Underlying().(*types.Slice).Elem()
-		if name == "copy" {
-			return ex.copyInto(n, s, t, elem, in.Pos())
-		}
-		return ex.appended(n, in, s, t, elem)
+		return ex.appendedOrCopied(n, in, name)
 	case "delete":
 		ex.deleteEntry(n, ex.value(n, arg).(*pointerVal), ex.hashableKey(n, in.Call.Args[1], in.Pos()), mapType(arg.Type()), in.Pos())
 		return nil
 	case "len", "cap":
-		if _, ok := arg.Type().Underlying().(*types.Map); ok {
-			return n.mem.mapAt(ex.value(n, arg).(*pointerVal)).size
-		}
-		if s, ok := ex.value(n, arg).(*sliceVal); ok {
-			if name == "len" {
-				return s.len
-			}
-			ex.limitAt(n, s.capIsMin, Site{
-				Pos:    position(ex.fn, in.Pos()),
-				Reason: "cap depends on spare capacity",
-				Remedy: "limit the inputs with prove.Given",
-			})
-			return s.cap
-		}
-		if size, ok := arrayLenBehind(arg.Type()); ok {
-			return term.Int(64, size)
+		if size, ok := ex.size(n, in, name); ok {
+			return size
 		}
 	case "clear":
-		if _, ok := arg.Type().Underlying().(*types.Map); ok {
-			ex.clearMap(n, ex.value(n, arg).(*pointerVal))
-			return nil
-		}
-		if s, ok := ex.value(n, arg).(*sliceVal); ok {
-			ex.clear(n, s, arg.Type().Underlying().(*types.Slice).Elem(), in.Pos())
+		if ex.cleared(n, in) {
 			return nil
 		}
 	case "ssa:wrapnilchk": // comes before copying the T that a *T points at
@@ -200,6 +169,63 @@ func (ex *exec) builtin(n *node, in *ssa.Call, name string) value {
 	}
 	unsupported(ex.fn, in.Pos(), fmt.Sprintf("built-in function %s on type %v", name, arg.Type()))
 	return nil
+}
+
+// appendedOrCopied translates a call to append or copy.
+func (ex *exec) appendedOrCopied(n *node, in *ssa.Call, name string) value {
+	arg := in.Call.Args[0]
+	s := ex.value(n, arg).(*sliceVal)
+	if len(in.Call.Args) == 1 {
+		return s // append(s) with nothing to add
+	}
+	t, ok := ex.value(n, in.Call.Args[1]).(*sliceVal)
+	if !ok {
+		unsupported(ex.fn, in.Pos(), name+" from type "+in.Call.Args[1].Type().String())
+	}
+	elem := arg.Type().Underlying().(*types.Slice).Elem()
+	if name == "copy" {
+		return ex.copyInto(n, s, t, elem, in.Pos())
+	}
+	return ex.appended(n, in, s, t, elem)
+}
+
+// size returns the result of a call to len or cap, if its argument is a
+// map, a slice, a string or an array or pointer to one.
+func (ex *exec) size(n *node, in *ssa.Call, name string) (value, bool) {
+	arg := in.Call.Args[0]
+	if _, ok := arg.Type().Underlying().(*types.Map); ok {
+		return n.mem.mapAt(ex.value(n, arg).(*pointerVal)).size, true
+	}
+	if s, ok := ex.value(n, arg).(*sliceVal); ok {
+		if name == "len" {
+			return s.len, true
+		}
+		ex.limitAt(n, s.capIsMin, Site{
+			Pos:    position(ex.fn, in.Pos()),
+			Reason: "cap depends on spare capacity",
+			Remedy: "limit the inputs with prove.Given",
+		})
+		return s.cap, true
+	}
+	if size, ok := arrayLenBehind(arg.Type()); ok {
+		return term.Int(64, size), true
+	}
+	return nil, false
+}
+
+// cleared translates a call to clear on a map or slice, and reports whether
+// its argument was one.
+func (ex *exec) cleared(n *node, in *ssa.Call) bool {
+	arg := in.Call.Args[0]
+	if _, ok := arg.Type().Underlying().(*types.Map); ok {
+		ex.clearMap(n, ex.value(n, arg).(*pointerVal))
+		return true
+	}
+	if s, ok := ex.value(n, arg).(*sliceVal); ok {
+		ex.clear(n, s, arg.Type().Underlying().(*types.Slice).Elem(), in.Pos())
+		return true
+	}
+	return false
 }
 
 // clear handles clear(s).

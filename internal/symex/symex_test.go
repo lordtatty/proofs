@@ -280,6 +280,7 @@ func Grid(a, b int8) int8 {
 // term.Eval, against the same functions compiled by Go, for every pair of
 // 8-bit inputs.
 func TestMatchesGo(t *testing.T) {
+	t.Parallel()
 	pkg := build(t, shapesSrc+structsSrc+slicesSrc)
 	cases := []struct {
 		name string
@@ -716,6 +717,7 @@ func Evens(a, b int8) int8 {
 // result must be right both when append always finds spare capacity it
 // can't rely on and when it never does.
 func TestAppendMatchesGo(t *testing.T) {
+	t.Parallel()
 	pkg := build(t, appendSrc)
 	cases := map[string]func(a, b int8) int8{
 		"SharedWithCaller":     sharedWithCaller,
@@ -1001,6 +1003,7 @@ func StringBytes(a, b int8) int8 {
 `
 
 func TestStringsMatchGo(t *testing.T) {
+	t.Parallel()
 	pkg := build(t, stringSrc)
 	stringCases := map[string]func(a, b int8) int8{
 		"RangeInLoop":   rangeInLoop,

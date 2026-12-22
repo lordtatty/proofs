@@ -21,17 +21,17 @@ func readable(text string) bool {
 }
 
 func TestShortTextIsStillReadable(t *testing.T) {
-	rule := func(f func(string, int) string, text string, max int) bool {
-		prove.Given(readable(text) && max >= 0)
-		short := f(text, max)
-		return readable(short) && len(short) <= max && strings.HasPrefix(text, short)
+	rule := func(f func(string, int) string, text string, limit int) bool {
+		prove.Given(readable(text) && limit >= 0)
+		short := f(text, limit)
+		return readable(short) && len(short) <= limit && strings.HasPrefix(text, short)
 	}
 	proves(t, "counterexample: ",
 		func(t testing.TB) {
-			prove.ForAll(t, func(text string, max int) bool { return rule(bugs.Shorten, text, max) }, prove.MaxLength(4))
+			prove.ForAll(t, func(text string, limit int) bool { return rule(bugs.Shorten, text, limit) }, prove.MaxLength(4))
 		},
 		func(t testing.TB) {
-			prove.ForAll(t, func(text string, max int) bool { return rule(bugs.ShortenFixed, text, max) }, prove.MaxLength(4))
+			prove.ForAll(t, func(text string, limit int) bool { return rule(bugs.ShortenFixed, text, limit) }, prove.MaxLength(4))
 		})
 }
 

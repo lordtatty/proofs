@@ -65,6 +65,14 @@ func (s *simplicity) add(typ reflect.Type, in symex.Input) {
 			s.add(typ.Key(), in.Keys[i])
 			s.add(typ.Elem(), in.Parts[i])
 		}
+	default:
+		s.addScalar(typ, in)
+	}
+}
+
+// addScalar is add for strings, bools, integers and floats.
+func (s *simplicity) addScalar(typ reflect.Type, in symex.Input) {
+	switch typ.Kind() {
 	case reflect.String:
 		for _, p := range in.Parts {
 			s.sizes = append(s.sizes, term.BvXor(p.Var, term.Const(p.Var.Sort(), 'a')))

@@ -106,7 +106,7 @@ func TestPanicsOnBadInput(t *testing.T) {
 // yes) and "can it equal anything else?" (must be no).
 func TestAgreesWithEval(t *testing.T) {
 	rng := rand.New(rand.NewSource(1))
-	for iter := 0; iter < 2000; iter++ {
+	for iter := range 2000 {
 		width := 1 + rng.Intn(8)
 		names := []string{"a", "b", "c"}
 		f := randomTerm(rng, term.BV(width), names, 4)
@@ -257,6 +257,7 @@ func TestQuotientAndRemainderAreNeverMoreThanTheNumberDivided(t *testing.T) {
 // the extremes at 64 bits. Division is described to the solver by a rule
 // about its answers, so the rule must allow the right one and no other.
 func TestDivisionHasExactlyOneAnswer(t *testing.T) {
+	t.Parallel()
 	ops := map[string]func(a, b *term.Term) *term.Term{
 		"Udiv": term.Udiv, "Urem": term.Urem, "Sdiv": term.Sdiv, "Srem": term.Srem,
 	}

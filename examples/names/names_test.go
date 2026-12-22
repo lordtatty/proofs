@@ -22,10 +22,10 @@ func TestLowerTwiceIsTheSameAsOnce(t *testing.T) {
 }
 
 func TestShorteningAValidNameKeepsItValid(t *testing.T) {
-	prove.ForAll(t, func(name string, max int) bool {
+	prove.ForAll(t, func(name string, limit int) bool {
 		prove.Given(names.Valid(name))
-		prove.Given(max >= 1)
+		prove.Given(limit >= 1)
 
-		return names.Valid(names.Shorten(name, max))
+		return names.Valid(names.Shorten(name, limit))
 	})
 }

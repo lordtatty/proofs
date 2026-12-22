@@ -42,46 +42,18 @@ func reachableFrom(mem memory, visit func(value), vals ...value) map[*object]boo
 	var walk func(v value)
 	walk = func(v value) {
 		visit(v)
-		switch v := v.(type) {
-		case *compositeVal:
-			for _, p := range v.parts {
-				walk(p)
+		p, ok := v.(*pointerVal)
+		if !ok {
+			for _, part := range inside(v) {
+				walk(part)
 			}
-		case *sliceVal:
-			walk(v.array)
-		case *interfaceVal:
-			for _, h := range v.held {
-				walk(h.val)
-			}
-		case *funcVal:
-			for _, c := range v.funcs {
-				for _, f := range c.free {
-					walk(f)
-				}
-			}
-		case *deferVal:
-			for _, d := range v.calls {
-				walk(d.callee)
-				for _, arg := range d.args {
-					walk(arg)
-				}
-			}
-		case *mapVal:
-			for _, s := range v.slots {
-				walk(s.key)
-				walk(s.val)
-			}
-		case *errorVal:
-			for _, err := range v.wrapped {
-				walk(err)
-			}
-		case *pointerVal:
-			for _, tg := range v.targets {
-				if !found[tg.obj] {
-					found[tg.obj] = true
-					walk(mem[tg.obj])
-					walk(tg.obj.fixed)
-				}
+			return
+		}
+		for _, tg := range p.targets {
+			if !found[tg.obj] {
+				found[tg.obj] = true
+				walk(mem[tg.obj])
+				walk(tg.obj.fixed)
 			}
 		}
 	}
@@ -89,6 +61,47 @@ func reachableFrom(mem memory, visit func(value), vals ...value) map[*object]boo
 		walk(v)
 	}
 	return found
+}
+
+// inside returns the values v holds directly, other than through a pointer.
+func inside(v value) []value {
+	switch v := v.(type) {
+	case *compositeVal:
+		return v.parts
+	case *sliceVal:
+		return []value{v.array}
+	case *interfaceVal:
+		var held []value
+		for _, h := range v.held {
+			held = append(held, h.val)
+		}
+		return held
+	case *funcVal:
+		var free []value
+		for _, c := range v.funcs {
+			free = append(free, c.free...)
+		}
+		return free
+	case *deferVal:
+		var parts []value
+		for _, d := range v.calls {
+			parts = append(append(parts, d.callee), d.args...)
+		}
+		return parts
+	case *mapVal:
+		var parts []value
+		for _, s := range v.slots {
+			parts = append(parts, s.key, s.val)
+		}
+		return parts
+	case *errorVal:
+		var wrapped []value
+		for _, err := range v.wrapped {
+			wrapped = append(wrapped, err)
+		}
+		return wrapped
+	}
+	return nil
 }
 
 // liveAfter returns the values set by the time instr has run that may still

@@ -78,6 +78,7 @@ func PassedOn(a, b int8) int8 {
 `
 
 func TestSeveralResultsMatchGo(t *testing.T) {
+	t.Parallel()
 	assertMatchesGo(t, build(t, resultsSrc), map[string]func(a, b int8) int8{
 		"DivMod":             divMod,
 		"EarlyReturn":        earlyReturn,

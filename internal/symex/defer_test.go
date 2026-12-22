@@ -232,6 +232,7 @@ func DefersByPath(a, b int8) int8 {
 `
 
 func TestDeferMatchesGo(t *testing.T) {
+	t.Parallel()
 	assertMatchesGo(t, build(t, defersSrc), map[string]func(a, b int8) int8{
 		"Deferred":            deferred,
 		"Recovered":           recovered,

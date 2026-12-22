@@ -80,8 +80,8 @@ func typeName(v reflect.Value) string {
 func isPlainData(typ reflect.Type) bool {
 	switch typ.Kind() {
 	case reflect.Struct:
-		for i := range typ.NumField() {
-			if !isPlainData(typ.Field(i).Type) {
+		for field := range typ.Fields() {
+			if !isPlainData(field.Type) {
 				return false
 			}
 		}
