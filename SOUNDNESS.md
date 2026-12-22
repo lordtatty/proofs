@@ -37,8 +37,8 @@ are the checks against each.
 | **The translation is tested against real Go.** Hand-written functions are compiled by Go and compared with their formulas, worked out by `term.Eval`, on pairs of 8-bit inputs. `term.Eval` itself is checked against Go's own operators on every pair of 8-bit values. Floats are checked against Go's rounding. | Mistakes in how Go's operators, conversions, slices, structs and other features are turned into formulas. |
 | **The translation is fuzzed against real Go.** Random functions over integers of every width, with arithmetic, shifts, conversions and branches, are translated and compared with Go. Their seeds run in every `go test`, and GitHub fuzzes for ten minutes each night. | Mistakes in integer code that nobody thought to write a test for. |
 | **The solver is tested against brute force.** Small random problems are solved and the answers compared with trying every value. | Mistakes in the SAT solver and the circuits. |
-| **Planted bugs must be caught.** `go test -tags mutants ./internal/mutants` puts 15 known bugs into the translation, circuits, SAT solver, checker and recheck, one at a time, and fails if the tests miss any. CI runs it on every push. | Tests that have quietly stopped checking what they should. |
-| **The prover proves parts of itself.** Some of its own functions (literals, signed values, bit masks and division in the formulas, the restart sequence of the SAT solver, and the checker, for small sets of unit clauses) are proved with `prove.ForAll`, each beside a broken twin that must fail. | Bugs in that code, checked a second way. |
+| **Planted bugs must be caught.** `go test -tags mutants ./internal/mutants` puts 17 known bugs into the translation, circuits, SAT solver, checker and recheck, one at a time, and fails if the tests miss any. CI runs it on every push. | Tests that have quietly stopped checking what they should. |
+| **The prover proves parts of itself.** Some of its own functions (literals, signed values, bit masks and division in the formulas, adding, subtracting, shifting and resizing constants of every width, the restart sequence of the SAT solver and the clauses it is given, and the checker, for small sets of unit clauses) are proved with `prove.ForAll`, each beside a broken twin that must fail. | Bugs in that code, checked a second way. |
 
 ## What is still trusted
 
@@ -66,9 +66,9 @@ These have tests but no independent check on every answer:
   `go test -v` says how many inputs it covered.
 - The fuzzer generates only integer code with `if`. It doesn't yet make
   loops, strings, slices, structs or floats.
-- Much of the prover can't yet prove itself. The code builds its panic
-  messages with `fmt.Sprintf`, which the prover can't follow yet, and the
-  recheck is built on `reflect`.
+- Much of the prover can't yet prove itself. The SAT solver's search, and so
+  everything that solves a formula, takes too long to prove, and the recheck
+  is built on `reflect`.
 - On processors that can work out `x*y + z` with one rounding, such as
   arm64, Go may round either way, so proofs that do that sum with floats
   fail with "cannot prove".

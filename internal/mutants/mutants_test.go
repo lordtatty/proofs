@@ -25,7 +25,7 @@ type mutant struct {
 	name     string
 	file     string // from the module root
 	from, to string
-	tests    string // the package to test first, before the whole suite
+	tests    string // go test arguments for the tests to try first, before the whole suite
 }
 
 var mutants = []mutant{
@@ -45,6 +45,12 @@ var mutants = []mutant{
 	{"dividing by zero doesn't panic", "internal/symex/symex.go",
 		"ex.panicAt(n, term.Eq(y, term.Const(y.Sort(), 0)), in.Pos(), \"integer divide by zero\")",
 		"ex.panicAt(n, term.False(), in.Pos(), \"integer divide by zero\")", "./internal/symex"},
+	{"a panic's message is skipped even when it can be recovered", "internal/symex/symex.go",
+		"if after.X != call || !ex.isUnseenPanicValue(after) {",
+		"if after.X != call || !onlyPanics(after) {", "-run=^TestPanicMessageThatIsRecoveredAndReadIsNotSkipped$ ./prove"},
+	{"a panic's message is skipped when made before the code is sure to panic", "internal/symex/symex.go",
+		"for _, after := range instrs[slices.Index(instrs, ssa.Instruction(call))+1:] {",
+		"for _, after := range instrs[len(instrs):] {", "-run=^TestMessageWorkedOutBeforeTheCodeIsSureToPanicIsNotSkipped$ ./prove"},
 
 	// Bit-blasting formulas into clauses.
 	{"and rules out both inputs true", "internal/solve/solve.go",
@@ -94,7 +100,7 @@ func TestEveryPlantedBugIsCaught(t *testing.T) {
 			overlay := planted(t, root, m)
 			require.False(t, goFails(root, "test", overlay, "-run=^$", "./..."), "the planted bug doesn't build")
 
-			if goFails(root, "test", overlay, "-count=1", m.tests) {
+			if goFails(root, "test", overlay, append([]string{"-count=1"}, strings.Fields(m.tests)...)...) {
 				return
 			}
 			require.True(t, goFails(root, "test", overlay, "-count=1", "./..."), "no test catches it")

@@ -114,3 +114,73 @@ func TestBrokenTwinRemainderWithTheWrongSign(t *testing.T) {
 	})
 	assert.Equal(t, []string{"counterexample: a = 1, b = -2"}, failures)
 }
+
+// Terms made only of constants are worked out at once. These check that the
+// answers keep to their width, for every width.
+
+func TestProofConstantsAddAndSubtractWrappingAtTheirWidth(t *testing.T) {
+	prove.ForAll(t, func(a, b uint64, width int) bool {
+		prove.Given(validWidth(width))
+		x, y, mask := term.Const(term.BV(width), a), term.Const(term.BV(width), b), term.Mask(width)
+		return term.Add(x, y).Value() == (a+b)&mask && term.Sub(x, y).Value() == (a-b)&mask
+	})
+}
+
+// brokenSum keeps the bits above the width.
+func brokenSum(a, b uint64) uint64 { return a + b }
+
+func TestBrokenTwinSumThatDoesntWrap(t *testing.T) {
+	failures := prooftest.FailuresOf(t, func(t testing.TB) {
+		prove.ForAll(t, func(a, b uint64, width int) bool {
+			prove.Given(validWidth(width))
+			return brokenSum(a, b) == (a+b)&term.Mask(width)
+		})
+	})
+	assert.Equal(t, []string{"counterexample: a = 1, b = 1, width = 1"}, failures)
+}
+
+func TestProofConstantsShiftAsGoShiftsTheirBits(t *testing.T) {
+	prove.ForAll(t, func(a, n uint64, width int) bool {
+		prove.Given(validWidth(width))
+		mask := term.Mask(width)
+		x, by := term.Const(term.BV(width), a), term.Const(term.BV(width), n)
+		return term.Shl(x, by).Value() == (a&mask)<<(n&mask)&mask &&
+			term.Lshr(x, by).Value() == (a&mask)>>(n&mask)
+	})
+}
+
+// brokenShl shifts by the count's low six bits, as some processors do.
+func brokenShl(a, n uint64) uint64 { return a << (n & 63) }
+
+func TestBrokenTwinShiftThatWrapsItsCount(t *testing.T) {
+	failures := prooftest.FailuresOf(t, func(t testing.TB) {
+		prove.ForAll(t, func(a, n uint64) bool {
+			prove.Given(n < 128)
+			return brokenShl(a, n) == a<<n
+		})
+	})
+	assert.Equal(t, []string{"counterexample: a = 1, n = 64"}, failures)
+}
+
+func TestProofResizingAConstantKeepsItsValue(t *testing.T) {
+	prove.ForAll(t, func(a uint64, from, to int) bool {
+		prove.Given(validWidth(from) && validWidth(to) && from <= to)
+		x := term.Const(term.BV(from), a)
+		return term.ZeroExt(x, to).Value() == a&term.Mask(from) &&
+			term.SignExt(x, to).Value() == uint64(term.Signed(a, from))&term.Mask(to) &&
+			term.Trunc(term.Const(term.BV(to), a), from).Value() == a&term.Mask(from)
+	})
+}
+
+// brokenSignExt fills the new bits with zeros.
+func brokenSignExt(a uint64, from int) uint64 { return a & term.Mask(from) }
+
+func TestBrokenTwinSignExtensionThatZeroExtends(t *testing.T) {
+	failures := prooftest.FailuresOf(t, func(t testing.TB) {
+		prove.ForAll(t, func(a uint64, from int) bool {
+			prove.Given(validWidth(from))
+			return brokenSignExt(a, from) == uint64(term.Signed(a, from))
+		})
+	})
+	assert.Equal(t, []string{"counterexample: a = 1, from = 1"}, failures)
+}

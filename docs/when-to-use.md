@@ -146,7 +146,8 @@ It never passes without a proof.
   integers, `unicode` and `unicode/utf8` mostly are. So are the simpler
   functions in `math`, such as `Abs`, `Floor`, `Round`, `Sqrt`, `Max` and
   `IsNaN`. `fmt.Sprintf`, `sort.Slice`, `math.Exp`, `math.Log` and
-  `math.Hypot` aren't yet. Changing the case of text that isn't plain ASCII is
+  `math.Hypot` aren't yet, except `panic(fmt.Sprintf(...))` where nothing
+  recovers the panic. Changing the case of text that isn't plain ASCII is
   slow, so keep `MaxLength` at 1 or 2 there. Leaving your module adds about a
   second to a package's tests.
 - **Can be slow:** rules that mix several multiplications or divisions, long

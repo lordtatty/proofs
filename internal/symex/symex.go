@@ -551,13 +551,15 @@ func (ex *exec) acted(n *node, instr ssa.Instruction) bool {
 	case *ssa.Panic:
 		ex.panicWith(n, term.True(), in.Pos(), panicReason(in), ex.panicValue(n, in))
 	case *ssa.Call:
-		ex.call(n, in)
+		if !ex.makesUnseenMessage(in) {
+			ex.call(n, in)
+		}
 	case *ssa.Store:
 		n.mem.store(ex.dereferenced(n, in.Addr, in.Pos()), ex.value(n, in.Val))
 	case *ssa.MapUpdate:
 		ex.setEntry(n, in)
 	case *ssa.MakeInterface:
-		if ex.t.defers > 0 || !onlyPanics(in) {
+		if !ex.isUnseenPanicValue(in) {
 			n.env[in] = holding(in.X.Type(), ex.value(n, in.X))
 		}
 	default:
@@ -1088,6 +1090,33 @@ func panicReason(in *ssa.Panic) string {
 	}
 	return "panic"
 }
+
+// makesUnseenMessage reports whether call is fmt.Sprintf making the value of a
+// panic that follows at once. Nothing can see that value, nor anything
+// printing it does, as the code stops there.
+func (ex *exec) makesUnseenMessage(call *ssa.Call) bool {
+	callee := call.Call.StaticCallee()
+	if callee == nil || callee.String() != "fmt.Sprintf" {
+		return false
+	}
+	instrs := call.Block().Instrs
+	for _, after := range instrs[slices.Index(instrs, ssa.Instruction(call))+1:] {
+		switch after := after.(type) {
+		case *ssa.MakeInterface:
+			if after.X != call || !ex.isUnseenPanicValue(after) {
+				return false
+			}
+		case *ssa.DebugRef, *ssa.Panic:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// isUnseenPanicValue reports whether v is only used as the argument to panic,
+// with nothing to recover it.
+func (ex *exec) isUnseenPanicValue(v ssa.Value) bool { return ex.t.defers == 0 && onlyPanics(v) }
 
 // onlyPanics reports whether v is only used as the argument to panic.
 func onlyPanics(v ssa.Value) bool {

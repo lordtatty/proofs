@@ -1,6 +1,7 @@
 package sat_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -89,4 +90,35 @@ func TestBrokenTwinLubyThatNeverShrinks(t *testing.T) {
 		}, prove.MaxIterations(5))
 	})
 	assert.Equal(t, []string{"counterexample: k = 1, i = 0"}, failures)
+}
+
+// twoVars returns a solver with variables x0 and x1.
+func twoVars() *sat.Solver {
+	s := sat.New()
+	s.NewVar()
+	s.NewVar()
+	return s
+}
+
+func TestProofAClauseOfKnownVariablesIsKeptAsGiven(t *testing.T) {
+	prove.ForAll(t, func(a, b sat.Lit) bool {
+		prove.Given(a >= 0 && a < 4 && b >= 0 && b < 4)
+		s := twoVars()
+		s.AddClause(a, b)
+		given, _ := s.Steps()
+		return len(given) == 1 && slices.Equal(given[0], []sat.Lit{a, b})
+	})
+}
+
+func TestBrokenTwinClauseOfAVariableThatDoesntExist(t *testing.T) {
+	failures := prooftest.FailuresOf(t, func(t testing.TB) {
+		prove.ForAll(t, func(a sat.Lit) bool {
+			prove.Given(a >= 0 && a < 6)
+			twoVars().AddClause(a)
+			return true
+		})
+	})
+	if assert.Len(t, failures, 1) {
+		assert.Regexp(t, `^panics with a = x2: panic at sat\.go:\d+:\d+$`, failures[0])
+	}
 }
