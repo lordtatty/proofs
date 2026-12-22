@@ -90,6 +90,23 @@ prove.Same(t, oldTotal, Total)
 
 It covers every input, including ones the old function got wrong.
 
+## Rechecking a proof
+
+When every input of a proved property is a bool or an 8- or 16-bit integer,
+with at most 16 bits in all, `ForAll` and `Same` also run it on every input,
+leaving out those that a `prove.Given` leaves out. If running it disagrees with
+the proof, the test fails with `prove: internal error`. That's a bug in
+`prove`, not in your code, so please report it.
+
+A recheck usually takes milliseconds. It may take as long as the proof did,
+but at least one second and at most two. If it runs out of time, the proof
+still stands, and `go test -v` says how many inputs it got through. A property
+that is slow to run, or whose `Given` leaves out most inputs, can do that.
+
+To recheck every input however long it takes, as in CI, run
+`PROOFS_RECHECK=all go test ./...`. To turn it off for one proof, use
+`prove.Recheck(false)`.
+
 ## What it can't do yet
 
 If code isn't supported, the test fails with `cannot prove` and the reason.

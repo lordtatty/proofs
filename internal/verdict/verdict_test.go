@@ -11,6 +11,7 @@ import (
 	"github.com/lordtatty/proofs/internal/symex"
 	"github.com/lordtatty/proofs/internal/term"
 	"github.com/lordtatty/proofs/internal/verdict"
+	"github.com/lordtatty/proofs/prove"
 )
 
 // These tests write each property twice: as Go, and as the formulas symex
@@ -171,11 +172,149 @@ func TestCounterexampleThatRunningTheCodeContradictsIsAnInternalError(t *testing
 	assert.Equal(t, verdict.Verdict{Outcome: verdict.InternalError, Inputs: "x = 7"}, got)
 }
 
+var small = term.Var("x", term.BV(8))
+
+// translatedSmall is translated for a func(x int8) bool.
+func translatedSmall(result *term.Term) *symex.Translation {
+	tr := translated(result)
+	tr.Params, tr.Vars = []symex.Input{{Name: "x", Var: small}}, []*term.Term{small}
+	return tr
+}
+
+// rechecked is the verdict on prop, after running it on every input if proved.
+func rechecked(prop any, tr *symex.Translation) verdict.Verdict {
+	v, _, _ := verdict.Rechecked(reflect.ValueOf(prop), tr, time.Time{}, of(prop, tr))
+	return v
+}
+
+func TestProofThatRunningTheCodeOnEveryInputContradictsIsAnInternalError(t *testing.T) {
+	// given formulas that wrongly say the property is true for every int8
+	tr := translatedSmall(term.True())
+
+	got := rechecked(func(x int8) bool { return x != 7 }, tr)
+
+	assert.Equal(t, verdict.Verdict{Outcome: verdict.InternalError, Inputs: "x = 7", Reason: "returns false"}, got)
+}
+
+func TestProofThatPanicsWhenTheCodeRunsIsAnInternalError(t *testing.T) {
+	// given formulas that wrongly say nothing panics
+	tr := translatedSmall(term.True())
+
+	got := rechecked(func(x int8) bool {
+		if x == 3 {
+			panic("boom")
+		}
+		return true
+	}, tr)
+
+	assert.Equal(t, verdict.Verdict{Outcome: verdict.InternalError, Inputs: "x = 3", Reason: "panics: boom"}, got)
+}
+
+func TestProofIsRunOnEveryCombinationOfNarrowInputs(t *testing.T) {
+	// given formulas that wrongly say the property is true for every byte and bool
+	a, b := term.Var("a", term.BV(8)), term.Var("b", term.Bool)
+	tr := translated(term.True())
+	tr.Params, tr.Vars = []symex.Input{{Name: "a", Var: a}, {Name: "b", Var: b}}, []*term.Term{a, b}
+
+	got := rechecked(func(a uint8, b bool) bool { return a != 200 || !b }, tr)
+
+	assert.Equal(t, verdict.Verdict{Outcome: verdict.InternalError, Inputs: "a = 200, b = true", Reason: "returns false"}, got)
+}
+
+func TestProofIsRunOnEveryNegativeInputToo(t *testing.T) {
+	// given formulas that wrongly say the property is true for every int16
+	wide := term.Var("x", term.BV(16))
+	tr := translated(term.True())
+	tr.Params, tr.Vars = []symex.Input{{Name: "x", Var: wide}}, []*term.Term{wide}
+
+	got := rechecked(func(x int16) bool { return x != -300 }, tr)
+
+	assert.Equal(t, verdict.Verdict{Outcome: verdict.InternalError, Inputs: "x = -300", Reason: "returns false"}, got)
+}
+
+func TestProofOfInputsTooWideToTryEveryOneIsLeftAsItIs(t *testing.T) {
+	// given 17 bits of input, and formulas that wrongly say the property is true
+	wide, flag := term.Var("x", term.BV(16)), term.Var("b", term.Bool)
+	tr := translated(term.True())
+	tr.Params, tr.Vars = []symex.Input{{Name: "x", Var: wide}, {Name: "b", Var: flag}}, []*term.Term{wide, flag}
+
+	got := rechecked(func(x uint16, b bool) bool { return x != 300 }, tr)
+
+	assert.Equal(t, verdict.Verdict{Outcome: verdict.Proved}, got)
+}
+
+func TestGivenCalledOutsideAProofDoesNothingEvenWhileOneIsRunning(t *testing.T) {
+	var panicked any
+	elsewhere := func() {
+		defer func() { panicked = recover() }()
+		prove.Given(false)
+	}
+
+	// when a proved property, run on every input, calls Given on another goroutine
+	got := rechecked(func(x int8) bool {
+		if x == 0 {
+			done := make(chan struct{})
+			go func() { elsewhere(); close(done) }()
+			<-done
+		}
+		return true
+	}, translatedSmall(term.True()))
+
+	assert.Equal(t, verdict.Verdict{Outcome: verdict.Proved}, got)
+	assert.Nil(t, panicked)
+}
+
+func TestInputsGivenLeavesOutAreNotRun(t *testing.T) {
+	got := rechecked(func(x int8) bool {
+		prove.Given(x != 7)
+		return x != 7
+	}, translatedSmall(term.True()))
+
+	assert.Equal(t, verdict.Verdict{Outcome: verdict.Proved}, got)
+}
+
+func TestInputsGivenLeavesOutAreNotRunHoweverDeepItIsCalled(t *testing.T) {
+	var deep func(depth int, x int8)
+	deep = func(depth int, x int8) {
+		if depth > 0 {
+			deep(depth-1, x)
+			return
+		}
+		prove.Given(x != 7)
+	}
+
+	got := rechecked(func(x int8) bool {
+		deep(5000, x)
+		return x != 7
+	}, translatedSmall(term.True()))
+
+	assert.Equal(t, verdict.Verdict{Outcome: verdict.Proved}, got)
+}
+
+func TestRunningAProofOnEveryInputStopsAtTheDeadline(t *testing.T) {
+	deadline := time.Now().Add(300 * time.Millisecond)
+	calls := 0
+
+	// when the tenth run of the property takes it past the deadline
+	got, tried, of := verdict.Rechecked(reflect.ValueOf(func(int8) bool {
+		calls++
+		if calls == 10 {
+			time.Sleep(time.Until(deadline) + time.Millisecond)
+		}
+		return true
+	}), translatedSmall(term.True()), deadline, verdict.Verdict{Outcome: verdict.Proved})
+
+	assert.Equal(t, verdict.Verdict{Outcome: verdict.Proved}, got)
+	assert.Equal(t, 10, calls)
+	assert.Equal(t, []uint64{10, 256}, []uint64{tried, of})
+}
+
 func TestVerdictReadsAsAMessage(t *testing.T) {
 	cases := map[string]verdict.Verdict{
-		"proved for all inputs":                {Outcome: verdict.Proved},
-		"proved for all inputs up to length 3": {Outcome: verdict.Proved, UpTo: 3},
-		"counterexample: x = 7":                {Outcome: verdict.Counterexample, Inputs: "x = 7"},
+		"proved for all inputs":                                 {Outcome: verdict.Proved},
+		"proved for all inputs up to length 3":                  {Outcome: verdict.Proved, UpTo: 3},
+		"proved for all inputs up to length 3; recheck it less": {Outcome: verdict.Proved, UpTo: 3, Remedy: "recheck it less"},
+		"counterexample: x = 7":                                 {Outcome: verdict.Counterexample, Inputs: "x = 7"},
 		"panics with x = 0: integer divide by zero at shop.go:3:1": {
 			Outcome: verdict.Panics, Inputs: "x = 0", Pos: at(3), Reason: "integer divide by zero",
 		},
@@ -188,6 +327,9 @@ func TestVerdictReadsAsAMessage(t *testing.T) {
 		"cannot prove: no input is covered": {Outcome: verdict.CannotProve, Reason: "no input is covered"},
 		"prove: internal error: the solver claims x = 7 breaks the property, but running it does not": {
 			Outcome: verdict.InternalError, Inputs: "x = 7",
+		},
+		"prove: internal error: the property is proved, but running it with x = 7 returns false": {
+			Outcome: verdict.InternalError, Inputs: "x = 7", Reason: "returns false",
 		},
 	}
 	for want, v := range cases {

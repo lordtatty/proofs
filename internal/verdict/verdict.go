@@ -49,10 +49,14 @@ type Verdict struct {
 func (v Verdict) String() string {
 	switch v.Outcome {
 	case Proved:
+		text := "proved for all inputs"
 		if v.UpTo > 0 {
-			return fmt.Sprintf("proved for all inputs up to length %d", v.UpTo)
+			text += fmt.Sprintf(" up to length %d", v.UpTo)
 		}
-		return "proved for all inputs"
+		if v.Remedy != "" {
+			text += "; " + v.Remedy
+		}
+		return text
 	case Counterexample:
 		if v.Inputs == "" {
 			return "the property is false"
@@ -76,6 +80,9 @@ func (v Verdict) String() string {
 			text += "; " + v.Remedy
 		}
 		return text
+	}
+	if v.Reason != "" {
+		return fmt.Sprintf("prove: internal error: the property is proved, but running it with %s %s", v.Inputs, v.Reason)
 	}
 	return fmt.Sprintf("prove: internal error: the solver claims %s breaks the property, but running it does not", v.Inputs)
 }

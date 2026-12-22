@@ -31,6 +31,8 @@ jobs:
 
       - name: test
         run: go test ./...
+        env:
+          PROOFS_RECHECK: all
 
       - name: demos fail as they should
         run: .github/check-demos.sh

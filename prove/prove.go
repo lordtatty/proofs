@@ -50,6 +50,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -151,12 +152,40 @@ func verdictUsing(prop reflect.Value, cfg config, finder *locate.Finder, find fu
 	if err != nil {
 		return verdict.Verdict{}, err
 	}
+	start := time.Now()
 	limits := cfg.limits()
 	tr, err := translate(limits)
 	if err != nil {
 		return verdict.Verdict{}, err
 	}
-	return verdict.Of(prop, tr, limits.Deadline)
+	v, err := verdict.Of(prop, tr, limits.Deadline)
+	if err != nil || v.Outcome != verdict.Proved || cfg.skipRecheck {
+		return v, err
+	}
+	return rechecked(prop, tr, cfg.recheckDeadline(time.Since(start), limits.Deadline), v), nil
+}
+
+// recheckDeadline returns when a recheck that starts now must stop, after a
+// proof that took took and had to end by limit.
+func (c config) recheckDeadline(took time.Duration, limit time.Time) time.Time {
+	if os.Getenv("PROOFS_RECHECK") == "all" {
+		return limit
+	}
+	budget := time.Now().Add(min(max(took, c.recheckAtLeast), c.recheckAtMost))
+	if budget.Before(limit) {
+		return budget
+	}
+	return limit
+}
+
+// rechecked is proved, the verdict on prop translated as tr, after running
+// prop on every input it has time for before deadline.
+func rechecked(prop reflect.Value, tr *symex.Translation, deadline time.Time, proved verdict.Verdict) verdict.Verdict {
+	v, tried, of := verdict.Rechecked(prop, tr, deadline, proved)
+	if v.Outcome == verdict.Proved && tried < of {
+		v.Remedy = fmt.Sprintf("rechecked %d of %d inputs before its time ran out; PROOFS_RECHECK=all gives it longer, and prove.Recheck(false) turns it off", tried, of)
+	}
+	return v
 }
 
 func configured(opts []Option) config {
@@ -166,6 +195,12 @@ func configured(opts []Option) config {
 	}
 	if cfg.timeout <= 0 {
 		cfg.timeout = defaultTimeout
+	}
+	if cfg.recheckAtLeast <= 0 {
+		cfg.recheckAtLeast = time.Second
+	}
+	if cfg.recheckAtMost <= 0 {
+		cfg.recheckAtMost = 2 * time.Second
 	}
 	return cfg
 }
@@ -199,9 +234,12 @@ func report(t testing.TB, file string, v verdict.Verdict) {
 type Option func(*config)
 
 type config struct {
-	maxIterations int
-	maxLength     int
-	timeout       time.Duration
+	maxIterations  int
+	maxLength      int
+	timeout        time.Duration
+	recheckAtLeast time.Duration
+	recheckAtMost  time.Duration
+	skipRecheck    bool
 }
 
 const defaultTimeout = time.Minute
@@ -231,13 +269,30 @@ func Timeout(d time.Duration) Option {
 	return func(c *config) { c.timeout = d }
 }
 
+// Recheck sets whether ForAll and Same, once they have proved a property,
+// also run it on every input, when its inputs are bools and 8- or 16-bit
+// integers with at most 16 bits in all. It is on by default. If running the
+// property disagrees with the proof, the test fails with an internal error.
+//
+// A recheck may take as long as the proof did, but at least a second and at
+// most two, or however long it needs if the environment variable
+// PROOFS_RECHECK is "all". If it runs out of time, the proof stands, and
+// go test -v says how many inputs it tried.
+func Recheck(on bool) Option {
+	return func(c *config) { c.skipRecheck = !on }
+}
+
 // Given limits a property to inputs where cond is true. Inputs that make
 // cond false are left out of the proof rather than counted as failures.
 //
-// Call it inside the function given to ForAll, usually at the top. Outside
-// a proof, and when ForAll re-runs a property to confirm a counterexample,
-// it does nothing.
-func Given(cond bool) {}
+// Call it inside the function given to ForAll, usually at the top. When
+// ForAll rechecks a proved property (see Recheck), it leaves out inputs that
+// make cond false. Otherwise it does nothing.
+func Given(cond bool) {
+	if !cond && verdict.Rechecking() {
+		panic(verdict.LeftOut)
+	}
+}
 
 // packageOf returns the path of the package that has the code at pc.
 func packageOf(pc uintptr) string {
