@@ -58,6 +58,9 @@ Early. Much everyday Go can be proved, but not all of it yet. See
 [what it can't do yet](docs/when-to-use.md#what-it-cant-do-yet). Anything else
 is reported as "cannot prove", never passed silently.
 
+[How far you can trust "proved"](SOUNDNESS.md) lists how each answer is
+checked, what is still trusted, and the known gaps.
+
 ## Not affiliated with Go
 
 This is an independent project. It is not affiliated with or endorsed by the Go

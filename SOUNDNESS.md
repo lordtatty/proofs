@@ -1,0 +1,80 @@
+# How far you can trust "proved"
+
+A proof tool is only useful if "proved" is never wrong. This page says what
+"proved" means here, how that is checked, what is still taken on trust, and
+the gaps we know of.
+
+## What "proved" means
+
+When `prove.ForAll` passes, the property returns true, and nothing it calls
+panics, for every input that:
+
+- `prove.Given` doesn't leave out. Each `Given` is a promise about the
+  callers that the proof doesn't check;
+- needs no slice, string or map longer than the limit. Without
+  `prove.MaxLength`, an input that may be longer than 8 fails with "cannot
+  prove". With it, the result says "proved for all inputs up to length N";
+- needs no loop to go round, or recursion to go deeper, more than 16 times
+  (or `prove.MaxIterations`). If any input would, the test fails with
+  "cannot prove" rather than passing.
+
+It assumes `int` is 64 bits, and that package-level variables the property
+reads don't change once the program has started. If the proof takes longer
+than its timeout (a minute, or `prove.Timeout`), the test fails with "cannot
+prove". Code that isn't supported also fails with "cannot prove", never
+passes.
+
+## The checks
+
+Each step from your Go code to an answer can go wrong in its own way. These
+are the checks against each.
+
+| Check | What it catches |
+| --- | --- |
+| **Every "no input breaks it" answer is checked.** The SAT solver writes down each step of its reasoning, and a separate, much smaller checker (`internal/refute`) confirms each step follows from the clauses. | A bug in the SAT solver claiming there is no answer when there is one. |
+| **Every counterexample is checked twice.** The values the solver finds are put back into the formulas and worked out directly (`term.Eval`). Then the property is run with them in real Go, which must return false, or panic where the formulas say. If either disagrees, the test fails without reporting the counterexample. | A wrong circuit, or a wrong translation, reporting a bug that isn't there. |
+| **Proofs over small inputs are rechecked.** When every input is a bool or an 8- or 16-bit integer, with at most 16 bits in all, the proved property is also run in real Go on every input, within a time budget (see `prove.Recheck`). This project's CI rechecks every input, with no time budget. | A wrong translation, circuit or solver claiming a false property is proved, for small inputs. |
+| **The translation is tested against real Go.** Hand-written functions are compiled by Go and compared with their formulas, worked out by `term.Eval`, on pairs of 8-bit inputs. `term.Eval` itself is checked against Go's own operators on every pair of 8-bit values. Floats are checked against Go's rounding. | Mistakes in how Go's operators, conversions, slices, structs and other features are turned into formulas. |
+| **The translation is fuzzed against real Go.** Random functions over integers of every width, with arithmetic, shifts, conversions and branches, are translated and compared with Go. Their seeds run in every `go test`, and GitHub fuzzes for ten minutes each night. | Mistakes in integer code that nobody thought to write a test for. |
+| **The solver is tested against brute force.** Small random problems are solved and the answers compared with trying every value. | Mistakes in the SAT solver and the circuits. |
+| **Planted bugs must be caught.** `go test -tags mutants ./internal/mutants` puts 15 known bugs into the translation, circuits, SAT solver, checker and recheck, one at a time, and fails if the tests miss any. CI runs it on every push. | Tests that have quietly stopped checking what they should. |
+| **The prover proves parts of itself.** Some of its own functions (literals, signed values, bit masks and division in the formulas, and the restart sequence of the SAT solver) are proved with `prove.ForAll`, each beside a broken twin that must fail. | Bugs in that code, checked a second way. |
+
+## What is still trusted
+
+These have tests but no independent check on every answer:
+
+- **The Go toolchain.** The prover reads your code as Go's type checker and
+  `golang.org/x/tools/go/ssa` see it. If they are wrong, the proof is about
+  the wrong code.
+- **The translation to formulas** (`internal/symex`), for anything a
+  recheck doesn't cover: wide inputs such as `int`, strings, slices and maps.
+  Integer code is fuzzed, but loops, strings, slices, maps, structs,
+  interfaces and floats are checked only by hand-written tests.
+- **The circuits** (`internal/solve`). The checker confirms the solver's
+  reasoning from the clauses it was given. It can't tell whether those
+  clauses mean what the formulas mean. Tests compare the circuits with
+  `term.Eval` on random formulas.
+- **`prove.Given` and the other functions of package `prove`**, which the
+  prover recognises by name.
+
+## Known gaps
+
+- Only inputs with at most 16 bits in all are rechecked. A property over an
+  `int` gets no recheck.
+- A recheck that runs out of time stops part way. The test still passes, and
+  `go test -v` says how many inputs it covered.
+- The fuzzer generates only integer code with `if`. It doesn't yet make
+  loops, strings, slices, structs or floats.
+- Much of the prover can't yet prove itself. The code builds its panic
+  messages with `fmt.Sprintf`, which the prover can't follow yet, and the
+  recheck is built on `reflect`.
+- On processors that can work out `x*y + z` with one rounding, such as
+  arm64, Go may round either way, so proofs that do that sum with floats
+  fail with "cannot prove".
+
+## If you find a false "proved"
+
+Please open an issue at <https://github.com/lordtatty/proofs/issues> with the
+property, the code it calls, your Go version and the output of `go test -v`.
+A wrong "proved" is the most serious bug this project can have.
