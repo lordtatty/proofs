@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/lordtatty/proofs/internal/refute"
 	"github.com/lordtatty/proofs/internal/sat"
 )
 
@@ -110,36 +111,47 @@ func TestUnknownVariablePanics(t *testing.T) {
 	assert.Panics(t, func() { sat.New().AddClause(sat.Var(0).Pos()) })
 }
 
-// Pigeonhole: n+1 pigeons can't sit in n holes, one per hole. Small cases
-// are a classic hard-ish UNSAT benchmark that exercises clause learning.
-func TestPigeonhole(t *testing.T) {
-	for holes := 1; holes <= 7; holes++ {
-		s := sat.New()
-		pigeons := holes + 1
-		in := make([][]sat.Var, pigeons)
+// pigeons adds clauses saying that n+1 pigeons each sit in one of n holes,
+// with no two in the same one.
+func pigeons(s *sat.Solver, n int) {
+	in := make([][]sat.Var, n+1)
+	for p := range in {
+		in[p] = newVars(s, n)
+		var somewhere []sat.Lit
+		for _, v := range in[p] {
+			somewhere = append(somewhere, v.Pos())
+		}
+		s.AddClause(somewhere...)
+	}
+	for h := range n {
 		for p := range in {
-			in[p] = newVars(s, holes)
-			clause := make([]sat.Lit, holes)
-			for h := range clause {
-				clause[h] = in[p][h].Pos()
-			}
-			s.AddClause(clause...) // every pigeon sits somewhere
-		}
-		for h := 0; h < holes; h++ {
-			for p := 0; p < pigeons; p++ {
-				for q := p + 1; q < pigeons; q++ {
-					s.AddClause(in[p][h].Neg(), in[q][h].Neg()) // no sharing
-				}
+			for q := range p {
+				s.AddClause(in[p][h].Neg(), in[q][h].Neg())
 			}
 		}
-		assert.Equal(t, sat.Unsatisfiable, s.Solve(), "%d holes", holes)
+	}
+}
+
+// Small pigeonhole problems are a classic hard-ish UNSAT benchmark that
+// exercises clause learning.
+func TestPigeonsCantEachHaveAHoleOfTheirOwn(t *testing.T) {
+	for n := 1; n <= 7; n++ {
+		s := sat.New()
+		pigeons(s, n)
+		require.Equal(t, sat.Unsatisfiable, s.Solve(), "%d holes", n)
+
+		clauses, lemmas := s.Steps()
+		assert.NoError(t, refute.Flaw(clauses, lemmas), "%d holes", n)
+		if n >= 3 {
+			assert.Error(t, refute.Flaw(clauses, lemmas[1:]), "%d holes, missing the first lemma", n)
+		}
 	}
 }
 
 // TestAgainstBruteForce solves thousands of random 3-SAT problems around
 // the hardest clause/variable ratio, and checks every answer: a claimed
 // model must satisfy every clause, and SAT/UNSAT must match an exhaustive
-// search over all assignments.
+// search over all assignments. The steps to each UNSAT must check.
 func TestAgainstBruteForce(t *testing.T) {
 	rng := rand.New(rand.NewSource(1))
 	counts := map[sat.Result]int{}
@@ -173,6 +185,9 @@ func TestAgainstBruteForce(t *testing.T) {
 		}
 		require.Equal(t, want, got, "iteration %d: %v", iter, clauses)
 
+		if got == sat.Unsatisfiable {
+			require.NoError(t, refute.Flaw(s.Steps()), "iteration %d: %v", iter, clauses)
+		}
 		if got == sat.Satisfiable {
 			for _, c := range clauses {
 				assert.True(t, satisfied(c, s.Value), "model breaks clause %v", c)

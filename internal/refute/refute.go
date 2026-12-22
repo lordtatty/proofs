@@ -1,0 +1,249 @@
+// Package refute checks the solver's work when it says that clauses can't all
+// be true, which is what a proof rests on. It shares no code with package sat
+// but the literals, so that a bug in one can't hide in the other.
+package refute
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/lordtatty/proofs/internal/sat"
+)
+
+// Flaw returns what is wrong with lemmas as a refutation of clauses, or nil if
+// nothing is. A contradiction must follow from the clauses and lemmas by unit
+// propagation, and so must each lemma it depends on, from the clauses and the
+// lemmas before it. Lemmas nothing depends on aren't checked.
+func Flaw(clauses, lemmas [][]sat.Lit) error {
+	k := newKnown(clauses, lemmas)
+	if k.stuck {
+		return nil
+	}
+	if !k.follows(nil, len(k.clauses)) {
+		return fmt.Errorf("refute: the last step doesn't reach a contradiction")
+	}
+	for i := len(lemmas) - 1; i >= 0; i-- {
+		id := len(clauses) + i
+		if k.needed[id] && !k.follows(lemmas[i], id) {
+			return fmt.Errorf("refute: lemma %d (%s) doesn't follow", i+1, text(lemmas[i]))
+		}
+	}
+	return nil
+}
+
+func text(c []sat.Lit) string {
+	var parts []string
+	for _, l := range c {
+		parts = append(parts, l.String())
+	}
+	return strings.Join(parts, " ")
+}
+
+// known is the clauses then the lemmas, and the values that unit propagation
+// gives the clauses alone. Those values never change.
+type known struct {
+	clauses [][]sat.Lit // copies: each watches its first two literals
+	given   int         // how many of clauses are the clauses; the rest are lemmas
+	watches [][]int     // the clauses watching each literal, by literal
+	values  []int8      // per variable: 0 if unknown, 1 if true, -1 if false
+	reason  []int       // per variable set by follows, the clause that set it, or -1
+	needed  []bool      // per lemma, by clause id: a contradiction found depends on it
+	stuck   bool        // propagation alone already contradicts the clauses
+
+	// units are the lemmas with at most one literal that isn't false by the
+	// values of the clauses alone: they start propagation.
+	units []int
+}
+
+func newKnown(clauses, lemmas [][]sat.Lit) *known {
+	k := &known{given: len(clauses)}
+	for _, c := range append(slices.Clone(clauses), lemmas...) {
+		c = slices.Clone(c)
+		slices.Sort(c)
+		k.clauses = append(k.clauses, slices.Compact(c))
+		for _, l := range c {
+			for int(l.Var()) >= len(k.values) {
+				k.values = append(k.values, 0)
+				k.reason = append(k.reason, -1)
+				k.watches = append(k.watches, nil, nil)
+			}
+		}
+	}
+	k.needed = make([]bool, len(k.clauses))
+	var units []int
+	for id, c := range k.clauses[:k.given] {
+		if len(c) < 2 {
+			units = append(units, id)
+			continue
+		}
+		k.watch(id)
+	}
+	set, conflict := k.propagate(nil, units, k.given)
+	k.stuck = conflict != none
+	for _, l := range set {
+		k.reason[l.Var()] = -1 // so follows traces no further than these
+	}
+	for id := k.given; id < len(k.clauses); id++ {
+		c := k.clauses[id]
+		// Put the literals not false first, so that the watched ones are
+		// false only if all are.
+		slices.SortStableFunc(c, func(a, b sat.Lit) int { return cmp.Compare(k.falseness(a), k.falseness(b)) })
+		if len(c) < 2 || k.value(c[1]) == -1 {
+			k.units = append(k.units, id)
+		}
+		if len(c) >= 2 {
+			k.watch(id)
+		}
+	}
+	return k
+}
+
+func (k *known) watch(id int) {
+	c := k.clauses[id]
+	k.watches[c[0]] = append(k.watches[c[0]], id)
+	k.watches[c[1]] = append(k.watches[c[1]], id)
+}
+
+// follows reports whether making every literal of c false leads, by unit
+// propagation over the clauses with ids below limit, to a contradiction. If
+// so, it marks the lemmas that contradiction depends on as needed.
+func (k *known) follows(c []sat.Lit, limit int) bool {
+	var assumed []sat.Lit
+	for _, l := range c {
+		assumed = append(assumed, l.Not())
+	}
+	var units []int
+	for _, id := range k.units {
+		if id < limit {
+			units = append(units, id)
+		}
+	}
+	set, conflict := k.propagate(assumed, units, limit)
+	if conflict >= 0 {
+		k.markFrom(conflict)
+	}
+	for _, l := range set {
+		k.values[l.Var()] = 0
+		k.reason[l.Var()] = -1
+	}
+	return conflict != none
+}
+
+// markFrom marks as needed the lemmas that made each literal of clause id
+// false, and those that they depend on.
+func (k *known) markFrom(id int) {
+	todo := []int{id}
+	for len(todo) > 0 {
+		id := todo[len(todo)-1]
+		todo = todo[:len(todo)-1]
+		if id >= k.given {
+			k.needed[id] = true
+		}
+		for _, l := range k.clauses[id] {
+			if r := k.reason[l.Var()]; r >= 0 {
+				k.reason[l.Var()] = -2 // visited; follows resets it
+				if r != id {
+					todo = append(todo, r)
+				}
+			}
+		}
+	}
+}
+
+// falseness is 1 for a false literal and 0 for any other.
+func (k *known) falseness(l sat.Lit) int {
+	if k.value(l) == -1 {
+		return 1
+	}
+	return 0
+}
+
+func (k *known) value(l sat.Lit) int8 {
+	if l.IsNeg() {
+		return -k.values[l.Var()]
+	}
+	return k.values[l.Var()]
+}
+
+// propagate makes each of assumed true, then the one literal left of each
+// clause in units, then repeats unit propagation over the clauses with ids
+// below limit. It returns the literals it made true and a clause with every
+// literal false. That is none if there is no contradiction, or clash if an
+// assumption contradicts what is known without a clause.
+func (k *known) propagate(assumed []sat.Lit, units []int, limit int) (set []sat.Lit, conflict int) {
+	makeTrue := func(l sat.Lit, reason int) bool {
+		switch k.value(l) {
+		case 1:
+			return true
+		case -1:
+			return false
+		}
+		if l.IsNeg() {
+			k.values[l.Var()] = -1
+		} else {
+			k.values[l.Var()] = 1
+		}
+		k.reason[l.Var()] = reason
+		set = append(set, l)
+		return true
+	}
+	for _, l := range assumed {
+		if !makeTrue(l, -1) {
+			if r := k.reason[l.Var()]; r >= 0 {
+				return set, r
+			}
+			return set, clash
+		}
+	}
+	for _, id := range units {
+		c := k.clauses[id]
+		if len(c) == 0 || !makeTrue(c[0], id) {
+			return set, id
+		}
+	}
+	for next := 0; next < len(set); next++ {
+		falseLit := set[next].Not()
+		ws := k.watches[falseLit]
+		for i := 0; i < len(ws); i++ {
+			id := ws[i]
+			if id >= limit {
+				continue
+			}
+			c := k.clauses[id]
+			if c[0] == falseLit {
+				c[0], c[1] = c[1], c[0]
+			}
+			if k.value(c[0]) == 1 {
+				continue
+			}
+			moved := false
+			for j := 2; j < len(c); j++ {
+				if k.value(c[j]) != -1 {
+					c[1], c[j] = c[j], c[1]
+					k.watches[c[1]] = append(k.watches[c[1]], id)
+					ws[i] = ws[len(ws)-1]
+					ws = ws[:len(ws)-1]
+					i--
+					moved = true
+					break
+				}
+			}
+			if moved {
+				continue
+			}
+			if !makeTrue(c[0], id) {
+				k.watches[falseLit] = ws
+				return set, id
+			}
+		}
+		k.watches[falseLit] = ws
+	}
+	return set, none
+}
+
+const (
+	none  = -1
+	clash = -2
+)

@@ -19,6 +19,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/lordtatty/proofs/internal/refute"
 	"github.com/lordtatty/proofs/internal/sat"
 	"github.com/lordtatty/proofs/internal/term"
 )
@@ -59,6 +60,9 @@ func Simplest(deadline time.Time, prefer []*term.Term, assertions ...*term.Term)
 	case sat.Unknown:
 		return nil, false, ErrOutOfTime
 	case sat.Unsatisfiable:
+		if err := refute.Flaw(b.s.Steps()); err != nil {
+			panic(fmt.Sprintf("solve: internal error: the SAT solver's answer doesn't check: %v", err))
+		}
 		return nil, false, nil
 	}
 	var lits []sat.Lit

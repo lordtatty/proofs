@@ -13,6 +13,7 @@ package sat
 
 import (
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -117,7 +118,15 @@ type Solver struct {
 
 	unsat bool   // a conflict at level 0 was found; no further search needed
 	model []bool // assignment from the last Satisfiable result
+
+	given  [][]Lit // every clause as added
+	learnt [][]Lit // every clause learnt, in order
 }
+
+// Steps returns the clauses as given and those learnt from them, in order.
+// After Unsatisfiable, each learnt clause follows from those before it by unit
+// propagation, and a contradiction from them all.
+func (s *Solver) Steps() (given, learnt [][]Lit) { return s.given, s.learnt }
 
 // New returns an empty solver.
 func New() *Solver {
@@ -147,6 +156,7 @@ func (s *Solver) NumVars() int { return len(s.assign) }
 // problem unsatisfiable. Clauses can be added before or between calls to
 // Solve. It panics if a literal refers to a variable that does not exist.
 func (s *Solver) AddClause(lits ...Lit) {
+	s.given = append(s.given, slices.Clone(lits))
 	if s.unsat {
 		return
 	}
@@ -276,6 +286,7 @@ func (s *Solver) search(maxConflicts int) Result {
 				return Unsatisfiable
 			}
 			learnt, btLevel := s.analyze(confl)
+			s.learnt = append(s.learnt, slices.Clone(learnt))
 			s.backtrack(btLevel)
 			if len(learnt) == 1 {
 				s.enqueue(learnt[0], noReason)
