@@ -1,0 +1,65 @@
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, such as v0.2.0. Leave empty for gorelease's suggestion."
+        required: false
+      publish:
+        description: "Tag and publish it. Leave it unticked to only run the tests and check the version."
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency: release
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: test
+        run: go test ./...
+        env:
+          PROOFS_RECHECK: all
+
+      - name: version
+        id: version
+        run: .github/release-version.sh
+        env:
+          REQUESTED: ${{ inputs.version }}
+
+  release:
+    needs: check
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: tag and release
+        run: gh release create "$VERSION" --target "$GITHUB_SHA" --title "$VERSION" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.check.outputs.version }}
+
+      - name: tell the Go module proxy
+        run: go list -m "github.com/lordtatty/proofs@$VERSION"
+        env:
+          GOPROXY: https://proxy.golang.org
+          VERSION: ${{ needs.check.outputs.version }}
