@@ -38,7 +38,7 @@ are the checks against each.
 | **The translation is fuzzed against real Go.** Random functions over integers of every width, with arithmetic, shifts, conversions and branches, are translated and compared with Go. Their seeds run in every `go test`, and GitHub fuzzes for ten minutes each night. | Mistakes in integer code that nobody thought to write a test for. |
 | **The solver is tested against brute force.** Small random problems are solved and the answers compared with trying every value. | Mistakes in the SAT solver and the circuits. |
 | **Planted bugs must be caught.** `go test -tags mutants ./internal/mutants` puts 15 known bugs into the translation, circuits, SAT solver, checker and recheck, one at a time, and fails if the tests miss any. CI runs it on every push. | Tests that have quietly stopped checking what they should. |
-| **The prover proves parts of itself.** Some of its own functions (literals, signed values, bit masks and division in the formulas, and the restart sequence of the SAT solver) are proved with `prove.ForAll`, each beside a broken twin that must fail. | Bugs in that code, checked a second way. |
+| **The prover proves parts of itself.** Some of its own functions (literals, signed values, bit masks and division in the formulas, the restart sequence of the SAT solver, and the checker, for small sets of unit clauses) are proved with `prove.ForAll`, each beside a broken twin that must fail. | Bugs in that code, checked a second way. |
 
 ## What is still trusted
 
