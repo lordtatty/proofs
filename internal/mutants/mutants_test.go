@@ -1,0 +1,136 @@
+//go:build mutants
+
+// Package mutants plants known bugs in the prover, one at a time, and checks
+// that the tests catch each one. Run it with
+//
+//	go test -tags mutants ./internal/mutants
+//
+// Each bug is planted with go test -overlay, so the files themselves never
+// change.
+package mutants_test
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// mutant is a bug planted by replacing from with to, once, in file.
+type mutant struct {
+	name     string
+	file     string // from the module root
+	from, to string
+	tests    string // the package to test first, before the whole suite
+}
+
+var mutants = []mutant{
+	// Translation from Go to formulas.
+	{"a shift by a wide count wraps around", "internal/symex/symex.go",
+		"count = term.Ite(tooFar, term.Const(x.Sort(), uint64(wx)), term.Trunc(y, wx))",
+		"count = term.Ite(tooFar, term.Trunc(y, wx), term.Trunc(y, wx))", "./internal/symex"},
+	{"&^ is &", "internal/symex/symex.go",
+		"return term.BvAnd(x, term.BvNot(y)) },",
+		"return term.BvAnd(x, y) },", "./internal/symex"},
+	{"<= is <", "internal/symex/symex.go",
+		"token.LEQ: {term.Ule, term.Sle},",
+		"token.LEQ: {term.Ult, term.Slt},", "./internal/symex"},
+	{"conversions extend the wrong sign", "internal/symex/symex.go",
+		"to.Width(), !isUnsigned(in.X.Type()))",
+		"to.Width(), isUnsigned(in.X.Type()))", "./internal/symex"},
+	{"dividing by zero doesn't panic", "internal/symex/symex.go",
+		"ex.panicAt(n, term.Eq(y, term.Const(y.Sort(), 0)), in.Pos(), \"integer divide by zero\")",
+		"ex.panicAt(n, term.False(), in.Pos(), \"integer divide by zero\")", "./internal/symex"},
+
+	// Bit-blasting formulas into clauses.
+	{"and rules out both inputs true", "internal/solve/solve.go",
+		"b.s.AddClause(g, x.Not(), y.Not()) // x and y imply g",
+		"b.s.AddClause(g.Not(), x.Not(), y.Not())", "./internal/solve"},
+	{"signed less-than flips one sign bit", "internal/solve/solve.go",
+		"xs[top], ys[top] = xs[top].Not(), ys[top].Not()",
+		"xs[top] = xs[top].Not()", "./internal/solve"},
+	{"unsigned less-than is less-or-equal", "internal/solve/solve.go",
+		"_, carry := b.add(x, invert(y), b.high)",
+		"_, carry := b.add(x, invert(y), b.low())", "./internal/solve"},
+	{"multiplying drops the top bit", "internal/solve/solve.go",
+		"for j := i; j < n; j++ {",
+		"for j := i; j < n-1; j++ {", "./internal/solve"},
+
+	// The SAT solver.
+	{"propagation treats unassigned literals as false", "internal/sat/sat.go",
+		"if s.value(c[k]) != lFalse {",
+		"if s.value(c[k]) == lTrue {", "./internal/sat"},
+	{"learnt clauses lose literals from earlier levels", "internal/sat/sat.go",
+		"learnt = append(learnt, q)",
+		"_ = q", "./internal/sat"},
+
+	// The checker of unsatisfiable answers.
+	{"every lemma follows", "internal/refute/refute.go",
+		"return conflict != none",
+		"return true", "./internal/refute"},
+
+	// Rechecking proofs by running them.
+	{"int16 inputs aren't rechecked", "internal/verdict/recheck.go",
+		"case reflect.Int8, reflect.Uint8, reflect.Int16, reflect.Uint16:",
+		"case reflect.Int8, reflect.Uint8, reflect.Uint16:", "./internal/verdict"},
+	{"a recheck that returns false passes", "internal/verdict/recheck.go",
+		"case !returned:",
+		"case !returned && prop.IsNil():", "./internal/verdict"},
+	{"Given skips inputs outside a recheck too", "prove/prove.go",
+		"if !cond && verdict.Rechecking() {",
+		"if !cond {", "./internal/verdict"},
+}
+
+func TestEveryPlantedBugIsCaught(t *testing.T) {
+	t.Parallel()
+	root := moduleRoot(t)
+	for _, m := range mutants {
+		t.Run(m.name, func(t *testing.T) {
+			t.Parallel()
+			overlay := planted(t, root, m)
+			require.False(t, goFails(root, "test", overlay, "-run=^$", "./..."), "the planted bug doesn't build")
+
+			if goFails(root, "test", overlay, "-count=1", m.tests) {
+				return
+			}
+			require.True(t, goFails(root, "test", overlay, "-count=1", "./..."), "no test catches it")
+		})
+	}
+}
+
+// planted writes the file with m's bug in it, and returns the overlay that
+// puts it in place of the real one.
+func planted(t *testing.T, root string, m mutant) string {
+	t.Helper()
+	path := filepath.Join(root, m.file)
+	src, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, 1, strings.Count(string(src), m.from), "the code the bug replaces is no longer there once")
+
+	dir := t.TempDir()
+	bugged := filepath.Join(dir, filepath.Base(m.file))
+	require.NoError(t, os.WriteFile(bugged, []byte(strings.Replace(string(src), m.from, m.to, 1)), 0o600))
+	overlay, err := json.Marshal(map[string]map[string]string{"Replace": {path: bugged}})
+	require.NoError(t, err)
+	file := filepath.Join(dir, "overlay.json")
+	require.NoError(t, os.WriteFile(file, overlay, 0o600))
+	return file
+}
+
+// goFails reports whether go cmd fails with the overlay and args.
+func goFails(root, cmd, overlay string, args ...string) bool {
+	c := exec.Command("go", append([]string{cmd, "-overlay", overlay}, args...)...)
+	c.Dir = root
+	return c.Run() != nil
+}
+
+func moduleRoot(t *testing.T) string {
+	t.Helper()
+	out, err := exec.Command("go", "env", "GOMOD").Output()
+	require.NoError(t, err)
+	return filepath.Dir(strings.TrimSpace(string(out)))
+}
