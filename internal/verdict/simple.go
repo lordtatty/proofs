@@ -44,6 +44,10 @@ func (s *simplicity) add(typ reflect.Type, in symex.Input) {
 	if in.IsNil != nil {
 		s.flags = append(s.flags, in.IsNil)
 	}
+	if typ == timeType {
+		s.addTime(in)
+		return
+	}
 	switch typ.Kind() {
 	case reflect.Struct:
 		for i, p := range in.Parts {

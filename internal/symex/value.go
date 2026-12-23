@@ -22,6 +22,7 @@ import (
 //   - *mapVal, which a map points at
 //   - *deferVal, the calls that a function has deferred
 //   - *errorVal, which only a modelledError or inputError points at
+//   - zoneVal, which only a time.Location holds
 //   - *iterator, for a range loop over a string
 //   - *mapIterator, for a range loop over a map
 //
@@ -146,6 +147,7 @@ type inputs struct {
 	mem    memory       // the arrays behind the slices made so far
 	long   []Site       // when a slice or string is longer than maxLength
 	assume *term.Term   // what holds for every real Go value, such as len >= 0
+	zones  *zones       // the time zones that times may be in
 	spans  *spans       // where to say how long each slice, string or map can be
 
 	pointers []inputPointer // every pointer made so far
@@ -185,6 +187,9 @@ func paramNames(fn *ssa.Function) []string {
 // value returns a value of type typ in which every integer and bool is an
 // unknown, and the description of those unknowns.
 func (in *inputs) value(name string, typ types.Type, pos token.Pos) (value, Input) {
+	if isTime(typ) {
+		return in.time(name)
+	}
 	switch u := typ.Underlying().(type) {
 	case *types.Struct:
 		v, desc := &compositeVal{}, Input{Name: name}

@@ -117,5 +117,6 @@ func (ex *exec) loaded(n *node, p *pointerVal, elem types.Type, pos token.Pos) v
 	if len(p.targets) == 0 {
 		return zeroValue(ex.fn, elem, pos)
 	}
+	ex.refuseZone(p, pos)
 	return n.mem.load(p)
 }

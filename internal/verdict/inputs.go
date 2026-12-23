@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/lordtatty/proofs/internal/symex"
 	"github.com/lordtatty/proofs/internal/term"
@@ -16,7 +17,9 @@ import (
 // goArgs builds the arguments for prop that the solver chose.
 func goArgs(tr *symex.Translation, prop reflect.Value, model term.Env) []reflect.Value {
 	args := make([]reflect.Value, len(tr.Params))
-	b := builder{model: model, pointers: map[string]reflect.Value{}}
+	b := builder{model: model, pointers: map[string]reflect.Value{}, zones: map[string]*time.Location{
+		symex.UTCZone: time.UTC, symex.LocalZone: time.Local,
+	}}
 	for i, p := range tr.Params {
 		args[i] = b.value(prop.Type().In(i), p)
 	}
@@ -40,6 +43,9 @@ type shower struct{ names map[any]string }
 // shown formats v like %+v, but tells strings apart from other text, and nil
 // slices and maps from empty ones. name is what to call v.
 func (s shower) shown(name string, v reflect.Value) string {
+	if v.Type() == timeType {
+		return shownTime(v)
+	}
 	switch v.Kind() {
 	case reflect.String:
 		return strconv.Quote(v.String())
@@ -107,12 +113,17 @@ func (s shower) shownMap(name string, v reflect.Value) string {
 // builder builds the Go values that the solver chose.
 type builder struct {
 	model    term.Env
-	pointers map[string]reflect.Value // those built so far, by name
+	pointers map[string]reflect.Value  // those built so far, by name
+	zones    map[string]*time.Location // likewise, and those Go has
 }
 
 // value builds the Go value of type typ that in describes.
 func (b builder) value(typ reflect.Type, in symex.Input) reflect.Value {
 	v := reflect.New(typ).Elem()
+	if typ == timeType {
+		b.setTime(v, in)
+		return v
+	}
 	if !b.setComposite(v, in) {
 		b.setScalar(v, in)
 	}

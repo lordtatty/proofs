@@ -201,11 +201,11 @@ func TestStructsWithUnexportedFieldsCanBeInputs(t *testing.T) {
 }
 
 func TestStructsWithUnexportedFieldsOfAnotherPackageAreRefused(t *testing.T) {
-	want := "parameter 1 is time.Time, whose field wall is unexported in another package; " +
+	want := "parameter 1 is time.Location, whose field name is unexported in another package; " +
 		"take simpler parameters and build it in the property"
 	r := newRecorder(t)
-	prove.ForAll(r, func(when time.Time) bool { return when.IsZero() })
-	prove.Same(r, time.Time.IsZero, time.Time.IsZero)
+	prove.ForAll(r, func(zone time.Location) bool { return true })
+	prove.Same(r, func(time.Location) bool { return true }, func(time.Location) bool { return true })
 	assert.Equal(t, []string{"prove.ForAll: property " + want, "prove.Same: " + want}, r.errors)
 }
 

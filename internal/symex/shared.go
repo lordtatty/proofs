@@ -21,6 +21,9 @@ func (ex *exec) sharedVar(g *ssa.Global, pos token.Pos) *pointerVal {
 	if obj, ok := ex.t.shared[g]; ok {
 		return pointerTo(obj)
 	}
+	if zone := ex.t.zones.ofVar(g); zone != nil {
+		return pointerTo(zone)
+	}
 	what := "package-level variable " + g.Name()
 	start := g.Pkg.Func("init")
 	if !hasSource(start) {
@@ -176,7 +179,7 @@ func (t *translator) carryOut(steps []ssa.Instruction, n *node, setting *ssa.Glo
 	}
 	first := newTranslator(t.opts)
 	first.shared, first.covered, first.setting = t.shared, term.True(), setting
-	first.arrivals = t.arrivals
+	first.arrivals, first.zones = t.arrivals, t.zones
 	ex := &exec{t: first, fn: steps[0].Parent(), out: outcome{assume: term.True()}}
 	for _, instr := range steps {
 		n.block = instr.Block()

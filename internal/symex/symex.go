@@ -243,7 +243,7 @@ func newTranslator(opts Options) *translator {
 		opts.MaxLength = DefaultMaxLength
 	}
 	t := &translator{
-		opts: opts, shared: map[*ssa.Global]*object{}, spans: newSpans(), products: map[*term.Term]bool{}, tables: map[place]*table{},
+		opts: opts, zones: newZones(), shared: map[*ssa.Global]*object{}, spans: newSpans(), products: map[*term.Term]bool{}, tables: map[place]*table{},
 		readings: map[ast.Node]readings{}, beforeCalls: map[*ssa.Function]map[token.Pos]bool{}, earlyReads: map[*ssa.Call][]earlyRead{},
 	}
 	if opts.Arrivals {
@@ -254,7 +254,7 @@ func newTranslator(opts Options) *translator {
 
 // inputs returns what makes the unknown values fn is called with.
 func (t *translator) inputs(fn *ssa.Function) *inputs {
-	return &inputs{fn: fn, maxLength: t.opts.MaxLength, mem: memory{}, exists: term.True(), assume: term.True(), spans: t.spans}
+	return &inputs{fn: fn, maxLength: t.opts.MaxLength, mem: memory{}, exists: term.True(), assume: term.True(), spans: t.spans, zones: t.zones}
 }
 
 // translation describes result, which out led to when called with in.
@@ -299,6 +299,7 @@ type translator struct {
 	shared   map[*ssa.Global]*object // see sharedVar
 	setting  *ssa.Global             // the package-level variable whose first value this works out, if any
 	spans    *spans                  // which numbers each term can be
+	zones    *zones                  // the time zones that times may be in
 	defers   int                     // how many functions in stack use defer
 	covered  *term.Term              // which inputs a proof has to cover, before any prove.Given
 	tables   map[place]*table        // those that the property uses a row of
@@ -595,7 +596,9 @@ func (ex *exec) acted(n *node, instr ssa.Instruction) bool {
 			ex.call(n, in)
 		}
 	case *ssa.Store:
-		n.mem.store(ex.dereferenced(n, in.Addr, in.Pos()), ex.value(n, in.Val))
+		at := ex.dereferenced(n, in.Addr, in.Pos())
+		ex.refuseZone(at, in.Pos())
+		n.mem.store(at, ex.value(n, in.Val))
 	case *ssa.MapUpdate:
 		ex.setEntry(n, in)
 	case *ssa.MakeInterface:

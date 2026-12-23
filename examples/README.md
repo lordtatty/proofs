@@ -24,6 +24,7 @@ Apart from the bugs in `bugs`, every property here is proved, so `-v` shows
 | `discounts` | Functions that take and return functions |
 | `rollback` | `defer`, and recovering from a panic |
 | `stock` | Maps, and loops over them in every possible order |
+| `exams` | Times, and code that reads the clock |
 | [`bugs`](bugs/README.md) | Classic Go bugs, each caught by a proof that its fixed version passes |
 
 ## Writing a property
@@ -49,7 +50,7 @@ rules.
 - The property is a function literal (or named function) that calls
   `prove.Check` with what must be true, in an `if` or a loop if you like. It can
   return a `bool` instead.
-- Its parameters can be numbers, `bool`, `string`, `error`, or structs,
+- Its parameters can be numbers, `bool`, `string`, `error`, `time.Time`, or structs,
   pointers, arrays, slices and maps of these. The proof covers every value of
   each, apart from those ruled out by `prove.Given`.
 - A struct can have unexported fields only if the test is in the struct's own
@@ -59,6 +60,10 @@ rules.
   struct.
 - An `error` is nil, or has any text, which stays the same. A property can't be
   proved if it depends on more than that, such as `errors.Is(err, io.EOF)`.
+- A `time.Time` is any that Go can make, in any time zone. Like Go's own, it may
+  hold a monotonic clock reading as well as the time of day, which `Before` and
+  `After` use when both times have one. Saved times don't, so use `t.Round(0)`
+  to leave the reading out.
 - It can use a variable of the test only if that is set once, before it, to a
   constant, a function literal, such as a helper, or a row of a table. Pass
   anything else as a parameter.

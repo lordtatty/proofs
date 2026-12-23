@@ -125,6 +125,20 @@ var mutants = []mutant{
 		"if stable && j > i {",
 		"if stable && j != i {", "-run=^TestEveryConsistentOrdering ./internal/symex"},
 
+	// Times.
+	{"a time is never in the local zone", "internal/symex/time.go",
+		"others := in.zones.known",
+		"others := in.zones.known[2:]", "-run=^TestRulesThatSomeTimeBreaks$ ./prove"},
+	{"a time never has a monotonic reading", "internal/symex/time.go",
+		"term.Or(term.Slt(wall, term.Int(64, 0)), term.Eq(wall, nanoseconds))",
+		"term.Eq(wall, nanoseconds)", "-run=^TestEveryTimeThatGoMakesIsAPossibleInput$ ./internal/symex"},
+	{"time.Now always has a monotonic reading", "internal/symex/time.go",
+		`monotonic := t.unknown("monotonic")`,
+		"monotonic := term.True()", "-run=^TestNowMayBeAnyTimeThatGoMakes$ ./internal/symex"},
+	{"what is in a time zone may be replaced", "internal/symex/symex.go",
+		"ex.refuseZone(at, in.Pos())",
+		"_ = at", "-run=^TestCodeThatLooksInsideATimeZone ./prove"},
+
 	// prove.Check.
 	{"a failed check is forgotten", "internal/symex/check.go",
 		"ex.out.panics = append(ex.out.panics, site)",

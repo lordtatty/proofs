@@ -74,8 +74,8 @@ import (
 //
 // prop must be a function literal or a named function. It returns nothing and
 // calls Check, or returns a bool that must be true. It can take any number of
-// parameters, each an integer, a float, a bool, a string, an error, or a
-// struct, array, slice, map or pointer of these. Any unexported struct fields
+// parameters, each an integer, a float, a bool, a string, an error, a
+// time.Time, or a struct, array, slice, map or pointer of these. Any unexported struct fields
 // must be of the test's own package.
 //
 // Slices, strings and maps are covered up to a maximum length (see MaxLength),
@@ -406,7 +406,7 @@ func unsupportedInput(typ reflect.Type, pkg string, within ...reflect.Type) stri
 		return ", which leads back to itself; take simpler parameters and build it in the property"
 	}
 	within = append(slices.Clone(within), typ)
-	if isScalar(typ) || typ == reflect.TypeFor[error]() {
+	if isScalar(typ) || typ == reflect.TypeFor[error]() || typ == reflect.TypeFor[time.Time]() {
 		return ""
 	}
 	parts, why, composite := partsOf(typ, pkg)
@@ -414,7 +414,7 @@ func unsupportedInput(typ reflect.Type, pkg string, within ...reflect.Type) stri
 	case why != "":
 		return why
 	case !composite:
-		return "; only integers, floats, bools, strings, errors, and structs, arrays, slices, maps and pointers of them are supported"
+		return "; only integers, floats, bools, strings, errors, times, and structs, arrays, slices, maps and pointers of them are supported"
 	}
 	for _, part := range parts {
 		if why := unsupportedInput(part.typ, pkg, within...); why != "" {

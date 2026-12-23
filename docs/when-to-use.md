@@ -19,7 +19,7 @@ Proofs add to your other tests. They don't replace them.
 - A rule about every input of a pure function: **proof**.
 - An example someone would want to read: **unit test**.
 - Messy input, or code `prove` can't handle: **fuzz test**.
-- Code that touches a database, network, files or time: **integration test**.
+- Code that touches a database, network or files: **integration test**.
 - A person clicks through it, and it matters if it breaks: **browser test**.
 - Someone outside engineering decided how it behaves: **acceptance test**.
 
@@ -193,7 +193,13 @@ It never passes without a proof.
   take an `error` as a parameter, but no other interface, so build those from
   simpler ones. Nor can an interface be the key of a map.
 - **Parameters** can't be of a type that contains itself, such as a linked list
-  or tree, or have unexported fields from another package, such as `time.Time`.
+  or tree, or have unexported fields from another package, such as `sync.Mutex`.
+  `time.Time` is the exception.
+- **Times:** `time.Now`, `time.Since` and `time.Until` work. The clock may read
+  any time from 1885 on, and needn't move forwards, so a rule that depends on
+  what it reads can't be proved. Take the time as a parameter for that. Comparing times,
+  adding to them and `time.Unix` work too, but not what needs a time zone, such
+  as `Year`, `Format` and `time.Date`.
 - **Up to a limit:** slices, strings and maps (say how long to cover with
   `prove.MaxLength`), and loops and recursion (16 rounds, or 16 calls deep,
   unless you set `prove.MaxIterations`).
