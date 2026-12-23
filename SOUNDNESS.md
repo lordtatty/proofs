@@ -81,6 +81,10 @@ These have tests but no independent check on every answer:
   never make the comparison that would rule inputs out. A test proves a sorted order always exists for up to 4
   elements; for longer slices a check reports an internal error if none is
   found.
+- `slices.SortFunc` is followed through the installed Go version's own
+  code, so a proof that depends on how it orders equal elements holds for
+  that version only. Go doesn't promise that order. `slices.SortStableFunc`
+  avoids this.
 - Much of the prover can't yet prove itself. The SAT solver's search, and so
   everything that solves a formula, takes too long to prove, and the recheck
   is built on `reflect`.

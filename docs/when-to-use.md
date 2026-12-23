@@ -148,7 +148,9 @@ It never passes without a proof.
   `IsNaN`. `math.Exp`, `math.Log` and `math.Hypot` aren't
   yet. Changing the case of text that isn't plain ASCII is slow, so keep
   `MaxLength` at 1 or 2 there. Leaving your module adds about a second to a
-  package's tests.
+  package's tests. `slices.SortFunc` is followed through Go's own code, so a
+  rule that depends on how it orders equal elements is proved only for the
+  Go version you run; use `slices.SortStableFunc` if that order matters.
 - **`fmt.Sprintf`, `fmt.Sprint` and `fmt.Sprintln`** work when the format
   is a constant and the arguments are bools, integers and strings, or nil.
   The verbs `%v`, `%d`, `%s`, `%t`, `%x`, `%X` and `%T` work, with a width and
