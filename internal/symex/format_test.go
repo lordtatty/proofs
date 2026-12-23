@@ -2,6 +2,7 @@ package symex_test
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -121,7 +122,8 @@ func TestSprintfWritesWhatGoWrites(t *testing.T) {
 			for _, args := range c.args {
 				// The named types here are p's in the translation.
 				want := strings.ReplaceAll(c.printed(args), "symex_test.", "p.")
-				got, only := written(t, tr, args)
+				got, only, err := written(time.Now().Add(60*time.Second), tr, args)
+				require.NoError(t, err)
 				require.Equal(t, want, got, "%s with %#v", c.format, args)
 				require.True(t, only, "%s with %#v could also write something else", c.format, args)
 			}
@@ -187,10 +189,8 @@ func formatLength(c formatCase) int {
 
 // written returns the string w that makes tr, a translation of F(x0, x1, ...,
 // w), true for these args, and whether it is the only one. A nil arg is not
-// a parameter.
-func written(t *testing.T, tr *symex.Translation, args []any) (string, bool) {
-	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
+// a parameter. The error is solve.ErrOutOfTime, or that there is no such w.
+func written(deadline time.Time, tr *symex.Translation, args []any) (text string, only bool, err error) {
 	given, params := tr.Assumptions, tr.Params
 	for _, v := range args {
 		if v != nil {
@@ -201,8 +201,12 @@ func written(t *testing.T, tr *symex.Translation, args []any) (string, bool) {
 	w := params[0]
 	noPanic := term.Not(anyOf(tr.Panics))
 	model, found, err := solve.Simplest(deadline, nil, given, noPanic, tr.Result)
-	require.NoError(t, err)
-	require.True(t, found, "nothing is written for %#v", args)
+	if err != nil {
+		return "", false, err
+	}
+	if !found {
+		return "", false, fmt.Errorf("nothing is written for %#v", args)
+	}
 	length := model[w.Len.Name()]
 	var got []byte
 	for i := range length {
@@ -210,8 +214,7 @@ func written(t *testing.T, tr *symex.Translation, args []any) (string, bool) {
 	}
 	other := term.Not(inputIs(w, string(got)))
 	_, found, err = solve.Simplest(deadline, nil, given, noPanic, tr.Result, other)
-	require.NoError(t, err)
-	return string(got), !found
+	return string(got), !found, err
 }
 
 // inputIs is true when in is v.
@@ -284,6 +287,16 @@ func TestSprintfThatSymexCantWriteIsUnsupportedSayingWhy(t *testing.T) {
 	}
 }
 
+// formatTime is how long to spend on each format that is fuzzed. Go 1.26 stops
+// a fuzz test that spends over ten seconds on one input, without saying why,
+// and checking the solver's answer takes some time after this. Formats with
+// long numbers and several verbs can need more.
+const formatTime = 4 * time.Second
+
+// isFuzzing reports whether inputs are being made up, and not only those that
+// are saved or given as seeds.
+func isFuzzing() bool { return flag.Lookup("test.fuzz").Value.String() != "" }
+
 // FuzzSprintfWritesWhatGoWrites makes a format and its arguments out of
 // program, and checks that what the translation writes for them is what Go
 // writes, and the only thing it can write.
@@ -298,6 +311,10 @@ func FuzzSprintfWritesWhatGoWrites(f *testing.F) {
 		}
 		f.Add(program, seeds.Uint64(), string(program[:seeds.IntN(4)]))
 	}
+	limit := 60 * time.Second
+	if isFuzzing() {
+		limit = formatTime
+	}
 	f.Fuzz(func(t *testing.T, program []byte, number uint64, text string) {
 		if len(text) > 3 {
 			text = text[:3]
@@ -310,7 +327,11 @@ func FuzzSprintfWritesWhatGoWrites(f *testing.F) {
 		}
 		require.NoError(t, err)
 		want := strings.ReplaceAll(c.printed(c.args[0]), "symex_test.", "p.")
-		got, only := written(t, tr, c.args[0])
+		got, only, err := written(time.Now().Add(limit), tr, c.args[0])
+		if errors.Is(err, solve.ErrOutOfTime) && isFuzzing() {
+			t.Skip("too slow to check")
+		}
+		require.NoError(t, err, "%q with %#v", c.format, c.args[0])
 		require.Equal(t, want, got, "%q with %#v", c.format, c.args[0])
 		require.True(t, only, "%q with %#v could also write something else", c.format, c.args[0])
 	})

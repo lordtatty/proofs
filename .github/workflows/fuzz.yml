@@ -25,6 +25,10 @@ jobs:
       - name: fuzz prove.Check against returning a bool
         run: go test ./internal/symex -run '^$' -fuzz '^FuzzChecksAgreeWithReturnedBools$' -fuzztime 5m
 
+      - name: show the input that failed
+        if: failure()
+        run: git ls-files --others internal/symex/testdata | xargs -r tail -n +1
+
   programs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -55,3 +59,7 @@ jobs:
 
       - name: fuzz formatted text against Go
         run: go test ./internal/symex -run '^$' -fuzz '^FuzzSprintfWritesWhatGoWrites$' -fuzztime 10m
+
+      - name: show the input that failed
+        if: failure()
+        run: git ls-files --others internal/symex/testdata | xargs -r tail -n +1
