@@ -35,9 +35,9 @@ are the checks against each.
 | **Every counterexample is checked twice.** The values the solver finds are put back into the formulas and worked out directly (`term.Eval`). Then the property is run with them in real Go, which must return false, or panic where the formulas say. If either disagrees, the test fails without reporting the counterexample. | A wrong circuit, or a wrong translation, reporting a bug that isn't there. |
 | **Proofs over small inputs are rechecked.** When every input is a bool or an 8- or 16-bit integer, with at most 16 bits in all, the proved property is also run in real Go on every input, within a time budget (see `prove.Recheck`). This project's CI rechecks every input, with no time budget. | A wrong translation, circuit or solver claiming a false property is proved, for small inputs. |
 | **The translation is tested against real Go.** Hand-written functions are compiled by Go and compared with their formulas, worked out by `term.Eval`, on pairs of 8-bit inputs. `term.Eval` itself is checked against Go's own operators on every pair of 8-bit values. Floats are checked against Go's rounding. | Mistakes in how Go's operators, conversions, slices, structs and other features are turned into formulas. |
-| **The translation is fuzzed against real Go.** Random functions over integers of every width, with arithmetic, shifts, conversions and branches, are translated and compared with Go. Their seeds run in every `go test`, and GitHub fuzzes for ten minutes each night. | Mistakes in integer code that nobody thought to write a test for. |
+| **The translation is fuzzed against real Go.** Random functions over integers of every width, with arithmetic, shifts, conversions and branches, are translated and compared with Go. So are random formats for `fmt.Sprintf`, with random flags, widths, verbs and arguments, where the formulas must allow exactly the text Go prints. Their seeds run in every `go test`, and GitHub fuzzes each for ten minutes each night. | Mistakes in integer code and formatted text that nobody thought to write a test for. |
 | **The solver is tested against brute force.** Small random problems are solved and the answers compared with trying every value. | Mistakes in the SAT solver and the circuits. |
-| **Planted bugs must be caught.** `go test -tags mutants ./internal/mutants` puts 17 known bugs into the translation, circuits, SAT solver, checker and recheck, one at a time, and fails if the tests miss any. CI runs it on every push. | Tests that have quietly stopped checking what they should. |
+| **Planted bugs must be caught.** `go test -tags mutants ./internal/mutants` puts 24 known bugs into the translation, formatted text, circuits, SAT solver, checker and recheck, one at a time, and fails if the tests miss any. CI runs it on every push. | Tests that have quietly stopped checking what they should. |
 | **The prover proves parts of itself.** Some of its own functions (literals, signed values, bit masks and division in the formulas, adding, subtracting, shifting and resizing constants of every width, the restart sequence of the SAT solver and the clauses it is given, and the checker, for small sets of unit clauses) are proved with `prove.ForAll`, each beside a broken twin that must fail. | Bugs in that code, checked a second way. |
 
 ## What is still trusted
@@ -64,8 +64,15 @@ These have tests but no independent check on every answer:
   `int` gets no recheck.
 - A recheck that runs out of time stops part way. The test still passes, and
   `go test -v` says how many inputs it covered.
-- The fuzzer generates only integer code with `if`. It doesn't yet make
-  loops, strings, slices, structs or floats.
+- The fuzzer generates only integer code with `if`, and formats. It doesn't
+  yet make loops, strings, slices, structs or floats.
+- The digits of a number printed with `%d` are unknowns that the formulas
+  tie to the number, rather than worked out from it. A mistake there could
+  rule some numbers out, and a proof would then say nothing about them. A
+  test proves, for every width, that reading the digits back never wraps
+  round, and from that each number has exactly one text. That last step is
+  argued by hand, not checked, except for 8-bit numbers, where a test proves
+  it outright.
 - Much of the prover can't yet prove itself. The SAT solver's search, and so
   everything that solves a formula, takes too long to prove, and the recheck
   is built on `reflect`.

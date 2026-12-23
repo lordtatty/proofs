@@ -1,7 +1,6 @@
 package bugs_test
 
 import (
-	"fmt"
 	"slices"
 	"sort"
 	"testing"
@@ -18,11 +17,6 @@ var gaps = map[string]struct {
 	why   string
 	prove func(testing.TB)
 }{
-	"formatted keys clash": {"type unsafe.Pointer", func(t testing.TB) {
-		prove.ForAll(t, func(a, b, c, d string) bool {
-			return a == c || fmt.Sprintf("%s-%s", a, b) != fmt.Sprintf("%s-%s", c, d)
-		}, prove.MaxLength(2))
-	}},
 	"sorted the wrong way round": {"type *any", func(t testing.TB) {
 		prove.ForAll(t, func(items []int8) bool {
 			sort.Slice(items, func(i, j int) bool { return items[i] > items[j] })

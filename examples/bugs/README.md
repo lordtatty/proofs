@@ -1,6 +1,6 @@
 # Classic Go bugs
 
-51 small bugs that Go programmers really make, each next to a fixed version.
+52 small bugs that Go programmers really make, each next to a fixed version.
 The tests hold both to the same rule. The proof for the bug must fail for the
 right reason, and the one for the fixed version must pass.
 
@@ -44,6 +44,7 @@ other rather than with yours. The first proof in a run also loads the source.
 | `TrimLeft` used for `TrimPrefix` | `text.go` | `WithoutTag` | 0.01 | 0.00 |
 | `case`s expected to fall through | `text.go` | `IsVowel` | 0.00 | 0.00 |
 | Two texts joined into a key can clash | `text.go` | `Key` | 0.01 | 0.00 |
+| Two texts formatted with a dash between can clash | `text.go` | `Label` | 0.98 | 1.40 |
 | The first word of blank text | `text.go` | `FirstWord` | 0.32 | 0.22 |
 | Text of only spaces is taken for text | `text.go` | `IsBlank` | 0.00 | 3.41 |
 | Broken characters are let through | `text.go` | `Clean` | 0.04 | 0.10 |
@@ -67,5 +68,5 @@ other rather than with yours. The first proof in a run also loads the source.
 | The text of a nil error | `inputs.go` | `Report` | 0.00 | 0.00 |
 | A size changes one too early | `inputs.go` | `Parcel` | 0.00 | 0.00 |
 
-`gaps_test.go` has 2 more bugs that `prove` can't see yet, and the reason it
-gives for each.
+`gaps_test.go` has 1 more bug that `prove` can't see yet, and the reason it
+gives.

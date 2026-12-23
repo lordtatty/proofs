@@ -1,6 +1,7 @@
 package bugs
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -39,6 +40,11 @@ func Key(user, item string) string { return user + item }
 type UserItem struct{ User, Item string }
 
 func KeyFixed(user, item string) UserItem { return UserItem{user, item} }
+
+// Label makes the same label for ("a-", "b") and ("a", "-b").
+func Label(user, item string) string { return fmt.Sprintf("%s-%s", user, item) }
+
+func LabelFixed(user, item string) string { return fmt.Sprintf("%d:%s-%s", len(user), user, item) }
 
 // IsVowel only knows about u, as Go's cases don't fall through.
 func IsVowel(letter byte) bool {

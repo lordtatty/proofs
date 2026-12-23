@@ -153,3 +153,14 @@ func KnownOf(inputs map[*term.Term][2]int64, terms ...*term.Term) []Known {
 	}
 	return known
 }
+
+// SpelledBy is spelledBy, for digits worth 1, 10, 100 and so on, enough for
+// any magnitude of its width.
+func SpelledBy(magnitude *term.Term, digits []*term.Term) *term.Term {
+	return spelledBy(magnitude, digits, ^uint64(0)>>(64-magnitude.Sort().Width()))
+}
+
+// FitsAfter is fitsAfter, for the largest number of read's width.
+func FitsAfter(read, d *term.Term) *term.Term {
+	return fitsAfter(read, d, ^uint64(0)>>(64-read.Sort().Width()))
+}

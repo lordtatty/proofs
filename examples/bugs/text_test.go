@@ -75,6 +75,23 @@ func TestDifferentPairsHaveDifferentKeys(t *testing.T) {
 		})
 }
 
+func TestFormattedLabelsAreDifferent(t *testing.T) {
+	rule := func(f func(string, string) string, user, item, user2, item2 string) bool {
+		return (f(user, item) == f(user2, item2)) == (user == user2 && item == item2)
+	}
+	proves(t, "counterexample: ",
+		func(t testing.TB) {
+			prove.ForAll(t, func(user, item, user2, item2 string) bool {
+				return rule(bugs.Label, user, item, user2, item2)
+			}, prove.MaxLength(2))
+		},
+		func(t testing.TB) {
+			prove.ForAll(t, func(user, item, user2, item2 string) bool {
+				return rule(bugs.LabelFixed, user, item, user2, item2)
+			}, prove.MaxLength(2))
+		})
+}
+
 func TestFirstWordHasNoSpaces(t *testing.T) {
 	rule := func(f func(string) string, text string) bool { return !slices.Contains([]byte(f(text)), ' ') }
 	proves(t, `panics with text = "": index out of range`,

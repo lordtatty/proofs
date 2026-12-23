@@ -145,11 +145,22 @@ It never passes without a proof.
   lists), `strings` (including `strings.Builder`), `strconv`'s functions for
   integers, `unicode` and `unicode/utf8` mostly are. So are the simpler
   functions in `math`, such as `Abs`, `Floor`, `Round`, `Sqrt`, `Max` and
-  `IsNaN`. `fmt.Sprintf`, `sort.Slice`, `math.Exp`, `math.Log` and
-  `math.Hypot` aren't yet, except `panic(fmt.Sprintf(...))` where nothing
-  recovers the panic. Changing the case of text that isn't plain ASCII is
-  slow, so keep `MaxLength` at 1 or 2 there. Leaving your module adds about a
-  second to a package's tests.
+  `IsNaN`. `sort.Slice`, `math.Exp`, `math.Log` and `math.Hypot` aren't
+  yet. Changing the case of text that isn't plain ASCII is slow, so keep
+  `MaxLength` at 1 or 2 there. Leaving your module adds about a second to a
+  package's tests.
+- **`fmt.Sprintf`, `fmt.Sprint` and `fmt.Sprintln`** work when the format
+  is a constant and the arguments are bools, integers and strings, or nil.
+  The verbs `%v`, `%d`, `%s`, `%t`, `%x`, `%X` and `%T` work, with a width and
+  the `-`, `+`, ` ` and `0` flags, and so do Go's own messages for mistakes,
+  such as `%!d(string=hi)`. Floats, structs, pointers, `%q`, `%c`, a
+  precision such as `%.2d`, `#`, `*` and `[1]` don't yet, nor does any value
+  with a `String`, `Error` or `Format` method that fmt would call. A message
+  made with any of these still works in `panic(fmt.Sprintf(...))` when
+  nothing recovers the panic. Comparing what two `int8` or `int16` numbers
+  print takes a few seconds, but for an `int32` or `int` it gives up after
+  60 s. Comparing one with a constant, as in `fmt.Sprintf("%d", x) == "42"`,
+  is quick at every width.
 - **Can be slow:** rules that mix several multiplications or divisions, long
   slices, and some recursion. With floats, two multiplications of unknown
   numbers can be too many. Making them from small integers helps, as in

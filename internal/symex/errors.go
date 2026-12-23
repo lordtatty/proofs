@@ -6,7 +6,6 @@ import (
 	"go/token"
 	"go/types"
 	"strings"
-	"unicode/utf8"
 
 	"golang.org/x/tools/go/ssa"
 
@@ -109,32 +108,22 @@ func (ex *exec) interfacesIn(n *node, s *sliceVal, pos token.Pos) []*interfaceVa
 
 // wrappedArgs returns the indexes of the arguments that a format for
 // fmt.Errorf uses %w for. It returns false for a format that picks its
-// arguments out of order, or takes a width from one.
+// arguments out of order, or takes a width or precision from one.
 func wrappedArgs(format string) (indexes []int, ok bool) {
 	arg := 0
-	for {
-		_, rest, found := strings.Cut(format, "%")
-		if !found {
-			return indexes, true
-		}
-		rest = strings.TrimLeft(rest, "+-# 0123456789.")
-		if rest == "" {
-			return indexes, true
-		}
-		switch verb, size := utf8.DecodeRuneInString(rest); verb {
+	for _, part := range formatParts(format) {
+		switch part.verb {
 		case '*', '[':
 			return nil, false
-		case '%':
-			format = rest[size:]
-			continue
+		case 0, '%':
 		case 'w':
 			indexes = append(indexes, arg)
-			fallthrough
+			arg++
 		default:
 			arg++
-			format = rest[size:]
 		}
 	}
+	return indexes, true
 }
 
 // textOf returns the text of the modelledError or inputError that p points at.

@@ -38,7 +38,7 @@ func TestPanicWithAWorkedOutMessageIsReportedWithTheInputThatCausesIt(t *testing
 	}
 }
 
-func TestPanicMessageThatIsRecoveredAndReadIsNotSkipped(t *testing.T) {
+func TestPanicMessageThatIsRecoveredAndReadIsWorkedOut(t *testing.T) {
 	r := newRecorder(t)
 	prove.ForAll(r, func(x int8) (ok bool) {
 		defer func() {
@@ -51,9 +51,7 @@ func TestPanicMessageThatIsRecoveredAndReadIsNotSkipped(t *testing.T) {
 		return true
 	})
 	assert.Empty(t, r.logs)
-	if assert.Len(t, r.errors, 1) {
-		assert.Regexp(t, `^cannot prove: .*fmt/print\.go:\d+:\d+: unsupported: type unsafe\.Pointer$`, r.errors[0])
-	}
+	assert.Equal(t, []string{"counterexample: x = 3"}, r.errors)
 }
 
 // counted adds one to *n each time it is printed.
@@ -77,6 +75,6 @@ func TestMessageWorkedOutBeforeTheCodeIsSureToPanicIsNotSkipped(t *testing.T) {
 	})
 	assert.Empty(t, r.logs)
 	if assert.Len(t, r.errors, 1) {
-		assert.Regexp(t, `^cannot prove: .*fmt/print\.go:\d+:\d+: unsupported: type unsafe\.Pointer$`, r.errors[0])
+		assert.Regexp(t, `^cannot prove: message_test\.go:\d+:\d+: unsupported: fmt\.Sprintf of prove_test\.counted, which has a String method$`, r.errors[0])
 	}
 }
