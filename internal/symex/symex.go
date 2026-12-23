@@ -67,6 +67,8 @@ type Options struct {
 	// MayFuse says that Go may work out x*y + z for floats as if with one
 	// rounding, which depends on the processor.
 	MayFuse bool
+	// Arrivals asks for Translation.Arrivals.
+	Arrivals bool
 }
 
 // Translation is a function turned into a formula.
@@ -107,6 +109,9 @@ type Translation struct {
 	// such as an append finding spare capacity. The formulas cover every
 	// way, so what they say may not be what running the code does.
 	Guesses []Site
+
+	// Arrivals says when each piece of code is reached, if Options.Arrivals is set.
+	Arrivals []*Arrival
 }
 
 // Input describes an unknown value given to the function, by the variables
@@ -235,10 +240,14 @@ func newTranslator(opts Options) *translator {
 	if opts.MaxLength <= 0 {
 		opts.MaxLength = DefaultMaxLength
 	}
-	return &translator{
+	t := &translator{
 		opts: opts, shared: map[*ssa.Global]*object{}, spans: newSpans(), products: map[*term.Term]bool{}, tables: map[place]*table{},
 		readings: map[ast.Node]readings{}, earlyReads: map[*ssa.Call][]earlyRead{},
 	}
+	if opts.Arrivals {
+		t.arrivals = newArrivals()
+	}
+	return t
 }
 
 // inputs returns what makes the unknown values fn is called with.
@@ -275,6 +284,7 @@ func (t *translator) translation(params []Input, in *inputs, out outcome, result
 		LongInputs:  in.long,
 		MaxLength:   max(opts.MaxLength, 0),
 		Guesses:     out.guesses,
+		Arrivals:    t.arrivals.all(),
 	}
 }
 
@@ -293,6 +303,7 @@ type translator struct {
 	rows     []Row                   // the same, in the order they were found
 	products map[*term.Term]bool     // which floats may be a product, see mayBeProduct
 	readings map[ast.Node]readings   // see readingsAround
+	arrivals *arrivals               // nil unless Options.Arrivals is set
 	guessing string                  // what calls code that Go may never run, which mustn't narrow the inputs or check anything; see applied
 
 	earlyReads map[*ssa.Call][]earlyRead // those worked out so far
@@ -448,6 +459,7 @@ func (ex *exec) run(n *node, entryEnv env, entryMem memory) {
 		return
 	}
 
+	ex.t.arrivals.at(ex, n)
 	for _, instr := range n.block.Instrs {
 		if _, ok := instr.(*ssa.Phi); ok {
 			continue // handled by merge
@@ -458,6 +470,7 @@ func (ex *exec) run(n *node, entryEnv env, entryMem memory) {
 			return
 		}
 	}
+	ex.t.arrivals.leaving(ex, n)
 }
 
 // takes is when control takes e. It is never if only inputs that are too long
@@ -1054,7 +1067,7 @@ func (ex *exec) result(n *node, in ssa.CallInstruction, c closure, args []value)
 	if stoppable == nil && isWrapper(ex.fn) {
 		stoppable = ex.stoppable
 	}
-	sub := ex.t.call(c, args, n.mem, stoppable)
+	sub := ex.t.arrivals.during(ex, n, func() outcome { return ex.t.call(c, args, n.mem, stoppable) })
 	ex.t.callers = ex.t.callers[:len(ex.t.callers)-1]
 	n.mem = sub.mem
 	ex.include(n, sub)

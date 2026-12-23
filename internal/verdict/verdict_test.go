@@ -2,11 +2,13 @@ package verdict_test
 
 import (
 	"go/token"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/lordtatty/proofs/internal/symex"
 	"github.com/lordtatty/proofs/internal/term"
@@ -307,6 +309,61 @@ func TestRunningAProofOnEveryInputStopsAtTheDeadline(t *testing.T) {
 	assert.Equal(t, verdict.Verdict{Outcome: verdict.Proved}, got)
 	assert.Equal(t, 10, calls)
 	assert.Equal(t, []uint64{10, 256}, []uint64{tried, of})
+}
+
+// arrival is when the code gets to a place in this package, other than its tests.
+func arrival(t *testing.T, file string, when *term.Term) *symex.Arrival {
+	t.Helper()
+	path, err := filepath.Abs(file)
+	require.NoError(t, err)
+	return &symex.Arrival{File: path, When: when}
+}
+
+// shownToCoverage runs a proved prop for the sake of coverage.
+func shownToCoverage(t *testing.T, prop any, tr *symex.Translation, deadline time.Time) (v verdict.Verdict, finished bool) {
+	t.Helper()
+	v, finished, err := verdict.ShownToCoverage(reflect.ValueOf(prop), tr, deadline, verdict.Verdict{Outcome: verdict.Proved})
+	require.NoError(t, err)
+	return v, finished
+}
+
+func TestProofIsRunWhereverItGetsForCoverage(t *testing.T) {
+	// given code that gets to different places for 7, 8 and 9, of which a Given
+	// rules out 9, and to a test for 10
+	tr := translated(term.True())
+	tr.Assumptions = term.Not(is(9))
+	tr.Arrivals = []*symex.Arrival{
+		arrival(t, "a.go", is(7)), arrival(t, "b.go", is(8)), arrival(t, "a.go", is(9)), arrival(t, "a_test.go", is(10)),
+	}
+	var ran []int
+
+	got, finished := shownToCoverage(t, func(x int) bool { ran = append(ran, x); return true }, tr, time.Time{})
+
+	assert.Equal(t, verdict.Verdict{Outcome: verdict.Proved}, got)
+	assert.True(t, finished)
+	assert.ElementsMatch(t, []int{7, 8}, ran)
+}
+
+func TestProofThatARunForCoverageContradictsIsAnInternalError(t *testing.T) {
+	// given formulas that wrongly say the property is true for every int
+	tr := translated(term.True())
+	tr.Arrivals = []*symex.Arrival{arrival(t, "a.go", is(7))}
+
+	wrong, _ := shownToCoverage(t, func(x int) bool { return x != 7 }, tr, time.Time{})
+	panics, _ := shownToCoverage(t, func(int) bool { panic("boom") }, tr, time.Time{})
+
+	assert.Equal(t, verdict.Verdict{Outcome: verdict.InternalError, Inputs: "x = 7", Reason: "returns false"}, wrong)
+	assert.Equal(t, verdict.Verdict{Outcome: verdict.InternalError, Inputs: "x = 7", Reason: "panics: boom"}, panics)
+}
+
+func TestRunsForCoverageStopAtTheDeadline(t *testing.T) {
+	tr := translated(term.True())
+	tr.Arrivals = []*symex.Arrival{arrival(t, "a.go", is(7))}
+
+	got, finished := shownToCoverage(t, func(int) bool { return true }, tr, time.Now().Add(-time.Second))
+
+	assert.Equal(t, verdict.Verdict{Outcome: verdict.Proved}, got)
+	assert.False(t, finished)
 }
 
 func TestVerdictReadsAsAMessage(t *testing.T) {

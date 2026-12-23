@@ -39,11 +39,12 @@ are the checks against each.
 | **Every "no input breaks it" answer is checked.** The SAT solver writes down each step of its reasoning, and a separate, much smaller checker (`internal/refute`) confirms each step follows from the clauses. | A bug in the SAT solver claiming there is no answer when there is one. |
 | **Every counterexample is checked twice.** The values the solver finds are put back into the formulas and worked out directly (`term.Eval`). Then the property is run with them in real Go, which must return false, or panic where the formulas say. If either disagrees, the test fails without reporting the counterexample. | A wrong circuit, or a wrong translation, reporting a bug that isn't there. |
 | **Proofs over small inputs are rechecked.** When every input is a bool or an 8- or 16-bit integer, with at most 16 bits in all, the proved property is also run in real Go on every input, within a time budget (see `prove.Recheck`). This project's CI rechecks every input, with no time budget. | A wrong translation, circuit or solver claiming a false property is proved, for small inputs. |
+| **Proofs are run while measuring coverage.** Under `go test -cover`, each proved property is also run in real Go on a few inputs, of any type, that between them reach all the code the proof does. If one fails a check, returns false or panics, the test fails. | A wrong translation, for those few inputs only. |
 | **The translation is tested against real Go.** Hand-written functions are compiled by Go and compared with their formulas, worked out by `term.Eval`, on pairs of 8-bit inputs. `term.Eval` itself is checked against Go's own operators on every pair of 8-bit values. Floats are checked against Go's rounding. | Mistakes in how Go's operators, conversions, slices, structs and other features are turned into formulas. |
 | **The translation is fuzzed against real Go.** Random functions over integers of every width, with arithmetic, shifts, conversions and branches, are translated and compared with Go. So are random formats for `fmt.Sprintf`, with random flags, widths, verbs and arguments, where the formulas must allow exactly the text Go prints. Properties that use `prove.Check` are compared with the same ones returning a bool. Their seeds run in every `go test`, and GitHub fuzzes each for five or ten minutes each night. | Mistakes in integer code and formatted text that nobody thought to write a test for. |
 | **The solver is tested against brute force.** Small random problems are solved and the answers compared with trying every value. | Mistakes in the SAT solver and the circuits. |
 | **The function proved is the one being run.** The source found for a proof must be where the running program says the property's code is. If not, the test fails with "cannot prove". | A proof of some other property, when the call isn't written plainly, as with `defer prove.ForAll(...)`. |
-| **Planted bugs must be caught.** `go test -tags mutants ./internal/mutants` puts 43 known bugs into the translation, formatted text, sorting, `prove.Check`, circuits, SAT solver, checker and recheck, one at a time, and fails if the tests miss any. CI runs it on every push. | Tests that have quietly stopped checking what they should. |
+| **Planted bugs must be caught.** `go test -tags mutants ./internal/mutants` puts 46 known bugs into the translation, formatted text, sorting, `prove.Check`, circuits, SAT solver, checker, recheck and coverage, one at a time, and fails if the tests miss any. CI runs it on every push. | Tests that have quietly stopped checking what they should. |
 | **The prover proves parts of itself.** Some of its own functions (literals, signed values, bit masks and division in the formulas, adding, subtracting, shifting and resizing constants of every width, the restart sequence of the SAT solver and the clauses it is given, and the checker, for small sets of unit clauses) are proved with `prove.ForAll`, each beside a broken twin that must fail. | Bugs in that code, checked a second way. |
 
 ## What is still trusted
@@ -67,7 +68,7 @@ These have tests but no independent check on every answer:
 ## Known gaps
 
 - Only inputs with at most 16 bits in all are rechecked. A property over an
-  `int` gets no recheck.
+  `int` gets no recheck, only the few runs of `go test -cover`.
 - A recheck that runs out of time stops part way. The test still passes, and
   `go test -v` says how many inputs it covered.
 - The fuzzer generates only integer code with `if`, and formats. It doesn't

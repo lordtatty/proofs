@@ -99,6 +99,10 @@ import (
 //     yet, a loop that may run more times than ForAll unrolls it (see
 //     MaxIterations), a slice, string or map that may be too
 //     long (see MaxLength), or a proof that takes too long (see Timeout).
+//
+// Under go test -cover, once a property is proved, ForAll also runs it on a few
+// inputs that between them reach all the code the proof does, so that Go counts
+// it as covered.
 func ForAll(t testing.TB, prop any, opts ...Option) {
 	t.Helper()
 
@@ -168,10 +172,13 @@ func verdictUsing(prop reflect.Value, cfg config, finder *locate.Finder, find fu
 		return verdict.Verdict{}, err
 	}
 	v, err := verdict.Of(prop, tr, limits.Deadline)
-	if err != nil || v.Outcome != verdict.Proved || cfg.skipRecheck {
-		return v, err
+	if err == nil && v.Outcome == verdict.Proved && !cfg.skipRecheck {
+		v = rechecked(prop, tr, cfg.recheckDeadline(time.Since(start), limits.Deadline), v)
 	}
-	return rechecked(prop, tr, cfg.recheckDeadline(time.Since(start), limits.Deadline), v), nil
+	if err == nil && v.Outcome == verdict.Proved && isMeasuringCoverage() {
+		return shownToCoverage(prop, tr, limits.Deadline, v)
+	}
+	return v, err
 }
 
 // recheckDeadline returns when a recheck that starts now must stop, after a
@@ -197,6 +204,23 @@ func rechecked(prop reflect.Value, tr *symex.Translation, deadline time.Time, pr
 	return v
 }
 
+func isMeasuringCoverage() bool { return testing.CoverMode() != "" }
+
+// shownToCoverage is proved, the verdict on prop translated as tr, after running
+// prop on inputs that reach all the code that the proof does, if there is time
+// before deadline.
+func shownToCoverage(prop reflect.Value, tr *symex.Translation, deadline time.Time, proved verdict.Verdict) (verdict.Verdict, error) {
+	v, finished, err := verdict.ShownToCoverage(prop, tr, deadline, proved)
+	if err == nil && !finished {
+		note := "coverage may leave out some code it reaches, as time ran out; allow more with prove.Timeout"
+		if v.Remedy != "" {
+			note = v.Remedy + "; " + note
+		}
+		v.Remedy = note
+	}
+	return v, err
+}
+
 func configured(opts []Option) config {
 	cfg := config{}
 	for _, o := range opts {
@@ -216,7 +240,7 @@ func configured(opts []Option) config {
 
 // limits returns the limits on a proof that starts now.
 func (c config) limits() symex.Options {
-	return symex.Options{MaxIterations: c.maxIterations, MaxLength: c.maxLength, Deadline: time.Now().Add(c.timeout), MayFuse: mayFuse}
+	return symex.Options{MaxIterations: c.maxIterations, MaxLength: c.maxLength, Deadline: time.Now().Add(c.timeout), MayFuse: mayFuse, Arrivals: isMeasuringCoverage()}
 }
 
 // shortPath returns path relative to dir if that is shorter, as the go

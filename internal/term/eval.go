@@ -19,6 +19,16 @@ func Eval(t *Term, env Env) uint64 {
 	return eval(t, env, map[*Term]uint64{})
 }
 
+// EvalAll is Eval for several terms at once, which is faster when they share parts.
+func EvalAll(ts []*Term, env Env) []uint64 {
+	memo := map[*Term]uint64{}
+	values := make([]uint64, len(ts))
+	for i, t := range ts {
+		values[i] = eval(t, env, memo)
+	}
+	return values
+}
+
 func eval(t *Term, env Env, memo map[*Term]uint64) uint64 {
 	if v, ok := memo[t]; ok {
 		return v

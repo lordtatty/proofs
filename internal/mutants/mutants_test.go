@@ -179,6 +179,17 @@ var mutants = []mutant{
 	{"Given skips inputs outside a recheck too", "prove/prove.go",
 		"if !cond && verdict.Rechecking() {",
 		"if !cond {", "./internal/verdict"},
+
+	// Running proofs for coverage.
+	{"a run for coverage that returns false passes", "internal/verdict/coverage.go",
+		"case !returned:",
+		"case !returned && prop.IsNil():", "./internal/verdict"},
+	{"coverage forgets when a function is called", "internal/symex/arrive.go",
+		"a.called = term.And(before, ex.survives(n))",
+		"a.called = before", "-run=^TestCoverage ./prove"},
+	{"coverage leaves out branches with no block", "internal/symex/arrive.go",
+		"a.add(ex, way{n.block, ifTrue}, term.And(reached, cond))",
+		"_ = cond", "-run=^TestCoverage ./prove"},
 }
 
 func TestEveryPlantedBugIsCaught(t *testing.T) {
@@ -219,7 +230,9 @@ func planted(t *testing.T, root string, m mutant) string {
 
 // goFails reports whether go cmd fails with the overlay and args.
 func goFails(root, cmd, overlay string, args ...string) bool {
-	c := exec.Command("go", append([]string{cmd, "-overlay", overlay}, args...)...)
+	c := exec.Command("go", append([]string{cmd}, args...)...)
+	// In the environment, it also reaches any go command that a test runs.
+	c.Env = append(os.Environ(), "GOFLAGS="+strings.TrimSpace(os.Getenv("GOFLAGS")+" -overlay="+overlay))
 	c.Dir = root
 	return c.Run() != nil
 }

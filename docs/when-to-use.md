@@ -127,6 +127,25 @@ To recheck every input however long it takes, as in CI, run
 `PROOFS_RECHECK=all go test ./...`. To turn it off for one proof, use
 `prove.Recheck(false)`.
 
+## Coverage
+
+`go test -cover` counts the code your proofs reach, along with the code your
+other tests run. There is nothing to turn on, and `-coverprofile` and
+`go tool cover -html` work as usual. To see what the proofs alone reach, pick
+them by name with `-run`.
+
+A proof doesn't run your code, so once it passes, `prove` asks the solver for a
+few inputs that between them reach everything the proof does, and runs the
+property on those. A line that stays red is one that:
+
+- no proof or other test calls;
+- only inputs that `prove.Given` leaves out can get to;
+- or no input gets to, such as a panic that the proof shows can't happen.
+
+As with any test, reaching a line doesn't mean the property says anything about
+it. If the proof's time runs out first, `go test -v` says that some lines it
+reaches may be missing.
+
 ## What it can't do yet
 
 If code isn't supported, the test fails with `cannot prove` and the reason.
