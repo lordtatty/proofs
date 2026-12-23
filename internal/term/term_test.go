@@ -105,6 +105,19 @@ func TestEvalMatchesGo(t *testing.T) {
 	}
 }
 
+// 8-bit shifts can't tell a count of 64 or more from its low bits.
+func TestEvalShiftsBy64BitCounts(t *testing.T) {
+	x, n := term.Var("x", term.BV(64)), term.Var("n", term.BV(64))
+	const v = 0x8000_0000_0000_0f01
+	for _, by := range []uint64{0, 1, 31, 32, 33, 63, 64, 65, 128, 1 << 32, 1 << 63, math.MaxUint64} {
+		env := term.Env{"x": v, "n": by}
+		signed := term.Signed(v, 64)
+		assert.Equal(t, uint64(v)<<by, term.Eval(term.Shl(x, n), env), by)
+		assert.Equal(t, uint64(v)>>by, term.Eval(term.Lshr(x, n), env), by)
+		assert.Equal(t, uint64(signed>>by), term.Eval(term.Ashr(x, n), env), by)
+	}
+}
+
 func TestEvalBooleans(t *testing.T) {
 	p := term.Var("p", term.Bool)
 	q := term.Var("q", term.Bool)

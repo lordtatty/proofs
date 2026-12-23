@@ -46,7 +46,8 @@ are the checks against each.
 | **Random programs are compared with compiled Go.** Programs that share memory through slices, `append`, maps, pointers, structs, arrays and closures, in loops, branches and `defer`, are compiled by Go with and without optimisation and run. The formulas must allow what each did. Every `go test` tries 150 programs, and GitHub tries 20,000 new ones each night. | Mistakes in how memory, loops, panics and the order of a statement are turned into formulas. |
 | **The solver is tested against brute force.** Small random problems are solved and the answers compared with trying every value. Each logic gate is tried on every choice of inputs. | Mistakes in the SAT solver and the circuits. |
 | **The function proved is the one being run.** The source found for a proof must be where the running program says the property's code is. If not, the test fails with "cannot prove". | A proof of some other property, when the call isn't written plainly, as with `defer prove.ForAll(...)`. |
-| **Planted bugs must be caught.** `go test -tags mutants ./internal/mutants` puts 53 known bugs into the translation, formatted text, sorting, `prove.Check`, circuits, SAT solver, checker, recheck and coverage, one at a time, and fails if the tests miss any. CI runs it on every push. | Tests that have quietly stopped checking what they should. |
+| **The source read is what the test was built from.** The version of Go, the versions of modules and the build tags must be the same, and no file may have changed since. Flags that swap source or change what code means, such as `-overlay` and `-gcflags=-lang=go1.21`, fail with "cannot prove". | A proof about other code than the test runs. |
+| **Planted bugs must be caught.** `go test -tags mutants ./internal/mutants` puts 57 known bugs into the translation, formatted text, sorting, `prove.Check`, circuits, SAT solver, checker, recheck, coverage and the check of how the test was built, one at a time, and fails if the tests miss any. CI runs it on every push. | Tests that have quietly stopped checking what they should. |
 | **The prover proves parts of itself.** Some of its own functions (literals, signed values, bit masks and division in the formulas, adding, subtracting, shifting and resizing constants of every width, what `term.Eval` gives for 64-bit sums, shifts and comparisons, simplifying conditions, the span of numbers that sums, conversions and comparisons can be in, the restart sequence of the SAT solver, its queue of variables and the clauses it is given, and the checker, for small sets of unit clauses) are proved with `prove.ForAll`, each beside a broken twin that must fail. | Bugs in that code, checked a second way. |
 
 ## What is still trusted
@@ -70,6 +71,12 @@ These have tests but no independent check on every answer:
 
 ## Known gaps
 
+- On Windows, the flags given to `go test` can't be seen, so `-overlay`,
+  `-toolexec`, `-modfile`, and the first of several `-gcflags` or `-ldflags`,
+  go unnoticed there. In `GOFLAGS` they are noticed. The same goes anywhere
+  for a test built with `go test -c` and run by itself.
+- A file saved while `go test` is compiling may be proved as it is after the
+  save, though the test was built from what it was before.
 - Only inputs with at most 16 bits in all are rechecked. A property over an
   `int` gets no recheck, only the few runs of `go test -cover`.
 - A recheck that runs out of time stops part way. The test still passes, and

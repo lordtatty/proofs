@@ -831,7 +831,17 @@ func (ex *exec) panicValue(n *node, in *ssa.Panic) *interfaceVal {
 		return nil
 	}
 	v := ex.value(n, in.X).(*interfaceVal)
+	if !v.isNil.IsFalse() && !nilPanicHoldsError() {
+		unsupported(ex.fn, in.Pos(), "a panic that may hold nil, with the setting panicnil=1")
+	}
 	return iteInterface(v.isNil, holding(runtimeError, nil), v)
+}
+
+// nilPanicHoldsError reports whether recover gives an error after panic(nil),
+// as it does unless GODEBUG or a go:debug line asks for what older Go did.
+func nilPanicHoldsError() (holds bool) {
+	defer func() { holds = recover() != nil }()
+	panic(nil)
 }
 
 // arrivesAt is when the code gets as far as the current instruction in n

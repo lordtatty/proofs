@@ -5,19 +5,20 @@
 //
 //	go test -tags mutants ./internal/mutants
 //
-// Each bug is planted with go test -overlay, so the files themselves never
-// change.
+// Each bug is planted in a copy of the module, as the prover won't trust a
+// test built with go test -overlay.
 package mutants_test
 
 import (
-	"encoding/json"
 	"flag"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -26,7 +27,7 @@ type mutant struct {
 	name     string
 	file     string // from the module root
 	from, to string
-	tests    string // go test arguments for the tests to try first, before the whole suite
+	tests    string // go test arguments for the tests that catch it
 }
 
 var mutants = []mutant{
@@ -163,7 +164,7 @@ var mutants = []mutant{
 	{"a proof is taken for an earlier one", "internal/locate/locate.go",
 		"if isFile(start.Filename, at.File) && start.Line <= at.Line && at.Line <= end.Line {",
 		"if isFile(start.Filename, at.File) || at.Line <= end.Line {", "-run=ProofIsNot|IsNotTaken ./prove"},
-	{"a test built with -race is proved without it", "internal/locate/locate.go",
+	{"a test built with -race is proved without it", "internal/locate/build.go",
 		`case "-race", "-msan", "-asan":`,
 		`case "-msan", "-asan":`, "-run=^TestLoadsTheFilesTheTestWasBuiltWith$ ./internal/locate"},
 
@@ -218,6 +219,16 @@ var mutants = []mutant{
 	{"coverage leaves out branches with no block", "internal/symex/arrive.go",
 		"a.add(ex, way{n.block, ifTrue}, term.And(reached, cond))",
 		"_ = cond", "-run=^TestCoverage ./prove"},
+
+	// Whether the test is built from the source that the proof reads.
+	{"-overlay is allowed", "internal/locate/build.go",
+		`[]string{"overlay", "modfile", "toolexec"}`, `[]string{"modfile", "toolexec"}`, "-run=^TestSettingsThatChangeWhatTheTestIsBuiltFrom$ ./internal/locate"},
+	{"source may change after the test is built", "internal/locate/build.go",
+		"if file.ModTime().After(b.at) {", "if file.ModTime().Before(time.Time{}) {", "-run=^TestSourceThatTheTestIsNotBuiltFrom$ ./internal/locate"},
+	{"only the last -gcflags counts", "internal/locate/build.go",
+		`all := flagValues(args, "gcflags")`, "var all []string", "-run=^TestSettingsThatChangeWhatTheTestIsBuiltFrom$ ./internal/locate"},
+	{"panic(nil) always holds an error", "internal/symex/symex.go",
+		"!v.isNil.IsFalse() && !nilPanicHoldsError()", "false && !nilPanicHoldsError()", "-run=^TestPanicWithNil ./internal/symex"},
 }
 
 // part and parts split the bugs between runs that can go at the same time:
@@ -229,51 +240,63 @@ var (
 
 func TestEveryPlantedBugIsCaught(t *testing.T) {
 	t.Parallel()
-	require.Less(t, *part, *parts, "-mutants.part must be less than -mutants.parts")
+	require.True(t, 0 <= *part && *part < *parts, "-mutants.part must be from 0 to one less than -mutants.parts")
 	root := moduleRoot(t)
+	// Copies are used again, as Go then only compiles what a bug changes.
+	copies := make(chan string, runtime.GOMAXPROCS(0))
+	for range cap(copies) {
+		copies <- copyOf(t, root)
+	}
 	for i, m := range mutants {
 		if i%*parts != *part {
 			continue
 		}
 		t.Run(m.name, func(t *testing.T) {
 			t.Parallel()
-			overlay := planted(t, root, m)
-			require.False(t, goFails(root, "test", overlay, "-run=^$", "./..."), "the planted bug doesn't build")
+			dir := <-copies
+			t.Cleanup(func() { copies <- dir }) // after plant's, which takes the bug out
+			plant(t, dir, m)
 
-			if goFails(root, "test", overlay, append([]string{"-count=1"}, strings.Fields(m.tests)...)...) {
-				return
-			}
-			require.True(t, goFails(root, "test", overlay, "-count=1", "./..."), "no test catches it")
+			args := append([]string{"test", "-count=1", "-failfast", "-vet=off"}, strings.Fields(m.tests)...)
+			cmd := exec.Command("go", args...)
+			cmd.Dir = dir
+			out, err := cmd.CombinedOutput()
+			require.Error(t, err, "no test catches it")
+			require.NotRegexp(t, `\[(build|setup) failed\]`, string(out))
 		})
 	}
 }
 
-// planted writes the file with m's bug in it, and returns the overlay that
-// puts it in place of the real one.
-func planted(t *testing.T, root string, m mutant) string {
+// copyOf returns a copy of the module at root.
+func copyOf(t *testing.T, root string) string {
 	t.Helper()
-	path := filepath.Join(root, m.file)
+	dir := t.TempDir()
+	entries, err := os.ReadDir(root)
+	require.NoError(t, err)
+	for _, e := range entries {
+		from, to := filepath.Join(root, e.Name()), filepath.Join(dir, e.Name())
+		switch {
+		case e.Name() == ".git":
+		case e.IsDir():
+			require.NoError(t, os.CopyFS(to, os.DirFS(from)))
+		default:
+			src, err := os.ReadFile(from)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(to, src, 0o600))
+		}
+	}
+	return dir
+}
+
+// plant puts m's bug in the copy of the module in dir until the test ends.
+func plant(t *testing.T, dir string, m mutant) {
+	t.Helper()
+	path := filepath.Join(dir, m.file)
 	src, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, 1, strings.Count(string(src), m.from), "the code the bug replaces is no longer there once")
-
-	dir := t.TempDir()
-	bugged := filepath.Join(dir, filepath.Base(m.file))
-	require.NoError(t, os.WriteFile(bugged, []byte(strings.Replace(string(src), m.from, m.to, 1)), 0o600))
-	overlay, err := json.Marshal(map[string]map[string]string{"Replace": {path: bugged}})
-	require.NoError(t, err)
-	file := filepath.Join(dir, "overlay.json")
-	require.NoError(t, os.WriteFile(file, overlay, 0o600))
-	return file
-}
-
-// goFails reports whether go cmd fails with the overlay and args.
-func goFails(root, cmd, overlay string, args ...string) bool {
-	c := exec.Command("go", append([]string{cmd}, args...)...)
-	// In the environment, it also reaches any go command that a test runs.
-	c.Env = append(os.Environ(), "GOFLAGS="+strings.TrimSpace(os.Getenv("GOFLAGS")+" -overlay="+overlay))
-	c.Dir = root
-	return c.Run() != nil
+	require.NoError(t, os.WriteFile(path, []byte(strings.Replace(string(src), m.from, m.to, 1)), 0o600))
+	t.Cleanup(func() { assert.NoError(t, os.WriteFile(path, src, 0o600)) })
 }
 
 func moduleRoot(t *testing.T) string {

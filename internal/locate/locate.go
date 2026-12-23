@@ -17,7 +17,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
-	"runtime/debug"
 	"sync"
 
 	"golang.org/x/tools/go/packages"
@@ -219,15 +218,30 @@ func load(dir string, allSource bool) *program {
 	if !filepath.IsAbs(dir) {
 		return &program{err: errors.New("locate: the test doesn't say where its source is, as when built with -trimpath")}
 	}
+	test, err := runningTest()
+	if err != nil {
+		return &program{err: err}
+	}
+	env, err := goEnvIn(dir, test.environ())
+	if err != nil {
+		return &program{err: err}
+	}
+	if err := test.settingsDiffer(env); err != nil {
+		return &program{err: err}
+	}
 	cfg := &packages.Config{
-		Mode:       packages.NeedName | packages.NeedImports | packages.NeedDeps | packages.NeedModule,
+		Mode:       packages.NeedName | packages.NeedFiles | packages.NeedImports | packages.NeedDeps | packages.NeedModule,
 		Dir:        dir,
+		Env:        test.environ(),
 		Tests:      true,
-		BuildFlags: buildFlags(),
+		BuildFlags: test.flags(),
 	}
 	listed, err := packages.Load(cfg, ".")
 	if err != nil {
 		return &program{err: fmt.Errorf("locate: loading %s: %w", dir, err)}
+	}
+	if err := test.sourceDiffers(listed); err != nil {
+		return &program{err: err}
 	}
 	isInDir := map[string]bool{} // by package ID
 	for _, pkg := range listed {
@@ -305,30 +319,4 @@ func built(pkgs []*packages.Package, isWanted, isInDir map[string]bool) *program
 		}
 	}
 	return p
-}
-
-// buildFlags returns the flags the running test binary was built with that
-// change which files are in it, such as -tags demo, so the source is loaded with
-// the same ones.
-func buildFlags() []string {
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		return nil
-	}
-	return fileFlags(info.Settings)
-}
-
-func fileFlags(settings []debug.BuildSetting) []string {
-	var flags []string
-	for _, s := range settings {
-		switch s.Key {
-		case "-tags":
-			if s.Value != "" {
-				flags = append(flags, "-tags="+s.Value)
-			}
-		case "-race", "-msan", "-asan": // each has a build tag of its own
-			flags = append(flags, s.Key+"="+s.Value)
-		}
-	}
-	return flags
 }

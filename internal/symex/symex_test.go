@@ -1626,6 +1626,19 @@ func ReturnedByMethod(x int) bool {
 // end of unsupported
 `
 
+// TestPanicWithNilIsUnsupportedWhenGoLetsItThrough can't run beside others, as
+// the setting is for the whole program.
+func TestPanicWithNilIsUnsupportedWhenGoLetsItThrough(t *testing.T) {
+	const src = "package p; func F(x int) (caught bool) { defer func() { caught = recover() != nil }(); panic(nil) }"
+	fn := build(t, src).Func("F")
+	_, err := symex.Translate(fn, symex.Options{})
+	require.NoError(t, err)
+
+	t.Setenv("GODEBUG", "panicnil=1")
+	_, err = symex.Translate(fn, symex.Options{})
+	assert.ErrorContains(t, err, "unsupported: a panic that may hold nil, with the setting panicnil=1")
+}
+
 // TestUnsupported checks that code outside the supported subset is
 // reported with what and where, never translated wrongly.
 func TestUnsupported(t *testing.T) {
