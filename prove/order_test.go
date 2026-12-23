@@ -201,6 +201,79 @@ func TestPropertyThatDependsOnWhenAVariableIsReadIsNotProved(t *testing.T) {
 				return true
 			})
 		},
+		"variable added to": func(t testing.TB) {
+			prove.ForAll(t, func(a int) bool {
+				x := a
+				change := func() int { x = 5; return 1 }
+				x += change()
+				return x == 6
+			})
+		},
+		"variable shifted": func(t testing.TB) {
+			prove.ForAll(t, func(a int) bool {
+				x := a
+				change := func() int { x = 5; return 1 }
+				x <<= change()
+				return x == 10
+			})
+		},
+		"text added to": func(t testing.TB) {
+			prove.ForAll(t, func(a string) bool {
+				x := a
+				change := func() string { x = "b"; return "c" }
+				x += change()
+				return x == "bc"
+			})
+		},
+		"field added to": func(t testing.TB) {
+			prove.ForAll(t, func(a int) bool {
+				c := tally{n: a}
+				change := func() int { c.n = 5; return 1 }
+				c.n += change()
+				return c.n == 6
+			})
+		},
+		"field of a field added to": func(t testing.TB) {
+			prove.ForAll(t, func(a int) bool {
+				var c struct{ in tally }
+				c.in.n = a
+				change := func() int { c.in.n = 5; return 1 }
+				c.in.n += change()
+				return c.in.n == 6
+			})
+		},
+		"pointer added through": func(t testing.TB) {
+			prove.ForAll(t, func(a int) bool {
+				p := &a
+				change := func() int { a = 5; return 1 }
+				*p += change()
+				return a == 6
+			})
+		},
+		"element added to": func(t testing.TB) {
+			prove.ForAll(t, func(a int) bool {
+				s := []int{a}
+				change := func() int { s[0] = 5; return 1 }
+				s[0] += change()
+				return s[0] == 6
+			})
+		},
+		"element of an array added to": func(t testing.TB) {
+			prove.ForAll(t, func(a int) bool {
+				s := [2]int{a}
+				change := func() int { s[0] = 5; return 1 }
+				s[0] += change()
+				return s[0] == 6
+			})
+		},
+		"entry added to": func(t testing.TB) {
+			prove.ForAll(t, func(a int) bool {
+				m := map[int]int{0: a}
+				change := func() int { m[0] = 5; return 1 }
+				m[0] += change()
+				return m[0] == 6
+			})
+		},
 		"in a condition": func(t testing.TB) {
 			prove.ForAll(t, func(a int) bool {
 				x := a
@@ -267,6 +340,15 @@ func TestOrderThatGoPromisesIsProved(t *testing.T) {
 				return c.n+c.inner.next() == a
 			})
 		},
+		"adding what a call that changes something else gives": func(t testing.TB) {
+			prove.ForAll(t, func(a int) bool {
+				c := &tally{list: []int{a, 1}, inner: &tally{}}
+				c.n += c.inner.next()
+				c.list[0] += c.inner.next()
+				c.list[1] += c.next()
+				return c.n == 1 && c.list[0] == a && c.list[1] == 1 && c.inner.n == 2
+			})
+		},
 		"a call that puts back what it changes": func(t testing.TB) {
 			prove.ForAll(t, func(a int) bool {
 				x := a
@@ -293,5 +375,58 @@ func TestCheckThatDependsOnWhenAVariableIsReadIsNotProved(t *testing.T) {
 	assert.Empty(t, r.logs)
 	if assert.Len(t, r.errors, 1) {
 		assert.Contains(t, r.errors[0], "the result depends on whether Go reads c.n before or after a call")
+	}
+}
+
+// oneAndNext reads past the end of a list for most i, in the same statement as
+// a call, and returns how many calls had been made by the time it panicked.
+func oneAndNext(i int) (calls int) {
+	c := &tally{list: []int{1}}
+	defer func() {
+		_ = recover()
+		calls = c.n
+	}()
+	_ = c.list[i] + c.next()
+	return 0
+}
+
+func oneThenNext(i int) (calls int) {
+	c := &tally{list: []int{1}}
+	defer func() {
+		_ = recover()
+		calls = c.n
+	}()
+	one := c.list[i]
+	_ = first(c.list[i], one) + c.list[i+c.next()]
+	return 0
+}
+
+func TestRecoveringFromAPanicThatMayComeAfterACallIsNotProved(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, func(i int) bool { return i == 0 || oneAndNext(i) == 0 }) // the call comes first when run
+	assert.Empty(t, r.logs)
+	if assert.Len(t, r.errors, 1) {
+		assert.Regexp(t, `^cannot prove: order_test\.go:\d+:\d+: Go doesn't promise whether a panic \(index out of range\) comes before or after a call in the same statement, for example with i = .*; do one of them in a statement of its own first$`, r.errors[0])
+	}
+}
+
+func TestRecoveringFromAPanicThatComesBeforeACallIsProved(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, func(i int) bool { return i == 0 || oneThenNext(i) == 0 })
+	assert.Equal(t, []string{"proved for all inputs"}, r.logs)
+	assert.Empty(t, r.errors)
+}
+
+func TestPanicThatACallPreventsIsNotReportedAsOne(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, func(a int) bool {
+		s, i := []int{a}, 1
+		change := func() int { i = 0; return 0 }
+		return s[i]+change() == a // Go's compiler reads i after the call
+	})
+	assert.Empty(t, r.logs)
+	if assert.Len(t, r.errors, 1) {
+		assert.Contains(t, r.errors[0], "cannot prove: ")
+		assert.Contains(t, r.errors[0], "Go doesn't promise whether a panic (index out of range) comes before or after a call")
 	}
 }

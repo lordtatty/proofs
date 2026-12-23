@@ -150,6 +150,7 @@ func (ex *exec) afterPanics(entry *node) {
 		var newer *interfaceVal
 		newer, mem = firstPanic(again, with, path.mem)
 		stopped := term.And(term.And(path.reach, anyFires(goingOn)), term.Not(goesOn(mem)))
+		ex.refuseUnordered(goingOn, stopped)
 		for i := range goingOn {
 			goingOn[i].When = term.And(goingOn[i].When, term.Not(stopped))
 		}
@@ -173,6 +174,22 @@ func (ex *exec) afterPanics(entry *node) {
 	// It comes first, as what the other returns say isn't so after a panic.
 	last := len(ex.returns) - 1
 	ex.returns = slices.Concat(ex.returns[last:], ex.returns[:last])
+}
+
+// refuseUnordered records a limit for when the first of panics is recovered
+// from, if a call in the same statement may have come before it and changed
+// something.
+func (ex *exec) refuseUnordered(panics []Site, recovered *term.Term) {
+	isFirst := term.True()
+	for _, p := range panics {
+		when := term.And(term.And(p.When, isFirst), recovered)
+		if p.BeforeACall && !when.IsFalse() {
+			unordered := p.Unordered()
+			unordered.When = when
+			ex.out.limits = append(ex.out.limits, unordered)
+		}
+		isFirst = term.And(isFirst, term.Not(p.When))
+	}
 }
 
 // firstPanic returns the value and memory that the first of panics to happen

@@ -17,19 +17,30 @@ import (
 // changes something that the same statement has read already, and Go promises
 // no order, the code has gone past a limit.
 
-// reading is an expression that may read a variable, and by when.
+// reading is an expression that may read a variable, or panic, and by when.
 type reading struct {
 	expr ast.Expr
 	at   token.Pos // where ssa says the read is
 	// inside has the opening bracket of each call or conversion, now done,
 	// that it is an argument of.
 	inside []token.Pos
+	// isLate says that ssa reads it after any call that follows, as it does the
+	// x of x += f(). Go doesn't promise that either.
+	isLate bool
 }
 
-// earlyRead is a reading that the code has done, giving load.
+// isInsideOneOf reports whether r is an argument of one of calls. Go makes
+// calls in order, so that settles it before any later one.
+func (r reading) isInsideOneOf(calls map[token.Pos]bool) bool {
+	return slices.ContainsFunc(r.inside, func(at token.Pos) bool { return calls[at] })
+}
+
+// earlyRead is a reading that Go may do before a call. The code has done it,
+// giving load, unless it isLate.
 type earlyRead struct {
-	load ssa.Value
-	expr ast.Expr
+	load   ssa.Value
+	expr   ast.Expr
+	isLate bool
 }
 
 // readings lists, for a call by the position of its opening bracket, what
@@ -46,7 +57,13 @@ func (ex *exec) call(n *node, in *ssa.Call) {
 	}
 	ex.called(n, in)
 	for _, e := range early {
-		ex.limitAt(n, ex.rereadDiffers(n, e.load, before), Site{
+		var differs *term.Term
+		if e.isLate {
+			differs = ex.readDiffers(n, e.load, before)
+		} else {
+			differs = ex.rereadDiffers(n, e.load, before)
+		}
+		ex.limitAt(n, differs, Site{
 			Pos:    position(ex.fn, e.expr.Pos()),
 			Reason: "the result depends on whether Go reads " + types.ExprString(e.expr) + " before or after a call in the same statement changes it, which Go doesn't promise",
 			Remedy: "do one of them in a statement of its own first",
@@ -54,8 +71,7 @@ func (ex *exec) call(n *node, in *ssa.Call) {
 	}
 }
 
-// earlyReads returns what has been read by the time of the call in, and could
-// as well be read after it.
+// earlyReads returns what Go may read either before or after the call in.
 func (ex *exec) earlyReads(in *ssa.Call) []earlyRead {
 	if known, ok := ex.t.earlyReads[in]; ok {
 		return known
@@ -64,15 +80,41 @@ func (ex *exec) earlyReads(in *ssa.Call) []earlyRead {
 	if before := ex.t.readingsAround(ex.fn)[in.Pos()]; len(before) > 0 {
 		reads, calls := readsAndCalls(ex.fn)
 		for _, r := range before {
-			// Go makes calls in order, so what an earlier one was given has
-			// been read.
-			if load, ok := reads[r.at]; ok && !slices.ContainsFunc(r.inside, func(at token.Pos) bool { return calls[at] }) {
-				found = append(found, earlyRead{load: load, expr: r.expr})
+			if load, ok := reads[r.at]; ok && !r.isInsideOneOf(calls) {
+				found = append(found, earlyRead{load: load, expr: r.expr, isLate: r.isLate})
 			}
 		}
 	}
 	ex.t.earlyReads[in] = found
 	return found
+}
+
+// beforeACall reports whether what fn does at pos comes before a call in the
+// same statement, where Go doesn't promise that it does.
+func (t *translator) beforeACall(fn *ssa.Function, pos token.Pos) bool {
+	known, ok := t.beforeCalls[fn]
+	if !ok {
+		known = map[token.Pos]bool{}
+		_, calls := readsAndCalls(fn)
+		for call, before := range t.readingsAround(fn) {
+			for _, r := range before {
+				known[r.at] = known[r.at] || calls[call] && !r.isInsideOneOf(calls)
+			}
+		}
+		t.beforeCalls[fn] = known
+	}
+	return known[pos]
+}
+
+// Unordered returns a panic that is BeforeACall as a place where the
+// translation can't tell what happens.
+func (s Site) Unordered() Site {
+	return Site{
+		When:   s.When,
+		Pos:    s.Pos,
+		Reason: "Go doesn't promise whether a panic (" + s.Reason + ") comes before or after a call in the same statement",
+		Remedy: "do one of them in a statement of its own first",
+	}
 }
 
 // readsAndCalls returns what in fn reads a variable, and the calls it makes
@@ -138,6 +180,37 @@ func (ex *exec) rereadDiffers(n *node, load ssa.Value, before memory) *term.Term
 	return term.True()
 }
 
+// readDiffers is when load, which the code has yet to do, would give something
+// else now than it would have before a call that started with that memory.
+func (ex *exec) readDiffers(n *node, load ssa.Value, before memory) *term.Term {
+	panics := len(ex.out.panics)
+	defer func() { ex.out.panics = ex.out.panics[:panics] }() // reading it for real will add them
+	was := ex.wouldRead(n, load, before)
+	return differs(was, ex.wouldRead(n, load, n.mem))
+}
+
+// wouldRead returns what load gives where mem is what is in memory.
+func (ex *exec) wouldRead(n *node, load ssa.Value, mem memory) value {
+	then := *n
+	then.env, then.mem = maps.Clone(n.env), mem
+	var work func(v ssa.Value)
+	work = func(v ssa.Value) {
+		switch v := v.(type) { // ssa works out where it is just before it reads it
+		case *ssa.FieldAddr:
+			work(v.X)
+			ex.instruction(&then, v)
+		case *ssa.IndexAddr:
+			work(v.X)
+			ex.instruction(&then, v)
+		}
+	}
+	if at, ok := load.(*ssa.UnOp); ok {
+		work(at.X)
+	}
+	ex.instruction(&then, load.(ssa.Instruction))
+	return then.env[load]
+}
+
 // differs is when two values of the same type aren't sure to be the same. It
 // doesn't follow pointers.
 func differs(a, b value) *term.Term {
@@ -170,6 +243,9 @@ func (t *translator) readingsAround(fn *ssa.Function) readings {
 	}
 	src := fn.Syntax()
 	if src == nil {
+		if fn.Synthetic == "" { // the compiler's own functions have none
+			unsupported(fn, fn.Pos(), "code whose source isn't loaded")
+		}
 		return nil
 	}
 	if known, ok := t.readings[src]; ok {
@@ -189,11 +265,7 @@ func (t *translator) readingsAround(fn *ssa.Function) readings {
 func (r readings) statement(n ast.Node) {
 	switch n := n.(type) {
 	case *ast.AssignStmt:
-		var before []reading
-		for _, left := range n.Lhs {
-			before = r.target(left, before)
-		}
-		r.all(n.Rhs, before)
+		r.assignment(n)
 	case *ast.IncDecStmt:
 		r.target(n.X, nil)
 	case *ast.ExprStmt:
@@ -217,6 +289,17 @@ func (r readings) statement(n ast.Node) {
 			r.expr(e, nil)
 		}
 	}
+}
+
+func (r readings) assignment(n *ast.AssignStmt) {
+	var before []reading
+	for _, left := range n.Lhs {
+		before = r.target(left, before)
+		if n.Tok != token.ASSIGN && n.Tok != token.DEFINE { // such as +=
+			before = append(before, late(left))
+		}
+	}
+	r.all(n.Rhs, before)
 }
 
 // target is expr for one that is assigned to, or has its address taken. That
@@ -266,7 +349,7 @@ func (r readings) expr(e ast.Expr, before []reading) []reading {
 			right := r.expr(e.Y, before)
 			return append(left, right[len(before):]...)
 		}
-		return r.expr(e.Y, left)
+		return with(r.expr(e.Y, left), e, e.OpPos)
 	case *ast.CallExpr:
 		// A method may be given a copy of what a pointer leads to, which ssa
 		// says is read at the call.
@@ -292,15 +375,29 @@ func (r readings) parts(e ast.Expr, before []reading) []reading {
 	case *ast.ParenExpr:
 		return r.expr(e.X, before)
 	case *ast.TypeAssertExpr:
-		return r.expr(e.X, before)
+		return with(r.expr(e.X, before), e, e.Lparen)
 	case *ast.KeyValueExpr:
 		return r.all([]ast.Expr{e.Key, e.Value}, before)
 	case *ast.CompositeLit:
 		return r.all(e.Elts, before)
 	case *ast.SliceExpr:
-		return r.all([]ast.Expr{e.X, e.Low, e.High, e.Max}, before)
+		return with(r.all([]ast.Expr{e.X, e.Low, e.High, e.Max}, before), e, e.Lbrack)
 	}
 	return before // a constant, a type or a function literal, or none
+}
+
+// late returns the reading of e, which an assignment such as += changes.
+func late(e ast.Expr) reading {
+	e = ast.Unparen(e)
+	read := with(nil, e, e.Pos())[0]
+	switch e := e.(type) {
+	case *ast.SelectorExpr:
+		read.at = e.Sel.Pos()
+	case *ast.IndexExpr:
+		read.at = e.Lbrack
+	}
+	read.isLate = true
+	return read
 }
 
 func with(before []reading, e ast.Expr, at token.Pos) []reading {

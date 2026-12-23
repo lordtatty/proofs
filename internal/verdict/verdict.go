@@ -278,6 +278,11 @@ func (q question) broken(prop reflect.Value, model term.Env) (Verdict, bool, err
 		}
 	}
 	switch {
+	case !confirmed && site != nil && site.BeforeACall:
+		unordered := site.Unordered()
+		v := cannotProve(&unordered)
+		v.Inputs = inputs
+		return v, false, nil
 	case !confirmed:
 		return Verdict{Outcome: InternalError, Inputs: inputs}, false, nil
 	case site != nil && site.IsCheck:

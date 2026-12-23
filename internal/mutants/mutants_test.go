@@ -58,6 +58,12 @@ var mutants = []mutant{
 	{"a variable read only for some inputs is never read again", "internal/symex/order.go",
 		"boolBit(changed(before, n.mem))",
 		"boolBit(changed(before, before))", "-run=WhenAVariableIsRead ./prove"},
+	{"what += adds to is read when ssa says", "internal/symex/order.go",
+		"read.isLate = true",
+		"read.at = token.NoPos", "-run=WhenAVariableIsRead ./prove"},
+	{"a panic that is recovered from comes when ssa says", "internal/symex/defer.go",
+		"if p.BeforeACall && !when.IsFalse() {",
+		"if false {", "-run=^TestRecovering ./prove"},
 
 	// Formatted text.
 	{"a number's digits may overflow", "internal/symex/format.go",

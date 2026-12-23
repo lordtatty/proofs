@@ -45,7 +45,7 @@ are the checks against each.
 | **The translation is fuzzed against real Go.** Random functions over integers of every width, with arithmetic, shifts, conversions and branches, are translated and compared with Go. So are random formats for `fmt.Sprintf`, with random flags, widths, verbs and arguments, where the formulas must allow exactly the text Go prints. Properties that use `prove.Check` are compared with the same ones returning a bool. Their seeds run in every `go test`, and GitHub fuzzes each for five or ten minutes each night. | Mistakes in integer code and formatted text that nobody thought to write a test for. |
 | **The solver is tested against brute force.** Small random problems are solved and the answers compared with trying every value. | Mistakes in the SAT solver and the circuits. |
 | **The function proved is the one being run.** The source found for a proof must be where the running program says the property's code is. If not, the test fails with "cannot prove". | A proof of some other property, when the call isn't written plainly, as with `defer prove.ForAll(...)`. |
-| **Planted bugs must be caught.** `go test -tags mutants ./internal/mutants` puts 49 known bugs into the translation, formatted text, sorting, `prove.Check`, circuits, SAT solver, checker, recheck and coverage, one at a time, and fails if the tests miss any. CI runs it on every push. | Tests that have quietly stopped checking what they should. |
+| **Planted bugs must be caught.** `go test -tags mutants ./internal/mutants` puts 51 known bugs into the translation, formatted text, sorting, `prove.Check`, circuits, SAT solver, checker, recheck and coverage, one at a time, and fails if the tests miss any. CI runs it on every push. | Tests that have quietly stopped checking what they should. |
 | **The prover proves parts of itself.** Some of its own functions (literals, signed values, bit masks and division in the formulas, adding, subtracting, shifting and resizing constants of every width, the restart sequence of the SAT solver and the clauses it is given, and the checker, for small sets of unit clauses) are proved with `prove.ForAll`, each beside a broken twin that must fail. | Bugs in that code, checked a second way. |
 
 ## What is still trusted
@@ -96,11 +96,11 @@ These have tests but no independent check on every answer:
 - Much of the prover can't yet prove itself. The SAT solver's search, and so
   everything that solves a formula, takes too long to prove, and the recheck
   is built on `reflect`.
-- Go doesn't say whether `x + f()` reads `x` before or after calling `f`. If
-  the call changes `x`, the proof fails with "cannot prove". The same goes for
-  which comes first of the call and a panic, such as an index out of range in
-  the same statement, but that isn't checked. It only matters to code that
-  recovers from the panic and looks at what the call did.
+- Go doesn't say whether `x + f()` or `x += f()` reads `x` before or after
+  calling `f`. If the call changes `x`, the proof fails with "cannot prove",
+  even where Go's own compiler always does it one way. The same goes for
+  `s[i] + f()` where `i` is out of range and the code recovers from the panic,
+  as the call may or may not have been made by then.
 - On processors that can work out `x*y + z` with one rounding, such as
   arm64, Go may round either way, so proofs that do that sum with floats
   fail with "cannot prove".

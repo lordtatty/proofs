@@ -152,6 +152,8 @@ type Site struct {
 	IsCheck  bool        // a prove.Check that fails, listed among the panics as it stops the code too
 	Compared *[2]Operand // what the check compares, if it is a single comparison
 
+	BeforeACall bool // for a panic, whether Go may make a call in the same statement first
+
 	// For a panic that a deferred call may follow: its value, and what each
 	// variable held.
 	with *interfaceVal
@@ -242,7 +244,7 @@ func newTranslator(opts Options) *translator {
 	}
 	t := &translator{
 		opts: opts, shared: map[*ssa.Global]*object{}, spans: newSpans(), products: map[*term.Term]bool{}, tables: map[place]*table{},
-		readings: map[ast.Node]readings{}, earlyReads: map[*ssa.Call][]earlyRead{},
+		readings: map[ast.Node]readings{}, beforeCalls: map[*ssa.Function]map[token.Pos]bool{}, earlyReads: map[*ssa.Call][]earlyRead{},
 	}
 	if opts.Arrivals {
 		t.arrivals = newArrivals()
@@ -306,7 +308,8 @@ type translator struct {
 	arrivals *arrivals               // nil unless Options.Arrivals is set
 	guessing string                  // what calls code that Go may never run, which mustn't narrow the inputs or check anything; see applied
 
-	earlyReads map[*ssa.Call][]earlyRead // those worked out so far
+	earlyReads  map[*ssa.Call][]earlyRead            // those worked out so far
+	beforeCalls map[*ssa.Function]map[token.Pos]bool // where what is done comes before a call; see beforeACall
 }
 
 // giveUpIfLate unwinds, for returnGivingUp, if the deadline has passed.
@@ -814,7 +817,7 @@ func (ex *exec) panicWith(n *node, cond *term.Term, pos token.Pos, reason string
 	if cond.IsFalse() {
 		return
 	}
-	site := Site{When: term.And(n.reach, cond), Pos: position(ex.fn, pos), Reason: reason}
+	site := Site{When: term.And(n.reach, cond), Pos: position(ex.fn, pos), Reason: reason, BeforeACall: ex.t.beforeACall(ex.fn, pos)}
 	if ex.t.defers > 0 {
 		site.with, site.mem = with, maps.Clone(n.mem)
 	}
