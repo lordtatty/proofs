@@ -75,6 +75,26 @@ var mutants = []mutant{
 		"names = append(names, \"Error\", \"String\")",
 		"names = append(names, \"Error\")", "-run=^TestSprintf ./internal/symex"},
 
+	// Sorting.
+	{"less may read another slice", "internal/symex/sort.go",
+		"ex.limitAt(st.n, term.And(st.isPermutation(shuffle), differs), Site{",
+		"ex.limitAt(st.n, term.And(st.isPermutation(shuffle), term.False()), Site{", "-run=^TestLessThatReads ./prove"},
+	{"less may be <=", "internal/symex/sort.go",
+		"st.ex.limitAt(st.n, term.Not(ok), Site{",
+		"st.ex.limitAt(st.n, term.False(), Site{", "-run=^TestLessThatIsnt ./prove"},
+	{"less may panic on pairs Go never compares", "internal/symex/sort.go",
+		"ex.out.limits = append(ex.out.limits, p)",
+		"ex.out.panics = append(ex.out.panics, p)", "-run=^TestLessThatCanPanic ./prove"},
+	{"less may count its calls", "internal/symex/sort.go",
+		"if changed(n.mem, path.mem) {",
+		"if false {", "-run=^TestLessThatChanges ./prove"},
+	{"sort.Slice keeps equal elements in order", "internal/symex/sort.go",
+		"order = st.anyOrder(less, consistent)",
+		"_ = consistent", "-run=^TestPropertyRelying ./prove"},
+	{"the stable order puts equal elements together", "internal/symex/sort.go",
+		"before = term.Or(before, equivalent(less, i, j))",
+		"before = term.Or(before, term.False())", "-run=^TestEveryConsistentOrdering ./internal/symex"},
+
 	// Bit-blasting formulas into clauses.
 	{"and rules out both inputs true", "internal/solve/solve.go",
 		"b.s.AddClause(g, x.Not(), y.Not()) // x and y imply g",

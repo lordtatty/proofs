@@ -1,0 +1,151 @@
+package prove_test
+
+import (
+	"slices"
+	"sort"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+
+	"github.com/lordtatty/proofs/prove"
+)
+
+func TestSliceSortedWithSortSliceIsProvedSorted(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, func(items []int8) bool {
+		sort.Slice(items, func(i, j int) bool { return items[i] < items[j] })
+		return slices.IsSorted(items)
+	}, prove.MaxLength(3))
+	assert.Equal(t, []string{"proved for all inputs up to length 3"}, r.logs)
+	assert.Empty(t, r.errors)
+}
+
+func TestPropertyRelyingOnTheOrderSortSliceLeavesEqualElementsInIsNotProved(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, func(people []person) bool {
+		sort.Slice(people, func(i, j int) bool { return people[i].Age < people[j].Age })
+		return len(people) < 2 || people[0].Age != people[1].Age || people[0].ID <= people[1].ID
+	}, prove.MaxLength(2))
+	assert.Empty(t, r.logs)
+	if assert.Len(t, r.errors, 1) {
+		assert.Regexp(t, `^cannot prove: sort_test\.go:\d+:\d+: the result depends on the order sort\.Slice leaves equal elements in, which Go doesn't promise, for example with people = \[.*\]; use sort\.SliceStable, or make the result the same for every order$`, r.errors[0])
+	}
+}
+
+func TestSortSliceStableIsProvedToKeepEqualElementsInOrder(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, func(people []person) bool {
+		prove.Given(len(people) == 3 && people[0].ID == 0 && people[1].ID == 1 && people[2].ID == 2)
+		sort.SliceStable(people, func(i, j int) bool { return people[i].Age < people[j].Age })
+		for i := 1; i < len(people); i++ {
+			if people[i-1].Age == people[i].Age && people[i-1].ID > people[i].ID {
+				return false
+			}
+		}
+		return true
+	}, prove.MaxLength(3))
+	assert.Equal(t, []string{"proved for all inputs"}, r.logs)
+	assert.Empty(t, r.errors)
+}
+
+func TestLessThatReadsAnotherSliceIsNotProved(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, func(items, keys []int8) bool {
+		prove.Given(len(items) == len(keys))
+		sort.Slice(items, func(i, j int) bool { return keys[i] < keys[j] })
+		return true
+	}, prove.MaxLength(2))
+	assert.Empty(t, r.logs)
+	if assert.Len(t, r.errors, 1) {
+		assert.Regexp(t, `^cannot prove: sort_test\.go:\d+:\d+: sort\.Slice with a less function that reads more than the two elements it compares, for example with items = \[.*\], keys = \[.*\]; compare only the elements at i and j of the slice being sorted$`, r.errors[0])
+	}
+}
+
+func TestLessThatReadsTheIndexesIsNotProved(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, func(items []int8) bool {
+		sort.Slice(items, func(i, j int) bool { return i < j })
+		return true
+	}, prove.MaxLength(2))
+	assert.Empty(t, r.logs)
+	if assert.Len(t, r.errors, 1) {
+		assert.Contains(t, r.errors[0], "sort.Slice with a less function that reads more than the two elements it compares")
+	}
+}
+
+func TestLessThatReadsTheNextElementIsNotProved(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, func(items []int8) bool {
+		prove.Given(len(items) == 3)
+		next := items[1:]
+		sort.Slice(items[:2], func(i, j int) bool { return next[i] < next[j] })
+		return true
+	}, prove.MaxLength(3))
+	assert.Empty(t, r.logs)
+	if assert.Len(t, r.errors, 1) {
+		assert.Contains(t, r.errors[0], "sort.Slice with a less function that reads more than the two elements it compares")
+	}
+}
+
+func TestLessThatIsntAConsistentOrderingIsNotProved(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, func(items []int8) bool {
+		sort.Slice(items, func(i, j int) bool { return items[i] <= items[j] })
+		return true
+	}, prove.MaxLength(2))
+	assert.Empty(t, r.logs)
+	if assert.Len(t, r.errors, 1) {
+		assert.Regexp(t, `^cannot prove: sort_test\.go:\d+:\d+: sort\.Slice with a less function that isn't a consistent ordering of these elements, for example with items = \[.*\]; make less a strict ordering, such as < rather than <=$`, r.errors[0])
+	}
+}
+
+func TestLessThatCanPanicIsNotProved(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, func(items []int8) bool {
+		sort.Slice(items, func(i, j int) bool { return 100/items[i] < 100/items[j] })
+		return true
+	}, prove.MaxLength(2))
+	assert.Empty(t, r.logs)
+	if assert.Len(t, r.errors, 1) {
+		assert.Regexp(t, `^cannot prove: sort_test\.go:\d+:\d+: sort\.Slice with a less function that can panic: integer divide by zero, for example with items = \[.*\]; make less true or false for every pair of elements, without panicking$`, r.errors[0])
+	}
+}
+
+func TestLessThatChangesAnythingIsUnsupported(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, func(items []int8) bool {
+		calls := 0
+		sort.Slice(items, func(i, j int) bool {
+			calls++
+			return items[i] < items[j]
+		})
+		return calls >= 0
+	}, prove.MaxLength(2))
+	assert.Empty(t, r.logs)
+	if assert.Len(t, r.errors, 1) {
+		assert.Regexp(t, `^cannot prove: sort_test\.go:\d+:\d+: unsupported: sort\.Slice with a less function that changes anything$`, r.errors[0])
+	}
+}
+
+func TestSortSliceIsProvedToGiveWhatSlicesSortGives(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, func(items []int8) bool {
+		want := slices.Sorted(slices.Values(items))
+		sort.Slice(items, func(i, j int) bool { return items[i] < items[j] })
+		return slices.Equal(items, want)
+	}, prove.MaxLength(3))
+	assert.Equal(t, []string{"proved for all inputs up to length 3"}, r.logs)
+	assert.Empty(t, r.errors)
+}
+
+func TestSortSliceStableIsProvedToGiveWhatSlicesSortStableFuncGives(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, func(people []person) bool {
+		want := slices.Clone(people)
+		slices.SortStableFunc(want, func(a, b person) int { return int(a.Age) - int(b.Age) })
+		sort.SliceStable(people, func(i, j int) bool { return people[i].Age < people[j].Age })
+		return slices.Equal(people, want)
+	}, prove.MaxLength(3))
+	assert.Equal(t, []string{"proved for all inputs up to length 3"}, r.logs)
+	assert.Empty(t, r.errors)
+}

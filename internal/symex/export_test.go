@@ -164,3 +164,11 @@ func SpelledBy(magnitude *term.Term, digits []*term.Term) *term.Term {
 func FitsAfter(read, d *term.Term) *term.Term {
 	return fitsAfter(read, d, ^uint64(0)>>(64-read.Sort().Width()))
 }
+
+// StableOrderIsSorted is whether the stable order of length elements, out of
+// room for len(less), is sorted by less, where less is a consistent ordering,
+// and Consistent is whether it is one.
+func StableOrderIsSorted(less [][]*term.Term, length *term.Term) (sorted, consistent *term.Term) {
+	st := &sorter{s: &sliceVal{len: length}, before: make([]value, len(less))}
+	return st.isSorted(st.stableOrder(less), less), st.isConsistent(less)
+}

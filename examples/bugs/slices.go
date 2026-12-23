@@ -1,5 +1,7 @@
 package bugs
 
+import "sort"
+
 // LastFew panics if there are fewer than n items.
 func LastFew(items []int, n uint) []int { return items[len(items)-int(n):] }
 
@@ -159,3 +161,32 @@ func NewTeam(members ...string) *Team { return &Team{members: members} }
 func (t *Team) Members() []string { return t.members }
 
 func (t *Team) MembersFixed() []string { return append([]string(nil), t.members...) }
+
+// Ascending compares the wrong way round, so the largest item comes first.
+func Ascending(items []int8) {
+	sort.Slice(items, func(i, j int) bool { return items[i] > items[j] })
+}
+
+func AscendingFixed(items []int8) {
+	sort.Slice(items, func(i, j int) bool { return items[i] < items[j] })
+}
+
+// ByScore sorts ids by the score each has in scores, but the scores stay
+// where they are while the ids move, so less compares the wrong ones.
+func ByScore(ids, scores []int8) {
+	sort.Slice(ids, func(i, j int) bool { return scores[i] < scores[j] })
+}
+
+func ByScoreFixed(ids, scores []int8) {
+	order := make([]int, len(ids))
+	for i := range order {
+		order[i] = i
+	}
+	sort.Slice(order, func(a, b int) bool { return scores[order[a]] < scores[order[b]] })
+	sortedIDs, sortedScores := make([]int8, len(ids)), make([]int8, len(ids))
+	for k, i := range order {
+		sortedIDs[k], sortedScores[k] = ids[i], scores[i]
+	}
+	copy(ids, sortedIDs)
+	copy(scores, sortedScores)
+}

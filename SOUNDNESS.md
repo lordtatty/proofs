@@ -37,7 +37,7 @@ are the checks against each.
 | **The translation is tested against real Go.** Hand-written functions are compiled by Go and compared with their formulas, worked out by `term.Eval`, on pairs of 8-bit inputs. `term.Eval` itself is checked against Go's own operators on every pair of 8-bit values. Floats are checked against Go's rounding. | Mistakes in how Go's operators, conversions, slices, structs and other features are turned into formulas. |
 | **The translation is fuzzed against real Go.** Random functions over integers of every width, with arithmetic, shifts, conversions and branches, are translated and compared with Go. So are random formats for `fmt.Sprintf`, with random flags, widths, verbs and arguments, where the formulas must allow exactly the text Go prints. Their seeds run in every `go test`, and GitHub fuzzes each for ten minutes each night. | Mistakes in integer code and formatted text that nobody thought to write a test for. |
 | **The solver is tested against brute force.** Small random problems are solved and the answers compared with trying every value. | Mistakes in the SAT solver and the circuits. |
-| **Planted bugs must be caught.** `go test -tags mutants ./internal/mutants` puts 24 known bugs into the translation, formatted text, circuits, SAT solver, checker and recheck, one at a time, and fails if the tests miss any. CI runs it on every push. | Tests that have quietly stopped checking what they should. |
+| **Planted bugs must be caught.** `go test -tags mutants ./internal/mutants` puts 30 known bugs into the translation, formatted text, sorting, circuits, SAT solver, checker and recheck, one at a time, and fails if the tests miss any. CI runs it on every push. | Tests that have quietly stopped checking what they should. |
 | **The prover proves parts of itself.** Some of its own functions (literals, signed values, bit masks and division in the formulas, adding, subtracting, shifting and resizing constants of every width, the restart sequence of the SAT solver and the clauses it is given, and the checker, for small sets of unit clauses) are proved with `prove.ForAll`, each beside a broken twin that must fail. | Bugs in that code, checked a second way. |
 
 ## What is still trusted
@@ -73,6 +73,13 @@ These have tests but no independent check on every answer:
   round, and from that each number has exactly one text. That last step is
   argued by hand, not checked, except for 8-bit numbers, where a test proves
   it outright.
+- `sort.Slice` and `sort.SliceStable` aren't followed through Go's own
+  code but described by what Go promises, and a proof rests on that
+  description. It holds only for a `less` that compares just the two
+  elements and is a consistent ordering, which the prover checks for the
+  inputs at hand. A test proves a sorted order always exists for up to 4
+  elements; for longer slices a check reports an internal error if none is
+  found.
 - Much of the prover can't yet prove itself. The SAT solver's search, and so
   everything that solves a formula, takes too long to prove, and the recheck
   is built on `reflect`.

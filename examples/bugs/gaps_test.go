@@ -1,14 +1,11 @@
 package bugs_test
 
 import (
-	"slices"
-	"sort"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 
 	"github.com/lordtatty/proofs/internal/prooftest"
-	"github.com/lordtatty/proofs/prove"
 )
 
 // These have bugs that prove can't see yet, and why. One that starts to
@@ -16,14 +13,7 @@ import (
 var gaps = map[string]struct {
 	why   string
 	prove func(testing.TB)
-}{
-	"sorted the wrong way round": {"type *any", func(t testing.TB) {
-		prove.ForAll(t, func(items []int8) bool {
-			sort.Slice(items, func(i, j int) bool { return items[i] > items[j] })
-			return slices.IsSorted(items)
-		}, prove.MaxLength(3))
-	}},
-}
+}{}
 
 func TestGapsAreReported(t *testing.T) {
 	for name, gap := range gaps {

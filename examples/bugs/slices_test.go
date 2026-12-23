@@ -145,3 +145,38 @@ func TestOnlyTheTeamChangesItsMembers(t *testing.T) {
 			prove.ForAll(t, func(name, other string) bool { return rule((*bugs.Team).MembersFixed, name, other) }, prove.MaxLength(3))
 		})
 }
+
+func TestSortedItemsAreInOrder(t *testing.T) {
+	proves(t, "counterexample: ",
+		func(t testing.TB) {
+			prove.ForAll(t, func(items []int8) bool { bugs.Ascending(items); return slices.IsSorted(items) }, prove.MaxLength(3))
+		},
+		func(t testing.TB) {
+			prove.ForAll(t, func(items []int8) bool { bugs.AscendingFixed(items); return slices.IsSorted(items) }, prove.MaxLength(3))
+		})
+}
+
+func TestIDsAreSortedByTheirOwnScores(t *testing.T) {
+	rule := func(f func(ids, scores []int8), ids, scores []int8) bool {
+		prove.Given(len(ids) == len(scores))
+		before := map[int8]int8{}
+		for k, id := range ids {
+			before[id] = scores[k]
+		}
+		prove.Given(len(before) == len(ids))
+		f(ids, scores)
+		for k, id := range ids {
+			if scores[k] != before[id] || k > 0 && scores[k-1] > scores[k] {
+				return false
+			}
+		}
+		return true
+	}
+	proves(t, "counterexample: ",
+		func(t testing.TB) {
+			prove.ForAll(t, func(ids, scores []int8) bool { return rule(bugs.ByScore, ids, scores) }, prove.MaxLength(3))
+		},
+		func(t testing.TB) {
+			prove.ForAll(t, func(ids, scores []int8) bool { return rule(bugs.ByScoreFixed, ids, scores) }, prove.MaxLength(3))
+		})
+}

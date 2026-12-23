@@ -145,7 +145,7 @@ It never passes without a proof.
   lists), `strings` (including `strings.Builder`), `strconv`'s functions for
   integers, `unicode` and `unicode/utf8` mostly are. So are the simpler
   functions in `math`, such as `Abs`, `Floor`, `Round`, `Sqrt`, `Max` and
-  `IsNaN`. `sort.Slice`, `math.Exp`, `math.Log` and `math.Hypot` aren't
+  `IsNaN`. `math.Exp`, `math.Log` and `math.Hypot` aren't
   yet. Changing the case of text that isn't plain ASCII is slow, so keep
   `MaxLength` at 1 or 2 there. Leaving your module adds about a second to a
   package's tests.
@@ -161,6 +161,16 @@ It never passes without a proof.
   print takes a few seconds, but for an `int32` or `int` it gives up after
   60 s. Comparing one with a constant, as in `fmt.Sprintf("%d", x) == "42"`,
   is quick at every width.
+- **`sort.Slice` and `sort.SliceStable`** are worked out from what Go
+  promises of them: the result is in order by `less`, and `SliceStable`
+  keeps equal elements as they were. `sort.Slice` may leave equal elements
+  in any order, so a rule that depends on that order is reported as
+  depending on an order Go doesn't promise, never proved. A `less` that
+  reads anything but the two elements it compares, such as another slice or
+  `i` and `j` themselves, isn't a consistent ordering (`<=`, say) or can
+  panic gives "cannot prove", and one that changes anything is
+  unsupported. These are slow: keep `prove.MaxLength` at 6 or less, as at 7
+  or more they give up after 60 s.
 - **Can be slow:** rules that mix several multiplications or divisions, long
   slices, and some recursion. With floats, two multiplications of unknown
   numbers can be too many. Making them from small integers helps, as in

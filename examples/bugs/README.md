@@ -1,6 +1,6 @@
 # Classic Go bugs
 
-52 small bugs that Go programmers really make, each next to a fixed version.
+54 small bugs that Go programmers really make, each next to a fixed version.
 The tests hold both to the same rule. The proof for the bug must fail for the
 right reason, and the one for the fixed version must pass.
 
@@ -40,6 +40,8 @@ other rather than with yours. The first proof in a run also loads the source.
 | An odd item at the end is lost | `slices.go` | `Pairs` | 0.00 | 0.03 |
 | `append` to a slice made with a length | `slices.go` | `Doubled` | 0.00 | 0.00 |
 | A getter hands out its own slice | `slices.go` | `Members` | 0.00 | 0.00 |
+| `sort.Slice` compares the wrong way round | `slices.go` | `Ascending` | 0.95 | 0.05 |
+| `less` reads a slice that `sort.Slice` doesn't move | `slices.go` | `ByScore` | 0.01 | 0.07 |
 | Text is cut halfway through a character | `text.go` | `Shorten` | 0.02 | 0.04 |
 | `TrimLeft` used for `TrimPrefix` | `text.go` | `WithoutTag` | 0.01 | 0.00 |
 | `case`s expected to fall through | `text.go` | `IsVowel` | 0.00 | 0.00 |
@@ -68,5 +70,5 @@ other rather than with yours. The first proof in a run also loads the source.
 | The text of a nil error | `inputs.go` | `Report` | 0.00 | 0.00 |
 | A size changes one too early | `inputs.go` | `Parcel` | 0.00 | 0.00 |
 
-`gaps_test.go` has 1 more bug that `prove` can't see yet, and the reason it
-gives.
+`gaps_test.go` is for bugs that `prove` can't see yet, with the reason it
+gives. There are none just now.
