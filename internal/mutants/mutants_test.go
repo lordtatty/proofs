@@ -11,6 +11,7 @@ package mutants_test
 
 import (
 	"encoding/json"
+	"flag"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,19 +33,19 @@ var mutants = []mutant{
 	// Translation from Go to formulas.
 	{"a shift by a wide count wraps around", "internal/symex/symex.go",
 		"count = term.Ite(tooFar, term.Const(x.Sort(), uint64(wx)), term.Trunc(y, wx))",
-		"count = term.Ite(tooFar, term.Trunc(y, wx), term.Trunc(y, wx))", "./internal/symex"},
+		"count = term.Ite(tooFar, term.Trunc(y, wx), term.Trunc(y, wx))", "-run=^FuzzTranslatedFunctionsGiveWhatGoGives$ ./internal/symex"},
 	{"&^ is &", "internal/symex/symex.go",
 		"return term.BvAnd(x, term.BvNot(y)) },",
-		"return term.BvAnd(x, y) },", "./internal/symex"},
+		"return term.BvAnd(x, y) },", "-run=^TestMatchesGo$ ./internal/symex"},
 	{"<= is <", "internal/symex/symex.go",
 		"token.LEQ: {term.Ule, term.Sle},",
-		"token.LEQ: {term.Ult, term.Slt},", "./internal/symex"},
+		"token.LEQ: {term.Ult, term.Slt},", "-run=^TestMatchesGo$ ./internal/symex"},
 	{"conversions extend the wrong sign", "internal/symex/symex.go",
 		"to.Width(), !isUnsigned(in.X.Type()))",
-		"to.Width(), isUnsigned(in.X.Type()))", "./internal/symex"},
+		"to.Width(), isUnsigned(in.X.Type()))", "-run=^TestMatchesGo$ ./internal/symex"},
 	{"dividing by zero doesn't panic", "internal/symex/symex.go",
 		"ex.panicAt(n, term.Eq(y, term.Const(y.Sort(), 0)), in.Pos(), \"integer divide by zero\")",
-		"ex.panicAt(n, term.False(), in.Pos(), \"integer divide by zero\")", "./internal/symex"},
+		"ex.panicAt(n, term.False(), in.Pos(), \"integer divide by zero\")", "-run=^TestPanicSites$ ./internal/symex"},
 	{"a panic's message is skipped even when it can be recovered", "internal/symex/symex.go",
 		"if after.X != call || !ex.isUnseenPanicValue(after) {",
 		"if after.X != call || !onlyPanics(after) {", "-run=^TestPanicMessageThatIsRecoveredAndReadIsWorkedOut$ ./prove"},
@@ -68,25 +69,25 @@ var mutants = []mutant{
 	// Formatted text.
 	{"a number's digits may overflow", "internal/symex/format.go",
 		"spare := term.Const(term.BV(bits), largest/10), term.Const(term.BV(bits), largest%10)",
-		"spare := term.Const(term.BV(bits), largest/10), term.Const(term.BV(bits), 9)", "-run=^TestSprintf ./internal/symex"},
+		"spare := term.Const(term.BV(bits), largest/10), term.Const(term.BV(bits), 9)", "-run=^TestSprintfWritesWhatGoWrites$/^%d\\|%d\\|%d\\|%d$ ./internal/symex"},
 	{"a digit may be more than 9", "internal/symex/format.go",
 		"cond = term.And(cond, term.And(term.Ule(d, nine), fitsAfter(read, d, largest)))",
-		"cond = term.And(cond, fitsAfter(read, d, largest))", "-run=^TestSprintf ./internal/symex"},
+		"cond = term.And(cond, fitsAfter(read, d, largest))", "-run=^TestSprintfWritesWhatGoWrites$/^%d\\|%d\\|%d\\|%d$ ./internal/symex"},
 	{"zero padding leaves no room for a minus sign", "internal/symex/format.go",
 		"least := term.Ite(signed, term.Sub(width, term.Int(64, 1)), width)",
-		"least := width", "-run=^TestSprintf ./internal/symex"},
+		"least := width", "-run=^TestSprintfWritesWhatGoWrites$/^%5d\\|%-5d\\|%05d$ ./internal/symex"},
 	{"a width counts bytes, not characters", "internal/symex/format.go",
 		"runes := p.ex.runesOf(p.n, s, p.in.Pos()).len",
-		"runes := s.len", "-run=^TestSprintf ./internal/symex"},
+		"runes := s.len", "-run=^TestSprintfWritesWhatGoWrites$/^%3s\\|%-3s\\|%03s$ ./internal/symex"},
 	{"Sprint leaves no space after a string", "internal/symex/format.go",
 		"p.write(iteSlice(term.Or(printsString, wasString), p.constant(\"\"), space))",
-		"p.write(iteSlice(term.Or(printsString, term.And(wasString, printsString)), p.constant(\"\"), space))", "-run=^TestSprintf ./internal/symex"},
+		"p.write(iteSlice(term.Or(printsString, term.And(wasString, printsString)), p.constant(\"\"), space))", "-run=^TestSprintfWritesWhatGoWrites$/^Sprint$ ./internal/symex"},
 	{"%d prints a string", "internal/symex/format.go",
 		"types.IsString:  {\"svxX\", \"q\"},",
-		"types.IsString:  {\"svxXd\", \"q\"},", "-run=^TestSprintf ./internal/symex"},
+		"types.IsString:  {\"svxXd\", \"q\"},", "-run=^TestSprintfWritesWhatGoWrites$/^%d\\|%s\\|%t$ ./internal/symex"},
 	{"a String method is ignored", "internal/symex/format.go",
 		"names = append(names, \"Error\", \"String\")",
-		"names = append(names, \"Error\")", "-run=^TestSprintf ./internal/symex"},
+		"names = append(names, \"Error\")", "-run=^TestSprintfThatSymexCantWriteIsUnsupportedSayingWhy$ ./internal/symex"},
 
 	// Sorting.
 	{"less may read another slice", "internal/symex/sort.go",
@@ -146,12 +147,12 @@ var mutants = []mutant{
 	// The span of numbers that a term can be in.
 	{"a sum that wraps round keeps its span", "internal/symex/span.go",
 		"(a.high < 0) == (b.high < 0) && (high < 0) != (a.high < 0) {",
-		"false {", "-run=^TestProofSpanOfASum ./internal/symex"},
+		"false {", "-run=^(TestProofSpanOfASum|TestNothingIsKnownOfASumThatMayNotFitIn64Bits) ./internal/symex"},
 
 	// What the linker and the names of inputs can change.
 	{"a variable that the linker sets keeps its first value", "internal/symex/shared.go",
 		`s.Key == "-ldflags" && strings.Contains(s.Value, name+"=")`,
-		`s.Key == "-ldflags" && strings.Contains(s.Value, name+"==")`, "./internal/symex"},
+		`s.Key == "-ldflags" && strings.Contains(s.Value, name+"==")`, "-run=^TestFindsVariablesThatTheLinkerSets$ ./internal/symex"},
 	{"a parameter's name can clash with whether another is nil", "internal/symex/value.go",
 		`IsNil: in.variable(name+" is nil", term.Bool)}
 	exists, same := in.exists, term.False()`,
@@ -164,7 +165,7 @@ var mutants = []mutant{
 		"if isFile(start.Filename, at.File) || at.Line <= end.Line {", "-run=ProofIsNot|IsNotTaken ./prove"},
 	{"a test built with -race is proved without it", "internal/locate/locate.go",
 		`case "-race", "-msan", "-asan":`,
-		`case "-msan", "-asan":`, "./internal/locate"},
+		`case "-msan", "-asan":`, "-run=^TestLoadsTheFilesTheTestWasBuiltWith$ ./internal/locate"},
 
 	// Bit-blasting formulas into clauses.
 	{"mux picks the wrong one of two opposites", "internal/solve/solve.go",
@@ -172,45 +173,45 @@ var mutants = []mutant{
 		"return b.xor(c, x)", "-run=^TestGate ./internal/solve"},
 	{"and rules out both inputs true", "internal/solve/solve.go",
 		"b.s.AddClause(g, x.Not(), y.Not()) // x and y imply g",
-		"b.s.AddClause(g.Not(), x.Not(), y.Not())", "./internal/solve"},
+		"b.s.AddClause(g.Not(), x.Not(), y.Not())", "-run=^TestGateIsWhatItsClausesSay$ ./internal/solve"},
 	{"signed less-than flips one sign bit", "internal/solve/solve.go",
 		"xs[top], ys[top] = xs[top].Not(), ys[top].Not()",
-		"xs[top] = xs[top].Not()", "./internal/solve"},
+		"xs[top] = xs[top].Not()", "-run=^TestAgreesWithEval$ ./internal/solve"},
 	{"unsigned less-than is less-or-equal", "internal/solve/solve.go",
 		"_, carry := b.add(x, invert(y), b.high)",
-		"_, carry := b.add(x, invert(y), b.low())", "./internal/solve"},
+		"_, carry := b.add(x, invert(y), b.low())", "-run=^TestAbsCounterexample$ ./internal/solve"},
 	{"multiplying drops the top bit", "internal/solve/solve.go",
 		"for j := i; j < n; j++ {",
-		"for j := i; j < n-1; j++ {", "./internal/solve"},
+		"for j := i; j < n-1; j++ {", "-run=^TestMultiplicationWraps$ ./internal/solve"},
 
 	// The SAT solver.
 	{"propagation treats unassigned literals as false", "internal/sat/sat.go",
 		"if s.value(c[k]) != lFalse {",
-		"if s.value(c[k]) == lTrue {", "./internal/sat"},
+		"if s.value(c[k]) == lTrue {", "-run=^TestProofLiteralsKeepTheirVariableAndSign$ ./internal/sat"},
 	{"learnt clauses lose literals from earlier levels", "internal/sat/sat.go",
 		"learnt = append(learnt, q)",
-		"_ = q", "./internal/sat"},
+		"_ = q", "-run=^TestProofAClauseOfKnownVariablesIsKeptAsGiven$ ./internal/sat"},
 
 	// The checker of unsatisfiable answers.
 	{"every lemma follows", "internal/refute/refute.go",
 		"return conflict != none",
-		"return true", "./internal/refute"},
+		"return true", "-run=^TestALemmaThatDoesNotFollowIsAFlaw$ ./internal/refute"},
 
 	// Rechecking proofs by running them.
 	{"int16 inputs aren't rechecked", "internal/verdict/recheck.go",
 		"case reflect.Int8, reflect.Uint8, reflect.Int16, reflect.Uint16:",
-		"case reflect.Int8, reflect.Uint8, reflect.Uint16:", "./internal/verdict"},
+		"case reflect.Int8, reflect.Uint8, reflect.Uint16:", "-run=^TestProofIsRunOnEveryNegativeInputToo$ ./internal/verdict"},
 	{"a recheck that returns false passes", "internal/verdict/recheck.go",
 		"case !returned:",
-		"case !returned && prop.IsNil():", "./internal/verdict"},
+		"case !returned && prop.IsNil():", "-run=^TestProofThatRunningTheCodeOnEveryInputContradictsIsAnInternalError$ ./internal/verdict"},
 	{"Given skips inputs outside a recheck too", "prove/prove.go",
 		"if !cond && verdict.Rechecking() {",
-		"if !cond {", "./internal/verdict"},
+		"if !cond {", "-run=^TestGivenCalledOutsideAProofDoesNothingEvenWhileOneIsRunning$ ./internal/verdict"},
 
 	// Running proofs for coverage.
 	{"a run for coverage that returns false passes", "internal/verdict/coverage.go",
 		"case !returned:",
-		"case !returned && prop.IsNil():", "./internal/verdict"},
+		"case !returned && prop.IsNil():", "-run=^TestProofThatARunForCoverageContradictsIsAnInternalError$ ./internal/verdict"},
 	{"coverage forgets when a function is called", "internal/symex/arrive.go",
 		"a.called = term.And(before, ex.survives(n))",
 		"a.called = before", "-run=^TestCoverage ./prove"},
@@ -219,10 +220,21 @@ var mutants = []mutant{
 		"_ = cond", "-run=^TestCoverage ./prove"},
 }
 
+// part and parts split the bugs between runs that can go at the same time:
+// this run tries every parts-th bug, starting at part.
+var (
+	part  = flag.Int("mutants.part", 0, "which of the parts to run, from 0")
+	parts = flag.Int("mutants.parts", 1, "how many parts the bugs are split into")
+)
+
 func TestEveryPlantedBugIsCaught(t *testing.T) {
 	t.Parallel()
+	require.Less(t, *part, *parts, "-mutants.part must be less than -mutants.parts")
 	root := moduleRoot(t)
-	for _, m := range mutants {
+	for i, m := range mutants {
+		if i%*parts != *part {
+			continue
+		}
 		t.Run(m.name, func(t *testing.T) {
 			t.Parallel()
 			overlay := planted(t, root, m)
