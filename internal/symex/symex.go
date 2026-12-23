@@ -29,7 +29,6 @@
 package symex
 
 import (
-	"errors"
 	"fmt"
 	"go/ast"
 	"go/constant"
@@ -42,7 +41,6 @@ import (
 	"golang.org/x/tools/go/ssa"
 
 	"github.com/lordtatty/proofs/internal/sat"
-	"github.com/lordtatty/proofs/internal/solve"
 	"github.com/lordtatty/proofs/internal/term"
 )
 
@@ -62,7 +60,7 @@ type Options struct {
 	// MaxLength is how many elements to keep track of in each slice of
 	// unknown length. Zero means DefaultMaxLength.
 	MaxLength int
-	// Deadline is when to give up, with solve.ErrOutOfTime. Zero means never.
+	// Deadline is when to give up, with a *TooSlowError. Zero means never.
 	Deadline time.Time
 	// MayFuse says that Go may work out x*y + z for floats as if with one
 	// rounding, which depends on the processor.
@@ -112,6 +110,10 @@ type Translation struct {
 
 	// Arrivals says when each piece of code is reached, if Options.Arrivals is set.
 	Arrivals []*Arrival
+
+	// Calls lists the calls that the code makes, in the order it starts them.
+	Calls []*Call
+	made  []made // see MadeBy
 }
 
 // Input describes an unknown value given to the function, by the variables
@@ -189,7 +191,7 @@ func (e *UnsupportedError) Error() string {
 }
 
 // Translate turns fn into a formula. fn must return one value or none. The
-// error is an *UnsupportedError or solve.ErrOutOfTime.
+// error is an *UnsupportedError or a *TooSlowError.
 func Translate(fn *ssa.Function, opts Options) (tr *Translation, err error) {
 	defer returnGivingUp(&tr, &err)
 	if !hasSource(fn) {
@@ -218,17 +220,14 @@ func Translate(fn *ssa.Function, opts Options) (tr *Translation, err error) {
 }
 
 // returnGivingUp, when deferred, returns a panic with an *UnsupportedError or
-// solve.ErrOutOfTime as err. Giving up deep inside an inlined call is easiest
-// by unwinding straight out.
+// a *TooSlowError as err. Giving up deep inside an inlined call is easiest by
+// unwinding straight out.
 func returnGivingUp(tr **Translation, err *error) {
 	switch r := recover().(type) {
 	case nil:
 	case *UnsupportedError:
 		*tr, *err = nil, r
-	case error:
-		if !errors.Is(r, solve.ErrOutOfTime) {
-			panic(r)
-		}
+	case *TooSlowError:
 		*tr, *err = nil, r
 	default:
 		panic(r)
@@ -243,7 +242,7 @@ func newTranslator(opts Options) *translator {
 		opts.MaxLength = DefaultMaxLength
 	}
 	t := &translator{
-		opts: opts, zones: newZones(), shared: map[*ssa.Global]*object{}, spans: newSpans(), products: map[*term.Term]bool{}, tables: map[place]*table{},
+		opts: opts, began: time.Now(), zones: newZones(), shared: map[*ssa.Global]*object{}, spans: newSpans(), products: map[*term.Term]bool{}, tables: map[place]*table{},
 		readings: map[ast.Node]readings{}, beforeCalls: map[*ssa.Function]map[token.Pos]bool{}, earlyReads: map[*ssa.Call][]earlyRead{},
 	}
 	if opts.Arrivals {
@@ -287,6 +286,8 @@ func (t *translator) translation(params []Input, in *inputs, out outcome, result
 		MaxLength:   max(opts.MaxLength, 0),
 		Guesses:     out.guesses,
 		Arrivals:    t.arrivals.all(),
+		Calls:       t.calls,
+		made:        t.made,
 	}
 }
 
@@ -307,6 +308,10 @@ type translator struct {
 	products map[*term.Term]bool     // which floats may be a product, see mayBeProduct
 	readings map[ast.Node]readings   // see readingsAround
 	arrivals *arrivals               // nil unless Options.Arrivals is set
+	began    time.Time               // when this started
+	calls    []*Call                 // those followed so far, in the order they started
+	calling  *Call                   // the last of them that hasn't ended, if any
+	made     []made                  // the values worked out so far, in order
 	guessing string                  // what calls code that Go may never run, which mustn't narrow the inputs or check anything; see applied
 
 	earlyReads  map[*ssa.Call][]earlyRead            // those worked out so far
@@ -316,9 +321,11 @@ type translator struct {
 // giveUpIfLate unwinds, for returnGivingUp, if the deadline has passed.
 func (t *translator) giveUpIfLate() {
 	if sat.Passed(t.opts.Deadline) {
-		panic(solve.ErrOutOfTime)
+		t.giveUp()
 	}
 }
+
+func (t *translator) giveUp() { panic(&TooSlowError{Calls: t.calls, Took: time.Since(t.began)}) }
 
 // unknown returns a new bool that Go doesn't promise either way, such as
 // whether an append finds spare capacity.
@@ -547,6 +554,7 @@ func (ex *exec) merge(n *node) {
 			vals[i] = ex.valueIn(e.from.env, phi.Edges[predIndex(n.block, e.from.block)])
 		}
 		n.env[phi] = firstWhere(conds, vals)
+		ex.t.makes(n.env[phi])
 	}
 }
 
@@ -559,6 +567,7 @@ func (ex *exec) instruction(n *node, instr ssa.Instruction) {
 	for _, valueOf := range []func(*node, ssa.Instruction) (value, bool){ex.operation, ex.memory, ex.collection} {
 		if v, ok := valueOf(n, instr); ok {
 			n.env[instr.(ssa.Value)] = v
+			ex.t.makes(v)
 			return
 		}
 	}
@@ -1042,13 +1051,17 @@ func (ex *exec) applied(n *node, in ssa.CallInstruction, c closure, args []value
 		ex.check(n, in, args[0].(*term.Term))
 		return nil
 	}
+	defer ex.t.follows(callee, ex.fn, in.Pos())()
 	stoppable := n.stoppable
 	n.stoppable = nil // what a modelled function calls isn't the deferred call
-	if v, ok := ex.modelled(n, in, callee, args); ok {
-		return v
+	panics, limits := len(ex.out.panics), len(ex.out.limits)
+	v, ok := ex.modelled(n, in, callee, args)
+	if !ok {
+		n.stoppable = stoppable
+		v = ex.result(n, in, c, args)
 	}
-	n.stoppable = stoppable
-	return ex.result(n, in, c, args)
+	ex.makesByCall(n, args, v, ex.out.panics[panics:], ex.out.limits[limits:])
+	return v
 }
 
 // result follows a call to c, as part of in, and returns its result, or nil if

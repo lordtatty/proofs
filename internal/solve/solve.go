@@ -27,12 +27,19 @@ import (
 // ErrOutOfTime means that the deadline came before the answer.
 var ErrOutOfTime = errors.New("out of time")
 
+// TooHardError is an ErrOutOfTime that says how much of the work each term took.
+type TooHardError struct{ Effort map[*term.Term]uint64 }
+
+func (e *TooHardError) Error() string { return ErrOutOfTime.Error() }
+
+func (e *TooHardError) Unwrap() error { return ErrOutOfTime }
+
 // Check looks for values of the variables that make every assertion true.
 // Each assertion must be a boolean term.
 //
 // If such values exist it returns them and true. If not, it returns false:
 // the assertions contradict each other, for every possible value. The error is
-// ErrOutOfTime or nil. A zero deadline means there is none.
+// a *TooHardError or nil. A zero deadline means there is none.
 func Check(deadline time.Time, assertions ...*term.Term) (term.Env, bool, error) {
 	return Simplest(deadline, nil, assertions...)
 }
@@ -54,11 +61,11 @@ func Simplest(deadline time.Time, prefer []*term.Term, assertions ...*term.Term)
 		b.s.AddClause(b.blast(a)[0])
 	}
 	if b.s.Late() { // so the circuits may be incomplete
-		return nil, false, ErrOutOfTime
+		return nil, false, b.tooHard()
 	}
 	switch b.s.Solve() {
 	case sat.Unknown:
-		return nil, false, ErrOutOfTime
+		return nil, false, b.tooHard()
 	case sat.Unsatisfiable:
 		if err := refute.Flaw(b.s.Steps()); err != nil {
 			panic(fmt.Sprintf("solve: internal error: the SAT solver's answer doesn't check: %v", err))
@@ -99,6 +106,9 @@ type blaster struct {
 	sorts map[string]term.Sort
 	gates map[gate]sat.Lit    // the output of each gate already built, so equal gates are built once
 	divs  map[string]division // likewise for divisions, by their inputs
+
+	building *term.Term   // the term whose circuit is being built
+	builtFor []*term.Term // what each of the solver's variables is part of, in order
 }
 
 type division struct{ q, r []sat.Lit }
@@ -118,9 +128,25 @@ func newBlaster() *blaster {
 		gates: map[gate]sat.Lit{},
 		divs:  map[string]division{},
 	}
-	b.high = b.s.NewVar().Pos()
+	b.high = b.newVar()
 	b.s.AddClause(b.high)
 	return b
+}
+
+// newVar returns a new unknown bit for the term being built.
+func (b *blaster) newVar() sat.Lit {
+	b.builtFor = append(b.builtFor, b.building)
+	return b.s.NewVar().Pos()
+}
+
+// tooHard is the error for when the deadline has passed. Making a circuit's bit
+// counts as one step of work, and so does each conflict that involves it.
+func (b *blaster) tooHard() error {
+	effort := map[*term.Term]uint64{}
+	for v, t := range b.builtFor {
+		effort[t] += 1 + b.s.Effort(sat.Var(v))
+	}
+	return &TooHardError{Effort: effort}
 }
 
 func (b *blaster) low() sat.Lit { return b.high.Not() }
@@ -136,7 +162,10 @@ func (b *blaster) blast(t *term.Term) []sat.Lit {
 	if b.s.Late() {
 		return b.unknown(max(1, t.Sort().Width()))
 	}
+	outer := b.building
+	b.building = t
 	bits := b.build(t)
+	b.building = outer
 	b.terms[t] = bits
 	return bits
 }
@@ -307,7 +336,7 @@ func (b *blaster) variable(t *term.Term) []sat.Lit {
 func (b *blaster) unknown(n int) []sat.Lit {
 	bits := make([]sat.Lit, n)
 	for i := range bits {
-		bits[i] = b.s.NewVar().Pos()
+		bits[i] = b.newVar()
 	}
 	return bits
 }
@@ -531,7 +560,7 @@ func invert(x []sat.Lit) []sat.Lit {
 func (b *blaster) gate(op string, x, y, z sat.Lit) (out sat.Lit, built bool) {
 	g := gate{op, x, y, z}
 	if out, built = b.gates[g]; !built {
-		out = b.s.NewVar().Pos()
+		out = b.newVar()
 		b.gates[g] = out
 	}
 	return out, built

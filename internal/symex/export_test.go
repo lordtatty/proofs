@@ -2,6 +2,7 @@ package symex
 
 import (
 	"fmt"
+	"go/token"
 	"maps"
 	"slices"
 
@@ -196,3 +197,33 @@ func sorterOf(less [][]*term.Term, length *term.Term) *sorter {
 
 // SetByLinker is setByLinker, for tests.
 var SetByLinker = setByLinker
+
+// Folded is what the model of function name, such as "strings.ToLower", gives
+// for args, which are strings or a rune. It returns text, a rune or a bool.
+func Folded(name string, args ...any) any {
+	ex := &exec{t: newTranslator(Options{})}
+	c := modelledCall{n: &node{reach: term.True(), mem: memory{}}, in: &ssa.Call{}, name: name}
+	for _, arg := range args {
+		switch arg := arg.(type) {
+		case string:
+			c.args = append(c.args, constantString(nil, arg, token.NoPos))
+		case rune:
+			c.args = append(c.args, term.Int(32, int64(arg)))
+		}
+	}
+	v, _ := ex.foldCall(c)
+	switch v := v.(type) {
+	case *sliceVal:
+		var text []byte
+		for _, b := range ex.elements(c.n, v, byteType, token.NoPos)[:term.Eval(v.len, nil)] {
+			text = append(text, byte(term.Eval(b.(*term.Term), nil)))
+		}
+		return string(text)
+	case *term.Term:
+		if v.Sort().IsBool() {
+			return v.IsTrue()
+		}
+		return rune(term.Eval(v, nil))
+	}
+	return nil
+}

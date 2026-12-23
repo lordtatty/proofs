@@ -314,7 +314,7 @@ func TestNoAnswerAfterTheDeadline(t *testing.T) {
 		model, found, err := solve.Check(past, f)
 		assert.Nil(t, model)
 		assert.False(t, found)
-		assert.Equal(t, solve.ErrOutOfTime, err)
+		assert.ErrorIs(t, err, solve.ErrOutOfTime)
 	}
 }
 

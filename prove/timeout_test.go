@@ -1,6 +1,7 @@
 package prove_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -44,12 +45,6 @@ func TestProofThatTakesTooLongGivesUp(t *testing.T) {
 				func(a, b, c int) int { return a*b + a*c },
 				prove.Timeout(time.Second/2))
 		},
-		"to follow recursion": func(r *recorder) {
-			prove.ForAll(r, func(a, b int) bool {
-				prove.Given(a > 0 && b > 0)
-				return greatestCommonDivisor(a, b) > 0
-			}, prove.Timeout(time.Second/2))
-		},
 		"to unroll its loops": func(r *recorder) {
 			prove.ForAll(r, func(n int) bool {
 				total := 0
@@ -92,6 +87,39 @@ func TestProofThatTakesTooLongGivesUp(t *testing.T) {
 			assert.Less(t, time.Since(start), 3*time.Second)
 		})
 	}
+}
+
+func lowered(s string) string { return strings.ToLower(s) }
+
+func double(x int) int { return x + x }
+
+func distributes(a, b, c int) bool { return a*(b+c) == a*b+a*c }
+
+// One function has nearly all the work at every stage of each of these, so that
+// it doesn't matter how far a slow computer gets.
+func TestGivingUpNamesTheHardestCall(t *testing.T) {
+	const half = time.Second / 2
+	const hardest = ": gave up after 0.5 s, and the hardest part was the call to "
+	findsAll(t, map[string]func(testing.TB){
+		"timeout_test.go:92:55" + hardest + "strings.ToLower; limit the inputs": func(t testing.TB) {
+			prove.ForAll(t, func(a, b string) {
+				if lowered(a) != lowered(b) {
+					prove.Check(a != b)
+				}
+			}, prove.Timeout(half))
+		},
+		hardest + "distributes; ": func(t testing.TB) {
+			prove.ForAll(t, func(a, b, c int) bool {
+				return double(a) == 2*a && distributes(a, b, c)
+			}, prove.Timeout(half))
+		},
+		hardest + "greatestCommonDivisor; ": func(t testing.TB) { // before there is anything to solve
+			prove.ForAll(t, func(a, b int) bool {
+				prove.Given(a > 0 && b > 0)
+				return greatestCommonDivisor(a, b) > 0
+			}, prove.Timeout(half))
+		},
+	})
 }
 
 func TestSourceThatIsSlowToLoadDoesNotUseUpTheTimeout(t *testing.T) {

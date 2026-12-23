@@ -75,12 +75,17 @@ func arrivalsInModule(tr *symex.Translation) []*term.Term {
 	root := moduleRoot()
 	var whens []*term.Term
 	for _, a := range tr.Arrivals {
-		rel, err := filepath.Rel(root, a.File)
-		if err == nil && filepath.IsLocal(rel) && !strings.HasSuffix(rel, "_test.go") {
+		if isBeneath(root, a.File) && !strings.HasSuffix(a.File, "_test.go") {
 			whens = append(whens, a.When)
 		}
 	}
 	return whens
+}
+
+// isBeneath reports whether file is in dir or a directory in it.
+func isBeneath(dir, file string) bool {
+	rel, err := filepath.Rel(dir, file)
+	return err == nil && filepath.IsLocal(rel)
 }
 
 // moduleRoot returns the directory of the module being tested. Go runs the

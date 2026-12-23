@@ -106,6 +106,7 @@ type Solver struct {
 	qhead    int   // next trail position to propagate
 
 	activity []float64
+	effort   []uint64 // see Effort
 	varInc   float64
 	order    varHeap
 
@@ -143,6 +144,7 @@ func (s *Solver) NewVar() Var {
 	s.reason = append(s.reason, noReason)
 	s.phase = append(s.phase, false)
 	s.activity = append(s.activity, 0)
+	s.effort = append(s.effort, 0)
 	s.seen = append(s.seen, false)
 	s.watches = append(s.watches, nil, nil)
 	s.order.insert(v)
@@ -502,7 +504,11 @@ func (s *Solver) nextDecision() (Lit, bool) {
 	return 0, false
 }
 
+// Effort returns how many conflicts v has had a part in.
+func (s *Solver) Effort(v Var) uint64 { return s.effort[v] }
+
 func (s *Solver) bumpActivity(v Var) {
+	s.effort[v]++
 	s.activity[v] += s.varInc
 	if s.activity[v] > 1e100 {
 		for i := range s.activity {

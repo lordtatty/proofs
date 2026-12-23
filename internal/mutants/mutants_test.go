@@ -155,6 +155,23 @@ var mutants = []mutant{
 		"if tg.obj.tooFar {",
 		"if false {", "-run=^TestChainsLongerThanAreCovered ./prove"},
 
+	// Text.
+	{"only letters with the same lower case match", "internal/symex/fold.go",
+		"newRuneMap(leastFolded, 0, runeBits)",
+		"newRuneMap(unicode.ToLower, 0, runeBits)", "-run=^TestCaseOfEveryRuneIsAsInGo$ ./internal/symex"},
+	{"a space of two bytes stays at the end", "internal/symex/fold.go",
+		"w <= min(3, i); w++",
+		"w <= 1; w++", "-run=^TestCaseAndSpaces ./internal/symex"},
+	{"text matches what it is the start of", "internal/symex/fold.go",
+		"same := term.Eq(a.len, b.len)",
+		"same := term.True()", "-run=^TestRulesThatSomeTextBreaks$ ./prove"},
+	{"what is past the end of a text is trimmed", "internal/symex/fold.go",
+		"term.And(t.reaches(i+w), t.spaceAt(i, w))",
+		"t.spaceAt(i, w)", "-run=^TestCaseAndSpaces ./internal/symex"},
+	{"a call is blamed for work that it didn't do", "internal/verdict/hardest.go",
+		"work[name] > total/2",
+		"work[name] > 0", "-run=^TestHardestCall ./internal/verdict"},
+
 	// prove.Check.
 	{"a failed check is forgotten", "internal/symex/check.go",
 		"ex.out.panics = append(ex.out.panics, site)",

@@ -1,6 +1,7 @@
 package exams_test
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -40,4 +41,20 @@ func TestExamThatCannotChangeNeverCanAgain(t *testing.T) {
 			prove.Check(!exam.CanChange(later))
 		}
 	}, prove.MaxLength(1))
+}
+
+func TestAnswerIsRefusedJustWhenItReadsLikeAnother(t *testing.T) {
+	prove.ForAll(t, func(answers []string, more string) {
+		taken := slices.ContainsFunc(answers, func(a string) bool { return exams.ReadTheSame(a, more) })
+
+		_, err := exams.AddAnswer(answers, more)
+
+		prove.Check((err != nil) == taken)
+	}, prove.MaxLength(4))
+}
+
+func TestAnswersThatDifferOnlyInCaseOrSpacesReadTheSame(t *testing.T) {
+	prove.ForAll(t, func(answer string) {
+		prove.Check(exams.ReadTheSame(answer, " "+answer+"\n"))
+	}, prove.MaxLength(4))
 }

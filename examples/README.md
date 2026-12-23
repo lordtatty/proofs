@@ -24,7 +24,7 @@ Apart from the bugs in `bugs`, every property here is proved, so `-v` shows
 | `discounts` | Functions that take and return functions |
 | `rollback` | `defer`, and recovering from a panic |
 | `stock` | Maps, and loops over them in every possible order |
-| `exams` | Times, code that reads the clock, and a type that contains itself |
+| `exams` | Times, code that reads the clock, a type that contains itself, and text compared without its case or spaces |
 | [`bugs`](bugs/README.md) | Classic Go bugs, each caught by a proof that its fixed version passes |
 
 ## Writing a property

@@ -1,8 +1,10 @@
-// Package exams shows times: signing off an exam and noting when.
+// Package exams shows times and text: signing off an exam and noting when, and
+// telling apart the answers to choose from.
 package exams
 
 import (
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -39,4 +41,23 @@ func SignOff(exam Exam) (Exam, error) {
 // until a day after it is signed off.
 func (e Exam) CanChange(at time.Time) bool {
 	return e.SignedOffAt == nil || at.Before(e.SignedOffAt.Add(24*time.Hour))
+}
+
+// ErrTaken is why an answer can't be added next to one that reads the same.
+var ErrTaken = errors.New("there is already an answer like that")
+
+// AddAnswer returns answers with one more to choose from.
+func AddAnswer(answers []string, more string) ([]string, error) {
+	for _, a := range answers {
+		if ReadTheSame(a, more) {
+			return answers, ErrTaken
+		}
+	}
+	return append(answers, more), nil
+}
+
+// ReadTheSame reports whether two answers look alike, whatever their case and
+// the spaces around them.
+func ReadTheSame(a, b string) bool {
+	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 }

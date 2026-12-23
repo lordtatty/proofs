@@ -154,12 +154,6 @@ func verdictOn(prop reflect.Value, cfg config, find func(*locate.Finder) (transl
 		v, err = verdictUsing(prop, cfg, &everywhere, find)
 	}
 	switch {
-	case errors.Is(err, solve.ErrOutOfTime):
-		return verdict.Verdict{
-			Outcome: verdict.CannotProve,
-			Reason:  fmt.Sprintf("gave up after %v s", cfg.timeout.Seconds()),
-			Remedy:  "limit the inputs with prove.Given, or allow more time with prove.Timeout",
-		}
 	case errors.As(err, &unsupported):
 		return verdict.Verdict{Outcome: verdict.CannotProve, Pos: unsupported.Pos, Reason: "unsupported: " + unsupported.What}
 	case err != nil:
@@ -177,10 +171,16 @@ func verdictUsing(prop reflect.Value, cfg config, finder *locate.Finder, find fu
 	start := time.Now()
 	limits := cfg.limits()
 	tr, err := translate(limits)
+	if errors.Is(err, solve.ErrOutOfTime) {
+		return cfg.gaveUp(verdict.Hardest(nil, err)), nil
+	}
 	if err != nil {
 		return verdict.Verdict{}, err
 	}
 	v, err := verdict.Of(prop, tr, limits.Deadline)
+	if errors.Is(err, solve.ErrOutOfTime) {
+		return cfg.gaveUp(verdict.Hardest(tr, err)), nil
+	}
 	if err == nil && v.Outcome == verdict.Proved && !cfg.skipRecheck {
 		v = rechecked(prop, tr, cfg.recheckDeadline(time.Since(start), limits.Deadline), v)
 	}
@@ -188,6 +188,21 @@ func verdictUsing(prop reflect.Value, cfg config, finder *locate.Finder, find fu
 		return shownToCoverage(prop, tr, limits.Deadline, v)
 	}
 	return v, err
+}
+
+// gaveUp is the verdict when time runs out, mostly spent on hardest unless it
+// is nil.
+func (c config) gaveUp(hardest *symex.Call) verdict.Verdict {
+	v := verdict.Verdict{
+		Outcome: verdict.CannotProve,
+		Reason:  fmt.Sprintf("gave up after %v s", c.timeout.Seconds()),
+		Remedy:  "limit the inputs with prove.Given, or allow more time with prove.Timeout",
+	}
+	if hardest != nil {
+		v.Pos = hardest.Pos
+		v.Reason += ", and the hardest part was the call to " + hardest.Name
+	}
+	return v
 }
 
 // recheckDeadline returns when a recheck that starts now must stop, after a

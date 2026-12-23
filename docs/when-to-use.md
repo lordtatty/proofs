@@ -221,8 +221,11 @@ It never passes without a proof.
   integers, `unicode` and `unicode/utf8` mostly are. So are the simpler
   functions in `math`, such as `Abs`, `Floor`, `Round`, `Sqrt`, `Max` and
   `IsNaN`. `math.Exp`, `math.Log` and `math.Hypot` aren't
-  yet. Changing the case of text that isn't plain ASCII is slow, so keep
-  `MaxLength` at 1 or 2 there. Leaving your module adds about a second to a
+  yet. Rules that ignore case and the spaces around text usually take a few
+  seconds with `MaxLength` at 4, if they use `strings.EqualFold` and
+  `strings.TrimSpace`. `strings.ToLower` and `strings.ToUpper` are slower, so
+  keep it at 2 or 3 there, or say with `prove.Given` that the text is plain
+  ASCII. Leaving your module adds about a second to a
   package's tests. `slices.SortFunc` is followed through Go's own code, so a
   rule that depends on how it orders equal elements is proved only for the
   Go version you run; use `slices.SortStableFunc` if that order matters.
@@ -255,7 +258,8 @@ It never passes without a proof.
   numbers can be too many. Making them from small integers helps, as in
   `float64(pence) / 100` where `pence` is a `uint8` or `uint16`. A merge sort, or a greatest common divisor or
   Collatz function on any `int`, usually fails with "cannot prove: gave up
-  after 60 s" (`prove.Timeout` changes how long it tries). Limit the inputs
+  after 60 s" (`prove.Timeout` changes how long it tries). If most of the work
+  was on one function, the message names it and a call to it. Limit the inputs
   tightly with `prove.Given` (numbers below 32, say) or `prove.MaxLength`.
 
 ## What it will never do
