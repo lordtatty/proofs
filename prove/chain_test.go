@@ -26,6 +26,8 @@ type (
 
 type loop *loop
 
+type ring [2]*ring
+
 // ends reports whether there are at most most steps from s on.
 func ends(s *step, most int) bool {
 	for range most {
@@ -129,6 +131,9 @@ func TestRulesThatSomeChainBreaks(t *testing.T) {
 		},
 		"counterexample: r = &{Exit:&{To:r}}": func(t testing.TB) {
 			prove.ForAll(t, func(r *room) bool { return r == nil || r.Exit == nil || r.Exit.To != r }, prove.MaxLength(2))
+		},
+		"counterexample: r = &[&[(*r)[0] (*r)[0]] (*r)[0]]": func(t testing.TB) {
+			prove.ForAll(t, func(r *ring) bool { return r == nil || r[0] == nil || r[0] == r || r[0] != r[1] }, prove.MaxLength(2))
 		},
 		"counterexample: l = &l": func(t testing.TB) {
 			prove.ForAll(t, func(l loop) bool { return l == nil || *l != l }, prove.MaxLength(2))

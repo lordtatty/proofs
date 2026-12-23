@@ -245,8 +245,13 @@ func (in *inputs) pointer(name string, typ, elem types.Type, pos token.Pos) (*po
 
 	in.exists = term.And(exists, term.Not(term.Or(desc.IsNil, same)))
 	obj := &object{name: name}
-	inner := name
-	if _, ok := elem.Underlying().(*types.Struct); !ok {
+	var inner string
+	switch elem.Underlying().(type) {
+	case *types.Struct:
+		inner = name
+	case *types.Array, *types.Slice, *types.Map:
+		inner = "(*" + name + ")" // as *name[0] is what name[0] points at
+	default:
 		inner = "*" + name // whether it is nil is another question
 	}
 	val := nilWhen(desc.IsNil, obj)

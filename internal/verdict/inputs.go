@@ -90,7 +90,11 @@ func (s shower) shownPointer(name string, v reflect.Value) string {
 		}
 		s.names[v.UnsafePointer()] = name
 	}
-	if v.Elem().Kind() != reflect.Struct {
+	switch v.Elem().Kind() {
+	case reflect.Struct:
+	case reflect.Array, reflect.Slice, reflect.Map:
+		name = "(*" + name + ")" // as *name[0] is what name[0] points at
+	default:
 		name = "*" + name
 	}
 	return "&" + s.shown(name, v.Elem())
