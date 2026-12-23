@@ -137,10 +137,23 @@ var mutants = []mutant{
 		"if len(u.order) < len(made) {",
 		"if false {", "-run=^TestLoopWithTwoWaysIn ./prove"},
 
+	// What the linker and the names of inputs can change.
+	{"a variable that the linker sets keeps its first value", "internal/symex/shared.go",
+		`s.Key == "-ldflags" && strings.Contains(s.Value, name+"=")`,
+		`s.Key == "-ldflags" && strings.Contains(s.Value, name+"==")`, "./internal/symex"},
+	{"a parameter's name can clash with whether another is nil", "internal/symex/value.go",
+		`IsNil: in.variable(name+" is nil", term.Bool)}
+	exists, same := in.exists, term.False()`,
+		`IsNil: in.variable(name+"==nil", term.Bool)}
+	exists, same := in.exists, term.False()`, "-run=CalledNil ./prove"},
+
 	// Finding the source of a property.
 	{"a proof is taken for an earlier one", "internal/locate/locate.go",
 		"if isFile(start.Filename, at.File) && start.Line <= at.Line && at.Line <= end.Line {",
 		"if isFile(start.Filename, at.File) || at.Line <= end.Line {", "-run=ProofIsNot|IsNotTaken ./prove"},
+	{"a test built with -race is proved without it", "internal/locate/locate.go",
+		`case "-race", "-msan", "-asan":`,
+		`case "-msan", "-asan":`, "./internal/locate"},
 
 	// Bit-blasting formulas into clauses.
 	{"and rules out both inputs true", "internal/solve/solve.go",

@@ -221,7 +221,7 @@ func (in *inputs) value(name string, typ types.Type, pos token.Pos) (value, Inpu
 // earlier one that may point at the same variable, or the only one to a
 // variable of its own.
 func (in *inputs) pointer(name string, typ, elem types.Type, pos token.Pos) (*pointerVal, Input) {
-	desc := Input{Name: name, IsNil: in.variable(name+"==nil", term.Bool)}
+	desc := Input{Name: name, IsNil: in.variable(name+" is nil", term.Bool)}
 	exists, same := in.exists, term.False()
 	var others []inputPointer
 	for _, other := range in.pointers {
@@ -266,7 +266,7 @@ func (in *inputs) slice(name string, elem types.Type, pos token.Pos) (*sliceVal,
 	elems, desc := in.sequence(array, "slice", "elements", elem, pos)
 	in.mem[array] = elems
 
-	desc.IsNil = in.variable(name+"==nil", term.Bool)
+	desc.IsNil = in.variable(name+" is nil", term.Bool)
 	in.assume = term.And(in.assume, term.Implies(desc.IsNil, term.Eq(desc.Len, term.Int(64, 0))))
 	return &sliceVal{
 		array: nilWhen(desc.IsNil, array), off: term.Int(64, 0),
@@ -287,7 +287,7 @@ func (in *inputs) text(name string, pos token.Pos) (*sliceVal, Input) {
 
 // err returns an unknown error, which may be nil.
 func (in *inputs) err(name string, pos token.Pos) (*interfaceVal, Input) {
-	desc := Input{Name: name, IsNil: in.variable(name+"==nil", term.Bool)}
+	desc := Input{Name: name, IsNil: in.variable(name+" is nil", term.Bool)}
 	exists, before := in.exists, len(in.long)
 	in.exists = term.And(exists, term.Not(desc.IsNil))
 	text, textDesc := in.text(name+".Error()", pos)
@@ -367,7 +367,7 @@ func (in *inputs) mapping(name string, typ *types.Map, pos token.Pos) (*pointerV
 	in.mem[obj] = m
 	in.assumeDifferentKeys(m, typ, pos)
 
-	desc.IsNil = in.variable(name+"==nil", term.Bool)
+	desc.IsNil = in.variable(name+" is nil", term.Bool)
 	in.assume = term.And(in.assume, term.Implies(desc.IsNil, term.Eq(desc.Len, term.Int(64, 0))))
 	return nilWhen(desc.IsNil, obj), desc
 }

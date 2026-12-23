@@ -59,6 +59,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -139,6 +140,13 @@ type translator func(symex.Options) (*symex.Translation, error)
 // verdictOn returns what is known about the property prop. find finds its
 // source, which doesn't count towards the timeout.
 func verdictOn(prop reflect.Value, cfg config, find func(*locate.Finder) (translator, error)) verdict.Verdict {
+	if strconv.IntSize != 64 {
+		return verdict.Verdict{
+			Outcome: verdict.CannotProve,
+			Reason:  fmt.Sprintf("int has %d bits here, and proofs are about 64", strconv.IntSize),
+			Remedy:  "run this test on a 64-bit processor",
+		}
+	}
 	v, err := verdictUsing(prop, cfg, &inModule, find)
 	var unsupported *symex.UnsupportedError
 	if errors.As(err, &unsupported) && unsupported.NoSource {

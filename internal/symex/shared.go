@@ -3,7 +3,9 @@ package symex
 import (
 	"go/token"
 	"go/types"
+	"runtime/debug"
 	"slices"
+	"strings"
 
 	"golang.org/x/tools/go/ssa"
 
@@ -41,6 +43,9 @@ func (ex *exec) sharedVar(g *ssa.Global, pos token.Pos) *pointerVal {
 			panic(noSource(uses.noSource, ex.fn, pos))
 		}
 		unsupported(ex.fn, pos, what+", which other code may change")
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && setByLinker(g.Pkg.Pkg.Path()+"."+g.Name(), info.Settings) {
+		unsupported(ex.fn, pos, what+", which -ldflags -X sets")
 	}
 	if len(steps) == 0 && setElsewhere(g) {
 		unsupported(ex.fn, pos, what+", which may be set by something other than Go code")
@@ -136,6 +141,15 @@ func writesTo(instr ssa.Instruction) ssa.Value {
 func setElsewhere(g *ssa.Global) bool {
 	return slices.ContainsFunc(g.Pkg.Pkg.Imports(), func(p *types.Package) bool {
 		return p.Path() == "embed" || p.Path() == "unsafe"
+	})
+}
+
+// setByLinker reports whether the test binary, built with settings, was given
+// another first value for the package-level variable called name, which comes
+// after its package's path.
+func setByLinker(name string, settings []debug.BuildSetting) bool {
+	return slices.ContainsFunc(settings, func(s debug.BuildSetting) bool {
+		return s.Key == "-ldflags" && strings.Contains(s.Value, name+"=")
 	})
 }
 

@@ -172,3 +172,6 @@ func StableOrderIsSorted(less [][]*term.Term, length *term.Term) (sorted, consis
 	st := &sorter{s: &sliceVal{len: length}, before: make([]value, len(less))}
 	return st.isSorted(st.stableOrder(less), less), st.isConsistent(less)
 }
+
+// SetByLinker is setByLinker, for tests.
+var SetByLinker = setByLinker

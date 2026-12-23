@@ -1,6 +1,7 @@
 package symex_test
 
 import (
+	"runtime/debug"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -360,4 +361,12 @@ func returnedEntries(a, b int8) int8 {
 		return b
 	}
 	return f.amount + b
+}
+
+func TestFindsVariablesThatTheLinkerSets(t *testing.T) {
+	settings := []debug.BuildSetting{{Key: "-ldflags", Value: "-s -X 'example.com/app/config.Mode=live'"}}
+
+	assert.True(t, symex.SetByLinker("example.com/app/config.Mode", settings))
+	assert.False(t, symex.SetByLinker("example.com/app/config.Mod", settings))
+	assert.False(t, symex.SetByLinker("example.com/app/config.Mode", nil))
 }

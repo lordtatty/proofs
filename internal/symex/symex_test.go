@@ -1740,7 +1740,7 @@ func TestParametersAreDescribedByTheVariablesThatMakeThemUp(t *testing.T) {
 			{
 				Name:  "o.Tags",
 				Len:   term.Var("len(o.Tags)", term.BV(64)),
-				IsNil: term.Var("o.Tags==nil", term.Bool),
+				IsNil: term.Var("o.Tags is nil", term.Bool),
 				Parts: []symex.Input{{
 					Name:  "o.Tags[0]",
 					Len:   term.Var("len(o.Tags[0])", term.BV(64)),

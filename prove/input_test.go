@@ -360,3 +360,12 @@ func TestAPointerMayPointAtNil(t *testing.T) {
 		},
 	})
 }
+
+func TestPointerParameterCalledNilIsNotTakenForNil(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, func(nil, p *int) bool { //nolint:predeclared // Go allows it
+		var none *int
+		return p != none
+	})
+	assert.Equal(t, []string{"counterexample: nil = &0, p = nil"}, r.errors)
+}

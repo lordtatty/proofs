@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime/debug"
 	"strings"
 	"testing"
 
@@ -110,6 +111,14 @@ func TestSourceThatDoesNotCompileIsAnError(t *testing.T) {
 	assert.ErrorContains(t, err, "locate: loading "+filepath.Dir(file)+": ")
 }
 
+func TestSourceWithNoFullPathIsAnError(t *testing.T) {
+	var f locate.Finder
+
+	_, err := f.Property("github.com/lordtatty/proofs/prove/call_test.go", 3)
+
+	assert.EqualError(t, err, "locate: the test doesn't say where its source is, as when built with -trimpath")
+}
+
 func TestTwoCallsOnOneLineAreAnError(t *testing.T) {
 	// given a line with two calls, where only the line is known
 	var f locate.Finder
@@ -147,4 +156,13 @@ func TestConfirmsOnlyTheFunctionThatIsRunning(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Error(t, locate.Confirm(fn, reflect.ValueOf(TestFindsANamedFunction)))
+}
+
+func TestLoadsTheFilesTheTestWasBuiltWith(t *testing.T) {
+	assert.Equal(t, []string{"-race=true", "-tags=demo,slow"}, locate.FileFlags([]debug.BuildSetting{
+		{Key: "-compiler", Value: "gc"},
+		{Key: "-race", Value: "true"},
+		{Key: "-tags", Value: "demo,slow"},
+		{Key: "GOARCH", Value: "amd64"},
+	}))
 }
