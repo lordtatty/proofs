@@ -88,7 +88,10 @@ func (st *sorter) lessOf(n *node) [][]*term.Term {
 			path := n.when(both)
 			saved := ex.out
 			ex.out = outcome{assume: term.True()}
+			outer := ex.t.guessing
+			ex.t.guessing = st.name + " with a less function"
 			result := ex.calledValue(path, st.in, st.less, []value{term.Int(64, int64(i)), term.Int(64, int64(j))})
+			ex.t.guessing = outer
 			called := ex.out
 			ex.out = saved
 			ex.out.assume = term.And(ex.out.assume, called.assume)

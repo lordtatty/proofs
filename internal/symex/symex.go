@@ -273,6 +273,7 @@ type translator struct {
 	tables   map[place]*table        // those that the property uses a row of
 	rows     []Row                   // the same, in the order they were found
 	products map[*term.Term]bool     // which floats may be a product, see mayBeProduct
+	guessing string                  // what calls code that Go may never run, which mustn't narrow the inputs; see applied
 }
 
 // giveUpIfLate unwinds, for returnGivingUp, if the deadline has passed.
@@ -978,6 +979,9 @@ func (ex *exec) followed(n *node, in ssa.CallInstruction, callee value, args []v
 func (ex *exec) applied(n *node, in ssa.CallInstruction, c closure, args []value) value {
 	callee := c.fn
 	if callee.Pkg != nil && callee.Pkg.Pkg.Path() == assumePkg && callee.Name() == assumeName {
+		if ex.t.guessing != "" {
+			unsupported(ex.fn, in.Pos(), ex.t.guessing+" that calls prove.Given")
+		}
 		ex.out.assume = term.And(ex.out.assume, term.Implies(ex.arrivesAt(n), args[0].(*term.Term)))
 		return nil
 	}

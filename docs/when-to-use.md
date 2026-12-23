@@ -168,8 +168,8 @@ It never passes without a proof.
   depending on an order Go doesn't promise, never proved. A `less` that
   reads anything but the two elements it compares, such as another slice or
   `i` and `j` themselves, isn't a consistent ordering (`<=`, say) or can
-  panic gives "cannot prove", and one that changes anything is
-  unsupported. These are slow: keep `prove.MaxLength` at 6 or less, as at 7
+  panic gives "cannot prove", and one that changes anything or calls
+  `prove.Given` is unsupported. These are slow: keep `prove.MaxLength` at 6 or less, as at 7
   or more they give up after 60 s.
 - **Can be slow:** rules that mix several multiplications or divisions, long
   slices, and some recursion. With floats, two multiplications of unknown

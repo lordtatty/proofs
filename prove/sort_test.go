@@ -149,3 +149,71 @@ func TestSortSliceStableIsProvedToGiveWhatSlicesSortStableFuncGives(t *testing.T
 	assert.Equal(t, []string{"proved for all inputs up to length 3"}, r.logs)
 	assert.Empty(t, r.errors)
 }
+
+func TestGivenInsideLessIsUnsupported(t *testing.T) {
+	cases := map[string]func(testing.TB){
+		"on the indexes": func(r testing.TB) {
+			prove.ForAll(r, func(all []int8) bool {
+				sort.Slice(all, func(i, j int) bool { prove.Given(i != j); return all[i] < all[j] })
+				return len(all) == 0
+			}, prove.MaxLength(2))
+		},
+		"on the elements": func(r testing.TB) {
+			prove.ForAll(r, func(all []int8) bool {
+				sort.Slice(all, func(i, j int) bool { prove.Given(all[i] != all[j]); return all[i] < all[j] })
+				return len(all) < 2
+			}, prove.MaxLength(2))
+		},
+		"that is false": func(r testing.TB) {
+			prove.ForAll(r, func(all []int8) bool {
+				sort.Slice(all, func(i, j int) bool { prove.Given(false); return all[i] < all[j] })
+				return len(all) == 0
+			}, prove.MaxLength(2))
+		},
+		"in a helper": func(r testing.TB) {
+			prove.ForAll(r, func(all []int8) bool {
+				sort.Slice(all, func(i, j int) bool { return lessGiven(all[i], all[j]) })
+				return len(all) < 2
+			}, prove.MaxLength(2))
+		},
+		"after a sort inside less": func(r testing.TB) {
+			prove.ForAll(r, func(all []int8) bool {
+				sort.Slice(all, func(i, j int) bool {
+					pair := []int8{all[j], all[i]}
+					sort.Slice(pair, func(a, b int) bool { return pair[a] < pair[b] })
+					prove.Given(i != j)
+					return all[i] < all[j]
+				})
+				return len(all) == 0
+			}, prove.MaxLength(2))
+		},
+	}
+	for name, run := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newRecorder(t)
+			run(r)
+			assert.Empty(t, r.logs)
+			if assert.Len(t, r.errors, 1) {
+				assert.Regexp(t, `^cannot prove: sort_test\.go:\d+:\d+: unsupported: sort\.Slice with a less function that calls prove\.Given$`, r.errors[0])
+			}
+		})
+	}
+}
+
+func TestGivenInsideLessOfSliceStableIsUnsupported(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, func(all []int8) bool {
+		sort.SliceStable(all, func(i, j int) bool { prove.Given(i != j); return all[i] < all[j] })
+		return len(all) == 0
+	}, prove.MaxLength(2))
+	assert.Empty(t, r.logs)
+	if assert.Len(t, r.errors, 1) {
+		assert.Regexp(t, `^cannot prove: sort_test\.go:\d+:\d+: unsupported: sort\.SliceStable with a less function that calls prove\.Given$`, r.errors[0])
+	}
+}
+
+// lessGiven is a < b, given they differ.
+func lessGiven(a, b int8) bool {
+	prove.Given(a != b)
+	return a < b
+}
