@@ -32,6 +32,8 @@ const (
 	Counterexample
 	// Panics means the code panics for Inputs, at Pos because of Reason.
 	Panics
+	// FailsCheck means a prove.Check fails for Inputs, at Pos because of Reason.
+	FailsCheck
 	// CannotProve means nothing is known, because of Reason.
 	CannotProve
 )
@@ -67,6 +69,12 @@ func (v Verdict) String() string {
 			return fmt.Sprintf("panics: %s at %v", v.Reason, v.Pos)
 		}
 		return fmt.Sprintf("panics with %s: %s at %v", v.Inputs, v.Reason, v.Pos)
+	case FailsCheck:
+		text := "fails"
+		if v.Inputs != "" {
+			text += " when " + v.Inputs
+		}
+		return text + "\n" + v.Reason
 	case CannotProve:
 		text := "cannot prove: "
 		if v.Pos.IsValid() {
@@ -123,7 +131,10 @@ func Of(prop reflect.Value, tr *symex.Translation, deadline time.Time) (Verdict,
 	if err != nil || proved.Outcome != Proved {
 		return proved, err
 	}
-	return q.covering(proved)
+	if tr.ReturnsNothing && len(tr.Checks) == 0 {
+		proved.Remedy = "it calls no prove.Check, so this only says that it never panics"
+	}
+	return q.covering(proved, tooLong)
 }
 
 // proved is the verdict, Proved or CannotProve, when nothing within the
@@ -148,13 +159,16 @@ func (q question) proved(tooLong *term.Term) (Verdict, error) {
 
 // covering returns proved, unless Given rules out every input, or every
 // input with some row of a table. A proof that covers none proves nothing.
-func (q question) covering(proved Verdict) (Verdict, error) {
+func (q question) covering(proved Verdict, tooLong *term.Term) (Verdict, error) {
 	_, covered, err := q.solution(nil)
 	if err != nil {
 		return Verdict{}, err
 	}
 	if !covered {
 		return Verdict{Outcome: CannotProve, Reason: "the Given conditions can never all be true, so no input is covered"}, nil
+	}
+	if v, ok, err := q.reachingChecks(tooLong); err != nil || !ok {
+		return v, err
 	}
 	for _, r := range q.tr.Rows {
 		for i := range r.Count {
@@ -248,7 +262,8 @@ func (q question) broken(prop reflect.Value, model term.Env) (Verdict, bool, err
 	site := firing(tr.Panics, model)
 	confirmed := panicked == nil && !returned
 	if site != nil {
-		confirmed = panicked != nil
+		_, checkFailed := panicked.(CheckError)
+		confirmed = panicked != nil && checkFailed == site.IsCheck
 	}
 	guess := firing(tr.Guesses, model)
 	if guess != nil {
@@ -265,6 +280,8 @@ func (q question) broken(prop reflect.Value, model term.Env) (Verdict, bool, err
 	switch {
 	case !confirmed:
 		return Verdict{Outcome: InternalError, Inputs: inputs}, false, nil
+	case site != nil && site.IsCheck:
+		return Verdict{Outcome: FailsCheck, Inputs: inputs, Pos: site.Pos, Reason: explained(site, model)}, true, nil
 	case site != nil:
 		return Verdict{Outcome: Panics, Inputs: inputs, Pos: site.Pos, Reason: site.Reason}, true, nil
 	}
@@ -297,7 +314,8 @@ func cannotProve(site *symex.Site) Verdict {
 // call runs the property, catching any panic.
 func call(prop reflect.Value, args []reflect.Value) (result bool, panicked any) {
 	defer func() { panicked = recover() }()
-	return prop.Call(args)[0].Bool(), nil
+	results := prop.Call(args)
+	return len(results) == 0 || results[0].Bool(), nil
 }
 
 // question is what to ask the solver about, and by when.

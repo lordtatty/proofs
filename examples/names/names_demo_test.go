@@ -14,9 +14,9 @@ import (
 //
 //	go test -tags demo ./examples/names
 func TestShorteningKeepsTextReadable(t *testing.T) {
-	prove.ForAll(t, func(s string) bool {
+	prove.ForAll(t, func(s string) {
 		prove.Given(len(s) <= 4 && names.Readable(s))
 
-		return names.Readable(names.Shorten(s, 3))
+		prove.Check(names.Readable(names.Shorten(s, 3)))
 	})
 }

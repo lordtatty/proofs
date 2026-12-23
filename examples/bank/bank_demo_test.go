@@ -14,9 +14,9 @@ import (
 //
 //	go test -tags demo ./examples/bank
 func TestPayerCanAlwaysPay(t *testing.T) {
-	prove.ForAll(t, func(main, savings bank.Account, amount int) bool {
+	prove.ForAll(t, func(main, savings bank.Account, amount int) {
 		prove.Given(main.Valid() && savings.Valid() && amount > 0)
 
-		return bank.Payer(&main, &savings, amount).CanPay(amount)
+		prove.Check(bank.Payer(&main, &savings, amount).CanPay(amount))
 	})
 }

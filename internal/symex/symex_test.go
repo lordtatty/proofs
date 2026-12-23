@@ -1636,7 +1636,7 @@ func TestUnsupported(t *testing.T) {
 		at   string // the source text where it is reported
 	}{
 		{"Complex", "type complex128", "Complex(x complex128)"},
-		{"Two", "function must return exactly one value: Two", "Two(x int)"},
+		{"Two", "function must return at most one value: Two", "Two(x int)"},
 		{"Elsewhere", "calling math/bits.OnesCount, as its Go source isn't available", "bits.OnesCount(x)"},
 		{"Channels", "channels", "make(chan int"},
 		{"Goroutine", "goroutines", "go Two(x)"},

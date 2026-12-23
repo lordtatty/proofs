@@ -9,17 +9,25 @@ import (
 )
 
 func TestFailedUpdateChangesNothing(t *testing.T) {
-	prove.ForAll(t, func(a rollback.Accounts, amount int) bool {
+	prove.ForAll(t, func(a rollback.Accounts, amount int) {
 		before := a
 		err := rollback.Update(&a, rollback.Save(amount))
-		return err == nil || errors.Is(err, rollback.ErrOverdrawn) && a == before
+
+		if err != nil {
+			prove.Check(errors.Is(err, rollback.ErrOverdrawn))
+			prove.Check(a == before)
+		}
 	})
 }
 
 func TestUpdateThatPanicsChangesNothing(t *testing.T) {
-	prove.ForAll(t, func(a rollback.Accounts, parts int) bool {
+	prove.ForAll(t, func(a rollback.Accounts, parts int) {
 		before := a
 		err := rollback.Update(&a, rollback.Split(parts))
-		return (err != nil) == (parts == 0) && (err == nil || a == before)
+
+		prove.Check((err != nil) == (parts == 0))
+		if err != nil {
+			prove.Check(a == before)
+		}
 	})
 }

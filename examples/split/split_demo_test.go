@@ -14,9 +14,9 @@ import (
 //
 //	go test -tags demo ./examples/split
 func TestNobodyPaysMoreThanTheWholeBillWithoutValidation(t *testing.T) {
-	prove.ForAll(t, func(total, people int) bool {
+	prove.ForAll(t, func(total, people int) {
 		prove.Given(total >= 0)
 
-		return split.Share(total, people) <= total
+		prove.Check(split.Share(total, people) <= total)
 	})
 }

@@ -1,21 +1,22 @@
 // Package prove proves properties of Go code from ordinary tests.
 //
-// A property is a plain Go function that returns true when things are
-// right:
+// A property is a plain Go function that calls Check with what must be true:
 //
 //	func TestAbsNeverNegative(t *testing.T) {
-//		prove.ForAll(t, func(x int) bool {
-//			return Abs(x) >= 0
+//		prove.ForAll(t, func(x int) {
+//			prove.Check(Abs(x) >= 0)
 //		})
 //	}
 //
 // ForAll does not try sample inputs. It reads the property's source code
 // (and the code it calls), turns it into a logic formula that covers every
 // possible input at once, and asks a built-in solver whether any input
-// makes the property false. If none does, the property is proved and the
-// test passes. If one does, the test fails and shows it:
+// makes a Check fail. If none does, the property is proved and the test
+// passes. If one does, the test fails and shows it:
 //
-//	abs_test.go:10: counterexample: x = -9223372036854775808
+//	abs_test.go:10: fails when x = -9223372036854775808
+//	    abs_test.go:11: prove.Check(Abs(x) >= 0)
+//	        Abs(x) is -9223372036854775808
 //
 // Integers behave exactly as they do in Go, overflow included, and int is
 // assumed to be 64 bits.
@@ -24,18 +25,21 @@
 // It reads best with the validation your code already has:
 //
 //	func TestTotalIsPositiveForValidOrders(t *testing.T) {
-//		prove.ForAll(t, func(qty, unitPrice int) bool {
+//		prove.ForAll(t, func(qty, unitPrice int) {
 //			prove.Given(pricing.ValidQty(qty))
 //			prove.Given(pricing.ValidPrice(unitPrice))
 //
-//			return pricing.Total(qty, unitPrice) > 0
+//			prove.Check(pricing.Total(qty, unitPrice) > 0)
 //		})
 //	}
 //
 // ForAll reads through ValidQty and ValidPrice like any other code, so if
 // someone loosens them later, the proof is checked again against the new
-// rules. A guard clause that returns true for other inputs means the same
-// thing as Given, if you prefer plain Go.
+// rules. A Check inside an if covers only the inputs that get to it, which
+// often reads better for a rule about one outcome.
+//
+// A property may return a bool instead of calling Check, which suits a rule
+// that is a single expression.
 //
 // To prove that a rewritten function still does what the old one did, use Same.
 //
@@ -65,12 +69,13 @@ import (
 	"github.com/lordtatty/proofs/internal/verdict"
 )
 
-// ForAll proves that prop returns true for every possible input.
+// ForAll proves that every Check in prop holds for every possible input.
 //
-// prop must be a function returning a bool, written as a function literal or
-// a named function. It can take any number of parameters, each an integer, a
-// float, a bool, a string, an error, or a struct, array, slice, map or pointer
-// of these. Any unexported struct fields must be of the test's own package.
+// prop must be a function literal or a named function. It returns nothing and
+// calls Check, or returns a bool that must be true. It can take any number of
+// parameters, each an integer, a float, a bool, a string, an error, or a
+// struct, array, slice, map or pointer of these. Any unexported struct fields
+// must be of the test's own package.
 //
 // Slices, strings and maps are covered up to a maximum length (see MaxLength),
 // and two parameters never share memory, except that two pointers may be
@@ -86,6 +91,7 @@ import (
 // ForAll passes silently when the property is proved (go test -v shows
 // "proved for all inputs", and any MaxLength). Otherwise it marks t as failed, with one of:
 //
+//   - "fails when": inputs for which a Check fails, and which one it is;
 //   - a counterexample: inputs for which prop returns false;
 //   - a panic: inputs for which prop, or code it calls, panics, such as
 //     dividing by zero, following a nil pointer or indexing out of range;
@@ -294,6 +300,27 @@ func Given(cond bool) {
 	}
 }
 
+// Check says that cond must be true for every input that gets this far. Call
+// it inside a function given to ForAll that returns nothing, as often as you
+// like, and in an if or a loop:
+//
+//	prove.ForAll(t, func(from, to bank.Account, amount int) {
+//		before := from
+//
+//		if moved := bank.Transfer(&from, &to, amount); !moved {
+//			prove.Check(from == before)
+//		}
+//	})
+//
+// A failure shows the check, the inputs that break it, and the two sides of a
+// comparison. A check that no input gets to can't be proved, so that a mistake
+// in an if doesn't pass.
+func Check(cond bool) {
+	if !cond {
+		panic(verdict.CheckError{})
+	}
+}
+
 // packageOf returns the path of the package that has the code at pc.
 func packageOf(pc uintptr) string {
 	name := runtime.FuncForPC(pc).Name()
@@ -313,8 +340,8 @@ func checkSignature(fv reflect.Value, pkg string) error {
 		return fmt.Errorf("property must be a function, got %T", fv.Interface())
 	}
 	ft := fv.Type()
-	if ft.NumOut() != 1 || ft.Out(0).Kind() != reflect.Bool {
-		return fmt.Errorf("property must return a single bool, got %v", ft)
+	if ft.NumOut() > 1 || ft.NumOut() == 1 && ft.Out(0).Kind() != reflect.Bool {
+		return fmt.Errorf("property must return a single bool, or nothing, got %v", ft)
 	}
 	if err := unsupportedParameter(ft, pkg); err != nil {
 		return fmt.Errorf("property %w", err)

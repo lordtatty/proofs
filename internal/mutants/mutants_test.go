@@ -101,6 +101,23 @@ var mutants = []mutant{
 		"before = term.Or(before, equivalent(less, i, j))",
 		"before = term.Or(before, term.False())", "-run=^TestEveryConsistentOrdering ./internal/symex"},
 
+	// prove.Check.
+	{"a failed check is forgotten", "internal/symex/check.go",
+		"ex.out.panics = append(ex.out.panics, site)",
+		"_ = site", "-run=Check ./prove"},
+	{"a check that a recover can hide is allowed", "internal/symex/check.go",
+		"if ex.t.defers > 0 {",
+		"if ex.t.defers > 99 {", "-run=Check ./prove"},
+	{"a check in code that is skipped is missed", "internal/symex/check.go",
+		"sites = append(sites, Site{When: term.False(), Pos: position(in, call.Pos())})",
+		"_ = sites", "-run=Check ./prove"},
+	{"a check in a less function is missed", "internal/symex/check.go",
+		"if ex.t.guessing != \"\" {",
+		"if false {", "-run=Check ./prove"},
+	{"a check that no input gets to passes", "internal/verdict/check.go",
+		"if !found {",
+		"if !found && len(order) == 0 {", "-run=Check ./prove"},
+
 	// Bit-blasting formulas into clauses.
 	{"and rules out both inputs true", "internal/solve/solve.go",
 		"b.s.AddClause(g, x.Not(), y.Not()) // x and y imply g",

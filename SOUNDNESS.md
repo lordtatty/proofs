@@ -6,8 +6,9 @@ the gaps we know of.
 
 ## What "proved" means
 
-When `prove.ForAll` passes, the property returns true, and nothing it calls
-panics, for every input that:
+When `prove.ForAll` passes, every `prove.Check` the property gets to is true
+(or it returns true, if it returns a `bool`), and nothing it calls panics, for
+every input that:
 
 - `prove.Given` doesn't leave out. Each `Given` is a promise about the
   callers that the proof doesn't check;
@@ -24,6 +25,10 @@ than its timeout (a minute, or `prove.Timeout`), the test fails with "cannot
 prove". Code that isn't supported also fails with "cannot prove", never
 passes.
 
+A `prove.Check` that no input gets to fails with "cannot prove", as it would
+say nothing, even if the prover skips the code it is in. So does one inside
+code that uses `defer`, where a `recover` could hide that it failed.
+
 ## The checks
 
 Each step from your Go code to an answer can go wrong in its own way. These
@@ -35,9 +40,9 @@ are the checks against each.
 | **Every counterexample is checked twice.** The values the solver finds are put back into the formulas and worked out directly (`term.Eval`). Then the property is run with them in real Go, which must return false, or panic where the formulas say. If either disagrees, the test fails without reporting the counterexample. | A wrong circuit, or a wrong translation, reporting a bug that isn't there. |
 | **Proofs over small inputs are rechecked.** When every input is a bool or an 8- or 16-bit integer, with at most 16 bits in all, the proved property is also run in real Go on every input, within a time budget (see `prove.Recheck`). This project's CI rechecks every input, with no time budget. | A wrong translation, circuit or solver claiming a false property is proved, for small inputs. |
 | **The translation is tested against real Go.** Hand-written functions are compiled by Go and compared with their formulas, worked out by `term.Eval`, on pairs of 8-bit inputs. `term.Eval` itself is checked against Go's own operators on every pair of 8-bit values. Floats are checked against Go's rounding. | Mistakes in how Go's operators, conversions, slices, structs and other features are turned into formulas. |
-| **The translation is fuzzed against real Go.** Random functions over integers of every width, with arithmetic, shifts, conversions and branches, are translated and compared with Go. So are random formats for `fmt.Sprintf`, with random flags, widths, verbs and arguments, where the formulas must allow exactly the text Go prints. Their seeds run in every `go test`, and GitHub fuzzes each for ten minutes each night. | Mistakes in integer code and formatted text that nobody thought to write a test for. |
+| **The translation is fuzzed against real Go.** Random functions over integers of every width, with arithmetic, shifts, conversions and branches, are translated and compared with Go. So are random formats for `fmt.Sprintf`, with random flags, widths, verbs and arguments, where the formulas must allow exactly the text Go prints. Properties that use `prove.Check` are compared with the same ones returning a bool. Their seeds run in every `go test`, and GitHub fuzzes each for five or ten minutes each night. | Mistakes in integer code and formatted text that nobody thought to write a test for. |
 | **The solver is tested against brute force.** Small random problems are solved and the answers compared with trying every value. | Mistakes in the SAT solver and the circuits. |
-| **Planted bugs must be caught.** `go test -tags mutants ./internal/mutants` puts 32 known bugs into the translation, formatted text, sorting, circuits, SAT solver, checker and recheck, one at a time, and fails if the tests miss any. CI runs it on every push. | Tests that have quietly stopped checking what they should. |
+| **Planted bugs must be caught.** `go test -tags mutants ./internal/mutants` puts 37 known bugs into the translation, formatted text, sorting, `prove.Check`, circuits, SAT solver, checker and recheck, one at a time, and fails if the tests miss any. CI runs it on every push. | Tests that have quietly stopped checking what they should. |
 | **The prover proves parts of itself.** Some of its own functions (literals, signed values, bit masks and division in the formulas, adding, subtracting, shifting and resizing constants of every width, the restart sequence of the SAT solver and the clauses it is given, and the checker, for small sets of unit clauses) are proved with `prove.ForAll`, each beside a broken twin that must fail. | Bugs in that code, checked a second way. |
 
 ## What is still trusted

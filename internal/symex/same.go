@@ -2,6 +2,7 @@ package symex
 
 import (
 	"go/types"
+	"slices"
 
 	"golang.org/x/tools/go/ssa"
 
@@ -32,6 +33,8 @@ func TranslateSame(f, g *ssa.Function, opts Options) (tr *Translation, err error
 	ex.include(n, first)
 	second := t.call(t.captured(g, copied.mem), copiedArgs, copied.mem, nil)
 	ex.include(n, second)
+
+	ex.out.checks = append(ex.out.checks, slices.Concat(checksWritten(f), checksWritten(g))...)
 
 	for i, e := range copied.errors {
 		in.errors[i].read = in.errors[i].read || e.read

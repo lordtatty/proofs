@@ -8,36 +8,44 @@ import (
 )
 
 func TestTransferNeverCreatesOrLosesMoney(t *testing.T) {
-	prove.ForAll(t, func(from, to bank.Account, amount int) bool {
+	prove.ForAll(t, func(from, to bank.Account, amount int) {
 		before := from.Balance + to.Balance
+
 		bank.Transfer(&from, &to, amount)
 
-		return from.Balance+to.Balance == before
+		prove.Check(from.Balance+to.Balance == before)
 	})
 }
 
 func TestTransferNeverBreaksTheOverdraftLimit(t *testing.T) {
-	prove.ForAll(t, func(from, to bank.Account, amount int) bool {
+	prove.ForAll(t, func(from, to bank.Account, amount int) {
 		prove.Given(from.Valid())
+
 		bank.Transfer(&from, &to, amount)
 
-		return from.Balance >= -from.Overdraft
+		prove.Check(from.Balance >= -from.Overdraft)
 	})
 }
 
 func TestRefusedTransferChangesNothing(t *testing.T) {
-	prove.ForAll(t, func(from, to bank.Account, amount int) bool {
+	prove.ForAll(t, func(from, to bank.Account, amount int) {
 		fromBefore, toBefore := from, to
+
 		moved := bank.Transfer(&from, &to, amount)
 
-		return moved || from == fromBefore && to == toBefore
+		if !moved {
+			prove.Check(from == fromBefore)
+			prove.Check(to == toBefore)
+		}
 	})
 }
 
 func TestPayerCanPayWheneverThereIsOne(t *testing.T) {
-	prove.ForAll(t, func(main, savings bank.Account, amount int) bool {
+	prove.ForAll(t, func(main, savings bank.Account, amount int) {
 		payer := bank.Payer(&main, &savings, amount)
 
-		return payer == nil || payer.CanPay(amount)
+		if payer != nil {
+			prove.Check(payer.CanPay(amount))
+		}
 	})
 }

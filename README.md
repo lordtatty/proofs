@@ -9,8 +9,8 @@ plain Go function inside a normal `_test.go` file:
 import "github.com/lordtatty/proofs/prove"
 
 func TestAbsNeverNegative(t *testing.T) {
-	prove.ForAll(t, func(x int) bool {
-		return abs.Abs(x) >= 0
+	prove.ForAll(t, func(x int) {
+		prove.Check(abs.Abs(x) >= 0)
 	})
 }
 ```
@@ -20,7 +20,9 @@ the exact input that breaks it:
 
 ```
 --- FAIL: TestAbsNeverNegative (0.24s)
-    abs_demo_test.go:16: counterexample: x = -9223372036854775808
+    abs_demo_test.go:16: fails when x = -9223372036854775808
+            abs_demo_test.go:17: prove.Check(abs.Abs(x) >= 0)
+                abs.Abs(x) is -9223372036854775808
 ```
 
 Describe which inputs a property covers with `prove.Given`, ideally using
@@ -28,11 +30,11 @@ your own validation functions:
 
 ```go
 func TestTotalIsPositiveForValidOrders(t *testing.T) {
-	prove.ForAll(t, func(qty, unitPrice int) bool {
+	prove.ForAll(t, func(qty, unitPrice int) {
 		prove.Given(pricing.ValidQty(qty))
 		prove.Given(pricing.ValidPrice(unitPrice))
 
-		return pricing.Total(qty, unitPrice) > 0
+		prove.Check(pricing.Total(qty, unitPrice) > 0)
 	})
 }
 ```
@@ -70,7 +72,7 @@ project or Google.
 
 | Package | Job |
 | --- | --- |
-| `prove` | The public API: `ForAll` and `Same` |
+| `prove` | The public API: `ForAll`, `Check`, `Given` and `Same` |
 | `internal/locate` | Finds the property's source code behind a `ForAll` or `Same` call |
 | `internal/verdict` | Decides what the formula says: proved, a counterexample, or why not |
 | `internal/symex` | Steps through Go code (in SSA form) and builds a formula |

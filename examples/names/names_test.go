@@ -8,24 +8,24 @@ import (
 )
 
 func TestValidNamesAreAlreadyLowerCase(t *testing.T) {
-	prove.ForAll(t, func(name string) bool {
+	prove.ForAll(t, func(name string) {
 		prove.Given(names.Valid(name))
 
-		return names.Lower(name) == name
+		prove.Check(names.Lower(name) == name)
 	})
 }
 
 func TestLowerTwiceIsTheSameAsOnce(t *testing.T) {
-	prove.ForAll(t, func(s string) bool {
-		return names.Lower(names.Lower(s)) == names.Lower(s)
+	prove.ForAll(t, func(s string) {
+		prove.Check(names.Lower(names.Lower(s)) == names.Lower(s))
 	}, prove.MaxLength(6))
 }
 
 func TestShorteningAValidNameKeepsItValid(t *testing.T) {
-	prove.ForAll(t, func(name string, limit int) bool {
+	prove.ForAll(t, func(name string, limit int) {
 		prove.Given(names.Valid(name))
 		prove.Given(limit >= 1)
 
-		return names.Valid(names.Shorten(name, limit))
+		prove.Check(names.Valid(names.Shorten(name, limit)))
 	})
 }

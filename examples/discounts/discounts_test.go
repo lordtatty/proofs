@@ -8,12 +8,14 @@ import (
 )
 
 func TestBestIsNeverMoreThanThePriceOrAnyOffer(t *testing.T) {
-	prove.ForAll(t, func(price, amount, minimum int) bool {
+	prove.ForAll(t, func(price, amount, minimum int) {
 		sale := discounts.PercentOff(20)
 		voucher := discounts.MoneyOff(amount, minimum)
 
 		best := discounts.Best(price, sale, voucher)
-		return best <= price && best <= sale(price) && best <= voucher(price)
+		prove.Check(best <= price)
+		prove.Check(best <= sale(price))
+		prove.Check(best <= voucher(price))
 	})
 }
 
@@ -22,9 +24,9 @@ func TestVoucherNeverGoesBelowZero(t *testing.T) {
 	isAllowed := func(amount, minimum int) bool {
 		return amount >= 0 && amount <= most && amount <= minimum
 	}
-	prove.ForAll(t, func(price, amount, minimum int) bool {
+	prove.ForAll(t, func(price, amount, minimum int) {
 		prove.Given(price >= 0 && isAllowed(amount, minimum))
 
-		return discounts.Best(price, discounts.MoneyOff(amount, minimum)) >= 0
+		prove.Check(discounts.Best(price, discounts.MoneyOff(amount, minimum)) >= 0)
 	})
 }

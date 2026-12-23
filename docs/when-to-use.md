@@ -43,7 +43,7 @@ Fuzzing may not find it either: 3 million tries missed it when we ran it. A
 proof finds it in under a second:
 
 ```
-counterexample: x = -9223372036854775808
+fails when x = -9223372036854775808
 ```
 
 Look for rules like these:
@@ -58,6 +58,26 @@ Look for rules like these:
 A proof saves you writing "what about this value?" tests. Keep the unit tests
 that explain the code. When a proof finds a counterexample, add it as a unit
 test too, so the next reader sees the case that went wrong.
+
+## Saying what must be true
+
+Write a proof as you would a unit test: set up, call the function, then check
+the result. `prove.Check` takes any true-or-false Go expression, and can go in
+an `if` or a loop:
+
+```go
+prove.ForAll(t, func(from, to bank.Account, amount int) {
+	before := from
+
+	moved := bank.Transfer(&from, &to, amount)
+
+	if !moved {
+		prove.Check(from == before)
+	}
+})
+```
+
+Make one claim in each check, so that a failure says which one is wrong.
 
 ## Limiting the inputs
 
@@ -171,8 +191,8 @@ It never passes without a proof.
   reads anything but the two elements it compares, such as another slice or
   `i` and `j` themselves, isn't a consistent ordering (`<=`, say) or can
   panic gives "cannot prove", and one that changes anything or calls
-  `prove.Given` is unsupported. These are slow: keep `prove.MaxLength` at 6 or less, as at 7
-  or more they give up after 60 s.
+  `prove.Given` or `prove.Check` is unsupported. These are slow: keep
+  `prove.MaxLength` at 6 or less, as at 7 or more they give up after 60 s.
 - **Can be slow:** rules that mix several multiplications or divisions, long
   slices, and some recursion. With floats, two multiplications of unknown
   numbers can be too many. Making them from small integers helps, as in

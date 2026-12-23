@@ -88,6 +88,11 @@ type Translation struct {
 	// Panics lists every place the code can panic, each with the formula
 	// for when it does.
 	Panics []Site
+	// ReturnsNothing says that Result is just true, as the function has no
+	// result.
+	ReturnsNothing bool
+	// Checks lists every prove.Check, each with when the code gets to it.
+	Checks []Site
 	// Limits lists where the translation gives up for some inputs, such as
 	// a loop that needs more iterations than were unrolled. For those
 	// inputs it says nothing.
@@ -138,6 +143,9 @@ type Site struct {
 	Reason string
 	Remedy string // for a limit, what the user can do about it
 
+	IsCheck  bool        // a prove.Check that fails, listed among the panics as it stops the code too
+	Compared *[2]Operand // what the check compares, if it is a single comparison
+
 	// For a panic that a deferred call may follow: its value, and what each
 	// variable held.
 	with *interfaceVal
@@ -172,7 +180,7 @@ func (e *UnsupportedError) Error() string {
 	return "unsupported: " + e.What
 }
 
-// Translate turns fn into a formula. fn must return exactly one value. The
+// Translate turns fn into a formula. fn must return one value or none. The
 // error is an *UnsupportedError or solve.ErrOutOfTime.
 func Translate(fn *ssa.Function, opts Options) (tr *Translation, err error) {
 	defer returnGivingUp(&tr, &err)
@@ -184,15 +192,21 @@ func Translate(fn *ssa.Function, opts Options) (tr *Translation, err error) {
 	in := t.inputs(fn)
 	params, args := in.params(paramNames(fn))
 	t.covered = in.covered()
-	if fn.Signature.Results().Len() != 1 {
-		unsupported(fn, fn.Pos(), "function must return exactly one value: "+fn.Name())
+	if fn.Signature.Results().Len() > 1 {
+		unsupported(fn, fn.Pos(), "function must return at most one value: "+fn.Name())
 	}
 	out := t.call(t.captured(fn, in.mem), args, in.mem, nil)
 	result, ok := out.result.(*term.Term)
+	if fn.Signature.Results().Len() == 0 { // it says what is right with prove.Check
+		result, ok = term.True(), true
+	}
 	if !ok {
 		unsupported(fn, fn.Pos(), "function must return an integer or bool: "+fn.Name())
 	}
-	return t.translation(params, in, out, result, opts), nil
+	out.checks = append(out.checks, checksWritten(fn)...)
+	tr = t.translation(params, in, out, result, opts)
+	tr.ReturnsNothing = fn.Signature.Results().Len() == 0
+	return tr, nil
 }
 
 // returnGivingUp, when deferred, returns a panic with an *UnsupportedError or
@@ -252,6 +266,7 @@ func (t *translator) translation(params []Input, in *inputs, out outcome, result
 		Result:      result,
 		Assumptions: term.And(in.assume, out.assume),
 		Panics:      out.panics,
+		Checks:      out.checks,
 		Limits:      out.limits,
 		LongInputs:  in.long,
 		MaxLength:   max(opts.MaxLength, 0),
@@ -273,7 +288,7 @@ type translator struct {
 	tables   map[place]*table        // those that the property uses a row of
 	rows     []Row                   // the same, in the order they were found
 	products map[*term.Term]bool     // which floats may be a product, see mayBeProduct
-	guessing string                  // what calls code that Go may never run, which mustn't narrow the inputs; see applied
+	guessing string                  // what calls code that Go may never run, which mustn't narrow the inputs or check anything; see applied
 }
 
 // giveUpIfLate unwinds, for returnGivingUp, if the deadline has passed.
@@ -300,6 +315,7 @@ type outcome struct {
 	mem     memory // what each variable holds afterwards
 	assume  *term.Term
 	panics  []Site
+	checks  []Site
 	limits  []Site
 	guesses []Site
 }
@@ -975,7 +991,8 @@ func (ex *exec) followed(n *node, in ssa.CallInstruction, callee value, args []v
 }
 
 // applied handles a call to c, as part of in: one to prove.Given adds its
-// condition to the assumptions, and any other is followed.
+// condition to the assumptions, one to prove.Check is a claim to prove, and any
+// other is followed.
 func (ex *exec) applied(n *node, in ssa.CallInstruction, c closure, args []value) value {
 	callee := c.fn
 	if callee.Pkg != nil && callee.Pkg.Pkg.Path() == assumePkg && callee.Name() == assumeName {
@@ -983,6 +1000,10 @@ func (ex *exec) applied(n *node, in ssa.CallInstruction, c closure, args []value
 			unsupported(ex.fn, in.Pos(), ex.t.guessing+" that calls prove.Given")
 		}
 		ex.out.assume = term.And(ex.out.assume, term.Implies(ex.arrivesAt(n), args[0].(*term.Term)))
+		return nil
+	}
+	if isCheck(callee) {
+		ex.check(n, in, args[0].(*term.Term))
 		return nil
 	}
 	stoppable := n.stoppable
@@ -1038,6 +1059,7 @@ func (ex *exec) include(n *node, sub outcome) {
 	arrives := ex.arrivesAt(n)
 	ex.out.assume = term.And(ex.out.assume, term.Implies(arrives, sub.assume))
 	ex.out.panics = append(ex.out.panics, within(n.reach, sub.panics)...)
+	ex.out.checks = append(ex.out.checks, within(arrives, sub.checks)...)
 	ex.out.limits = append(ex.out.limits, within(arrives, sub.limits)...)
 	ex.out.guesses = append(ex.out.guesses, within(n.reach, sub.guesses)...)
 }

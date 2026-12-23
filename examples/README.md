@@ -33,11 +33,11 @@ Name the property in the test name, and describe the inputs it covers with
 
 ```go
 func TestTotalIsPositiveForValidOrders(t *testing.T) {
-	prove.ForAll(t, func(qty, unitPrice int) bool {
+	prove.ForAll(t, func(qty, unitPrice int) {
 		prove.Given(pricing.ValidQty(qty))
 		prove.Given(pricing.ValidPrice(unitPrice))
 
-		return pricing.Total(qty, unitPrice) > 0
+		prove.Check(pricing.Total(qty, unitPrice) > 0)
 	})
 }
 ```
@@ -46,7 +46,9 @@ func TestTotalIsPositiveForValidOrders(t *testing.T) {
 someone loosens them later, the proof is checked again against the new
 rules.
 
-- The property is a function literal (or named function) returning `bool`.
+- The property is a function literal (or named function) that calls
+  `prove.Check` with what must be true, in an `if` or a loop if you like. It can
+  return a `bool` instead.
 - Its parameters can be numbers, `bool`, `string`, `error`, or structs,
   pointers, arrays, slices and maps of these. The proof covers every value of
   each, apart from those ruled out by `prove.Given`.
@@ -63,7 +65,7 @@ rules.
 - In a table-driven test, each proof covers every row of the table, as it can't
   tell which one the test has got to. If any row breaks the rule, the proof
   fails for all of them, and the message says which row it was.
-- A guard clause that returns `true` early means the same as `prove.Given`.
+- A `prove.Check` inside an `if` covers only the inputs that get to it.
 - Loops are unrolled 16 times by default, and recursion is followed 16 deep. If some input needs more, the test
   fails with `cannot prove` and an example input. Narrow the inputs with
   `prove.Given`, or pass `prove.MaxIterations(n)` to `ForAll`.
@@ -91,15 +93,20 @@ build tag, so they don't break the normal test run. To see them fail:
 ```
 $ go test -tags demo ./examples/...
 --- FAIL: TestAbsIsNeverNegative
-    abs_demo_test.go:16: counterexample: x = -9223372036854775808
+    abs_demo_test.go:16: fails when x = -9223372036854775808
+            abs_demo_test.go:17: prove.Check(abs.Abs(x) >= 0)
+                abs.Abs(x) is -9223372036854775808
 --- FAIL: TestPayerCanAlwaysPay
-    bank_demo_test.go:17: panics with main = {Balance:0 Overdraft:0}, savings = {Balance:0 Overdraft:0}, amount = 1: nil pointer dereference at bank_demo_test.go:20:52
+    bank_demo_test.go:17: panics with main = {Balance:0 Overdraft:0}, savings = {Balance:0 Overdraft:0}, amount = 1: nil pointer dereference at bank_demo_test.go:20:57
 --- FAIL: TestFourDigitNumbersWithTooFewIterations
     digits_demo_test.go:18: cannot prove: digits.go:7:8: loop runs more than 3 times, for example with n = 100; limit the inputs with prove.Given, or raise the limit with prove.MaxIterations
 --- FAIL: TestShorteningKeepsTextReadable
-    names_demo_test.go:17: counterexample: s = "aaá"
+    names_demo_test.go:17: fails when s = "aaá"
+            names_demo_test.go:20: prove.Check(names.Readable(names.Shorten(s, 3)))
 --- FAIL: TestTotalIsPositiveForAnyPositiveOrder
-    pricing_demo_test.go:17: counterexample: qty = 3458764513820540928, unitPrice = 3
+    pricing_demo_test.go:17: fails when qty = 3458764513820540928, unitPrice = 3
+            pricing_demo_test.go:21: prove.Check(pricing.Total(qty, unitPrice) > 0)
+                pricing.Total(qty, unitPrice) is -8070450532247928832
 --- FAIL: TestBestIsOneOfTheScoresEvenWithNone
     scores_demo_test.go:16: panics with all = []: index out of range at scores.go:6:16
 --- FAIL: TestBestIsOneOfTheScoresHoweverMany

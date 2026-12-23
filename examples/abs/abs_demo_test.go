@@ -13,7 +13,7 @@ import (
 //
 //	go test -tags demo ./examples/abs
 func TestAbsIsNeverNegative(t *testing.T) {
-	prove.ForAll(t, func(x int) bool {
-		return abs.Abs(x) >= 0
+	prove.ForAll(t, func(x int) {
+		prove.Check(abs.Abs(x) >= 0)
 	})
 }

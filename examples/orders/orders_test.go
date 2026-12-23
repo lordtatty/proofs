@@ -21,30 +21,36 @@ func event(kind uint8, amount int) orders.Event {
 }
 
 func TestNoEventBreaksAValidOrder(t *testing.T) {
-	prove.ForAll(t, func(o orders.Order, kind uint8, amount int) bool {
+	prove.ForAll(t, func(o orders.Order, kind uint8, amount int) {
 		prove.Given(o.Valid())
 
 		after, _ := orders.Apply(o, event(kind, amount))
-		return after.Valid()
+
+		prove.Check(after.Valid())
 	})
 }
 
 func TestRefusedEventChangesNothing(t *testing.T) {
-	prove.ForAll(t, func(o orders.Order, kind uint8, amount int) bool {
+	prove.ForAll(t, func(o orders.Order, kind uint8, amount int) {
 		after, err := orders.Apply(o, event(kind, amount))
-		return err == nil || after == o
+
+		if err != nil {
+			prove.Check(after == o)
+		}
 	})
 }
 
 func TestAmountErrorSaysWhatIsOwed(t *testing.T) {
-	prove.ForAll(t, func(o orders.Order, amount int) bool {
+	prove.ForAll(t, func(o orders.Order, amount int) {
 		prove.Given(o.Valid() && !o.Shipped && !o.Cancelled)
 
 		_, err := orders.Apply(o, orders.Payment{Amount: amount})
-		var refused *orders.AmountError
-		if errors.As(err, &refused) {
-			return refused.Amount == amount && refused.Owed == o.Total-o.Paid
+
+		if err != nil {
+			var refused *orders.AmountError
+			prove.Check(errors.As(err, &refused))
+			prove.Check(refused.Amount == amount)
+			prove.Check(refused.Owed == o.Total-o.Paid)
 		}
-		return err == nil
 	})
 }

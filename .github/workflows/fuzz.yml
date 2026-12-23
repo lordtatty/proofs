@@ -22,6 +22,9 @@ jobs:
       - name: fuzz translated functions against Go
         run: go test ./internal/symex -run '^$' -fuzz '^FuzzTranslatedFunctionsGiveWhatGoGives$' -fuzztime 10m
 
+      - name: fuzz prove.Check against returning a bool
+        run: go test ./internal/symex -run '^$' -fuzz '^FuzzChecksAgreeWithReturnedBools$' -fuzztime 5m
+
   formats:
     runs-on: ubuntu-latest
     timeout-minutes: 20

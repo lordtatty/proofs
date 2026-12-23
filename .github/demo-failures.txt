@@ -1,8 +1,8 @@
-abs_demo_test.go:16: counterexample: x = -9223372036854775808
-bank_demo_test.go:17: panics with main = {Balance:0 Overdraft:0}, savings = {Balance:0 Overdraft:0}, amount = 1: nil pointer dereference at bank_demo_test.go:20:52
+abs_demo_test.go:16: fails when x = -9223372036854775808
+bank_demo_test.go:17: panics with main = {Balance:0 Overdraft:0}, savings = {Balance:0 Overdraft:0}, amount = 1: nil pointer dereference at bank_demo_test.go:20:57
 digits_demo_test.go:18: cannot prove: digits.go:7:8: loop runs more than 3 times, for example with n = 100; limit the inputs with prove.Given, or raise the limit with prove.MaxIterations
-names_demo_test.go:17: counterexample: s = "aaá"
-pricing_demo_test.go:17: counterexample: qty = 3458764513820540928, unitPrice = 3
+names_demo_test.go:17: fails when s = "aaá"
+pricing_demo_test.go:17: fails when qty = 3458764513820540928, unitPrice = 3
 scores_demo_test.go:16: panics with all = []: index out of range at scores.go:6:16
 scores_demo_test.go:24: cannot prove: scores_demo_test.go:24:23: slice all may have more than 8 elements; say how long to cover with prove.MaxLength, or limit the length with prove.Given
 scores_demo_test.go:34: cannot prove: scores.go:39:15: the result depends on how much spare capacity append leaves, which Go doesn't promise, for example with all = []; copy the slice before appending to it twice

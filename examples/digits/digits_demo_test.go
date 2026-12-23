@@ -15,9 +15,9 @@ import (
 //
 //	go test -tags demo ./examples/digits
 func TestFourDigitNumbersWithTooFewIterations(t *testing.T) {
-	prove.ForAll(t, func(n int) bool {
+	prove.ForAll(t, func(n int) {
 		prove.Given(n >= 0 && n <= 9999)
 
-		return digits.SumDigits(n) <= 36
+		prove.Check(digits.SumDigits(n) <= 36)
 	}, prove.MaxIterations(3))
 }

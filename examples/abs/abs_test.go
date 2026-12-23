@@ -18,17 +18,17 @@ func TestAbsExamples(t *testing.T) {
 }
 
 func TestAbsIsTheSameForXAndMinusX(t *testing.T) {
-	prove.ForAll(t, func(x int) bool {
-		return abs.Abs(x) == abs.Abs(-x)
+	prove.ForAll(t, func(x int) {
+		prove.Check(abs.Abs(x) == abs.Abs(-x))
 	})
 }
 
 // math.MinInt is left out openly. See abs_demo_test.go for what happens
 // without that.
 func TestAbsIsNeverNegativeExceptForMinInt(t *testing.T) {
-	prove.ForAll(t, func(x int) bool {
+	prove.ForAll(t, func(x int) {
 		prove.Given(x != math.MinInt)
 
-		return abs.Abs(x) >= 0
+		prove.Check(abs.Abs(x) >= 0)
 	})
 }
