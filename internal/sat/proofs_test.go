@@ -122,3 +122,42 @@ func TestBrokenTwinClauseOfAVariableThatDoesntExist(t *testing.T) {
 		assert.Regexp(t, `^panics with a = x2: panic at sat\.go:\d+:\d+$`, failures[0])
 	}
 }
+
+// The solver tries the most active variable first, which it takes from a heap.
+// These prove the heap for three variables, however active each one is.
+
+func TestProofHeapGivesEachVariableOnceMostActiveFirst(t *testing.T) {
+	t.Parallel()
+	prove.ForAll(t, func(a, b, c int8) {
+		activity := []float64{float64(a), float64(b), float64(c)}
+		heap := sat.HeapOf(activity)
+		x, y, z := heap.RemoveMax(), heap.RemoveMax(), heap.RemoveMax()
+		prove.Check(x != y && y != z && x != z)
+		prove.Check(activity[x] >= activity[y] && activity[y] >= activity[z])
+		prove.Check(!heap.Contains(x) && !heap.Contains(y) && !heap.Contains(z))
+	})
+}
+
+// Which place in the heap variable 2 rises from depends on the activities.
+func TestProofHeapGivesAVariableRaisedAboveTheRestFirst(t *testing.T) {
+	t.Parallel()
+	prove.ForAll(t, func(a, b, c, raised int8) {
+		prove.Given(raised > a && raised > b && raised > c)
+		heap := sat.HeapOf([]float64{float64(a), float64(b), float64(c)})
+		heap.Raise(2, float64(raised))
+		prove.Check(heap.RemoveMax() == 2)
+	})
+}
+
+func TestBrokenTwinHeapThatIsNotToldOfARaise(t *testing.T) {
+	failures := prooftest.FailuresOf(t, func(t testing.TB) {
+		prove.ForAll(t, func(raised int8) bool {
+			prove.Given(raised >= 0)
+			activity := []float64{2, 1, 0}
+			heap := sat.HeapOf(activity)
+			activity[2] = float64(raised)
+			return activity[heap.RemoveMax()] >= activity[2]
+		})
+	})
+	assert.Equal(t, []string{"counterexample: raised = 3"}, failures)
+}

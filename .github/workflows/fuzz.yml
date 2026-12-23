@@ -25,6 +25,24 @@ jobs:
       - name: fuzz prove.Check against returning a bool
         run: go test ./internal/symex -run '^$' -fuzz '^FuzzChecksAgreeWithReturnedBools$' -fuzztime 5m
 
+  programs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: compare random programs with compiled Go
+        env:
+          RUN: ${{ github.run_id }}
+        run: |
+          for i in $(seq 20); do
+            go test ./internal/symex -run '^TestTranslatedProgramsDoWhatCompiledGoDoes$' -programs.seed "$RUN$i" -programs.count 1000
+          done
+
   formats:
     runs-on: ubuntu-latest
     timeout-minutes: 20

@@ -143,6 +143,11 @@ var mutants = []mutant{
 		"if len(u.order) < len(made) {",
 		"if false {", "-run=^TestLoopWithTwoWaysIn ./prove"},
 
+	// The span of numbers that a term can be in.
+	{"a sum that wraps round keeps its span", "internal/symex/span.go",
+		"(a.high < 0) == (b.high < 0) && (high < 0) != (a.high < 0) {",
+		"false {", "-run=^TestProofSpanOfASum ./internal/symex"},
+
 	// What the linker and the names of inputs can change.
 	{"a variable that the linker sets keeps its first value", "internal/symex/shared.go",
 		`s.Key == "-ldflags" && strings.Contains(s.Value, name+"=")`,
@@ -162,6 +167,9 @@ var mutants = []mutant{
 		`case "-msan", "-asan":`, "./internal/locate"},
 
 	// Bit-blasting formulas into clauses.
+	{"mux picks the wrong one of two opposites", "internal/solve/solve.go",
+		"return b.xor(c, y)",
+		"return b.xor(c, x)", "-run=^TestGate ./internal/solve"},
 	{"and rules out both inputs true", "internal/solve/solve.go",
 		"b.s.AddClause(g, x.Not(), y.Not()) // x and y imply g",
 		"b.s.AddClause(g.Not(), x.Not(), y.Not())", "./internal/solve"},

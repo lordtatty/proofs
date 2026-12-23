@@ -184,3 +184,98 @@ func TestBrokenTwinSignExtensionThatZeroExtends(t *testing.T) {
 	})
 	assert.Equal(t, []string{"counterexample: a = 1, from = 1"}, failures)
 }
+
+// The solver's answers are checked against Eval, so what Eval gives must be
+// what Go gives. Multiplying and dividing take too long to prove at 64 bits.
+
+func evalOf(op func(a, b *term.Term) *term.Term, a, b uint64) uint64 {
+	x, y := term.Var("x", term.BV(64)), term.Var("y", term.BV(64))
+	return term.Eval(op(x, y), term.Env{"x": a, "y": b})
+}
+
+func TestProofEvalMatchesGosOperators(t *testing.T) {
+	t.Parallel()
+	prove.ForAll(t, func(a, b int64) {
+		x, y := uint64(a), uint64(b)
+		prove.Check(evalOf(term.Add, x, y) == uint64(a+b))
+		prove.Check(evalOf(term.Sub, x, y) == uint64(a-b))
+		prove.Check(evalOf(term.BvAnd, x, y) == uint64(a&b))
+		prove.Check(evalOf(term.BvOr, x, y) == uint64(a|b))
+		prove.Check(evalOf(term.BvXor, x, y) == uint64(a^b))
+		prove.Check(evalOf(term.Shl, x, y) == x<<y)
+		prove.Check(evalOf(term.Lshr, x, y) == x>>y)
+		prove.Check(evalOf(term.Ashr, x, y) == uint64(a>>y))
+	})
+}
+
+func TestProofEvalMatchesGosComparisons(t *testing.T) {
+	t.Parallel()
+	prove.ForAll(t, func(a, b int64) {
+		x, y := uint64(a), uint64(b)
+		prove.Check(evalOf(term.Eq, x, y) == bit(a == b))
+		prove.Check(evalOf(term.Slt, x, y) == bit(a < b))
+		prove.Check(evalOf(term.Sle, x, y) == bit(a <= b))
+		prove.Check(evalOf(term.Sgt, x, y) == bit(a > b))
+		prove.Check(evalOf(term.Sge, x, y) == bit(a >= b))
+		prove.Check(evalOf(term.Ult, x, y) == bit(x < y))
+		prove.Check(evalOf(term.Ule, x, y) == bit(x <= y))
+		prove.Check(evalOf(term.Ugt, x, y) == bit(x > y))
+		prove.Check(evalOf(term.Uge, x, y) == bit(x >= y))
+	})
+}
+
+func TestBrokenTwinSignedComparisonOfUnsignedNumbers(t *testing.T) {
+	failures := prooftest.FailuresOf(t, func(t testing.TB) {
+		prove.ForAll(t, func(a, b uint64) bool { return evalOf(term.Slt, a, b) == bit(a < b) })
+	})
+	if assert.Len(t, failures, 1) {
+		assert.Contains(t, failures[0], "counterexample: ")
+	}
+}
+
+// Conditions that are known, or repeated, are simplified as they are built.
+
+// condition returns true, false, p or q.
+func condition(n uint8) *term.Term {
+	switch n {
+	case 0:
+		return term.True()
+	case 1:
+		return term.False()
+	case 2:
+		return term.Var("p", term.Bool)
+	}
+	return term.Var("q", term.Bool)
+}
+
+func TestProofSimplifyingAConditionKeepsItsMeaning(t *testing.T) {
+	t.Parallel()
+	prove.ForAll(t, func(a, b, c uint8, p, q bool) {
+		prove.Given(a < 4 && b < 4 && c < 4)
+		x, y, cond := condition(a), condition(b), condition(c)
+		is := func(t *term.Term) bool { return term.Eval(t, term.Env{"p": bit(p), "q": bit(q)}) == 1 }
+		prove.Check(is(term.Not(x)) == !is(x))
+		prove.Check(is(term.And(x, y)) == (is(x) && is(y)))
+		prove.Check(is(term.Or(x, y)) == (is(x) || is(y)))
+		prove.Check(is(term.Eq(x, y)) == (is(x) == is(y)))
+		prove.Check(is(term.Ite(cond, x, y)) == (is(cond) && is(x) || !is(cond) && is(y)))
+	})
+}
+
+// brokenAnd gives a where b is false.
+func brokenAnd(a, b *term.Term) *term.Term {
+	if a.IsFalse() || b.IsFalse() {
+		return a
+	}
+	return term.And(a, b)
+}
+
+func TestBrokenTwinAndThatForgetsAFalse(t *testing.T) {
+	failures := prooftest.FailuresOf(t, func(t testing.TB) {
+		prove.ForAll(t, func(a, b uint8) bool {
+			prove.Given(a < 2 && b < 2)
+			return brokenAnd(condition(a), condition(b)).IsTrue() == (a == 0 && b == 0)
+		})
+	})
+	assert.Equal(t, []string{"counterexample: a = 0, b = 1"}, failures)
+}

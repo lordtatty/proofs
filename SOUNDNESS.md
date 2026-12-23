@@ -43,10 +43,11 @@ are the checks against each.
 | **Proofs are run while measuring coverage.** Under `go test -cover`, each proved property is also run in real Go on a few inputs, of any type, that between them reach all the code the proof does. If one fails a check, returns false or panics, the test fails. | A wrong translation, for those few inputs only. |
 | **The translation is tested against real Go.** Hand-written functions are compiled by Go and compared with their formulas, worked out by `term.Eval`, on pairs of 8-bit inputs. `term.Eval` itself is checked against Go's own operators on every pair of 8-bit values. Floats are checked against Go's rounding. | Mistakes in how Go's operators, conversions, slices, structs and other features are turned into formulas. |
 | **The translation is fuzzed against real Go.** Random functions over integers of every width, with arithmetic, shifts, conversions and branches, are translated and compared with Go. So are random formats for `fmt.Sprintf`, with random flags, widths, verbs and arguments, where the formulas must allow exactly the text Go prints. Properties that use `prove.Check` are compared with the same ones returning a bool. Their seeds run in every `go test`, and GitHub fuzzes each for five or ten minutes each night. | Mistakes in integer code and formatted text that nobody thought to write a test for. |
-| **The solver is tested against brute force.** Small random problems are solved and the answers compared with trying every value. | Mistakes in the SAT solver and the circuits. |
+| **Random programs are compared with compiled Go.** Programs that share memory through slices, `append`, maps, pointers, structs, arrays and closures, in loops, branches and `defer`, are compiled by Go with and without optimisation and run. The formulas must allow what each did. Every `go test` tries 150 programs, and GitHub tries 20,000 new ones each night. | Mistakes in how memory, loops, panics and the order of a statement are turned into formulas. |
+| **The solver is tested against brute force.** Small random problems are solved and the answers compared with trying every value. Each logic gate is tried on every choice of inputs. | Mistakes in the SAT solver and the circuits. |
 | **The function proved is the one being run.** The source found for a proof must be where the running program says the property's code is. If not, the test fails with "cannot prove". | A proof of some other property, when the call isn't written plainly, as with `defer prove.ForAll(...)`. |
-| **Planted bugs must be caught.** `go test -tags mutants ./internal/mutants` puts 51 known bugs into the translation, formatted text, sorting, `prove.Check`, circuits, SAT solver, checker, recheck and coverage, one at a time, and fails if the tests miss any. CI runs it on every push. | Tests that have quietly stopped checking what they should. |
-| **The prover proves parts of itself.** Some of its own functions (literals, signed values, bit masks and division in the formulas, adding, subtracting, shifting and resizing constants of every width, the restart sequence of the SAT solver and the clauses it is given, and the checker, for small sets of unit clauses) are proved with `prove.ForAll`, each beside a broken twin that must fail. | Bugs in that code, checked a second way. |
+| **Planted bugs must be caught.** `go test -tags mutants ./internal/mutants` puts 53 known bugs into the translation, formatted text, sorting, `prove.Check`, circuits, SAT solver, checker, recheck and coverage, one at a time, and fails if the tests miss any. CI runs it on every push. | Tests that have quietly stopped checking what they should. |
+| **The prover proves parts of itself.** Some of its own functions (literals, signed values, bit masks and division in the formulas, adding, subtracting, shifting and resizing constants of every width, what `term.Eval` gives for 64-bit sums, shifts and comparisons, simplifying conditions, the span of numbers that sums, conversions and comparisons can be in, the restart sequence of the SAT solver, its queue of variables and the clauses it is given, and the checker, for small sets of unit clauses) are proved with `prove.ForAll`, each beside a broken twin that must fail. | Bugs in that code, checked a second way. |
 
 ## What is still trusted
 
@@ -57,8 +58,9 @@ These have tests but no independent check on every answer:
   the wrong code.
 - **The translation to formulas** (`internal/symex`), for anything a
   recheck doesn't cover: wide inputs such as `int`, strings, slices and maps.
-  Integer code is fuzzed, but loops, strings, slices, maps, structs,
-  interfaces and floats are checked only by hand-written tests.
+  Integer code and code that shares memory are compared with Go at random,
+  but strings, interfaces, generics and floats are checked only by
+  hand-written tests.
 - **The circuits** (`internal/solve`). The checker confirms the solver's
   reasoning from the clauses it was given. It can't tell whether those
   clauses mean what the formulas mean. Tests compare the circuits with
@@ -72,8 +74,8 @@ These have tests but no independent check on every answer:
   `int` gets no recheck, only the few runs of `go test -cover`.
 - A recheck that runs out of time stops part way. The test still passes, and
   `go test -v` says how many inputs it covered.
-- The fuzzer generates only integer code with `if`, and formats. It doesn't
-  yet make loops, strings, slices, structs or floats.
+- Nothing random tests strings (apart from formats), interfaces, generics or
+  floats yet.
 - The digits of a number printed with `%d` are unknowns that the formulas
   tie to the number, rather than worked out from it. A mistake there could
   rule some numbers out, and a proof would then say nothing about them. A

@@ -1,0 +1,32 @@
+package solve
+
+import "github.com/lordtatty/proofs/internal/sat"
+
+// Gates builds logic gates for tests, over three unknowns: the variables 1, 2
+// and 3. Variable 0 is always true.
+type Gates struct{ b *blaster }
+
+// NewGates returns Gates with none built.
+func NewGates() Gates {
+	b := newBlaster()
+	b.unknown(3)
+	return Gates{b}
+}
+
+// And is blaster.and.
+func (g Gates) And(x, y sat.Lit) sat.Lit { return g.b.and(x, y) }
+
+// Or is blaster.or.
+func (g Gates) Or(x, y sat.Lit) sat.Lit { return g.b.or(x, y) }
+
+// Xor is blaster.xor.
+func (g Gates) Xor(x, y sat.Lit) sat.Lit { return g.b.xor(x, y) }
+
+// Mux is blaster.mux.
+func (g Gates) Mux(c, x, y sat.Lit) sat.Lit { return g.b.mux(c, x, y) }
+
+// Clauses returns what the solver has been told of the gates built.
+func (g Gates) Clauses() [][]sat.Lit {
+	given, _ := g.b.s.Steps()
+	return given
+}
