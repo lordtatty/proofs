@@ -53,7 +53,7 @@ func TestTranslatedProgramsDoWhatCompiledGoDoes(t *testing.T) {
 	t.Parallel()
 	programs := make([]string, *programCount)
 	for i := range programs {
-		programs[i] = randomProgram(rand.New(rand.NewPCG(*programSeed, uint64(i))))
+		programs[i] = randomProgram(rand.New(rand.NewPCG(*programSeed, uint64(i))), themes[i%len(themes)])
 	}
 	optimised, plain := runPrograms(t, programs), runPrograms(t, programs, "-gcflags=-N -l")
 	var compared atomic.Int64
@@ -83,7 +83,7 @@ type formulas struct {
 func translated(t *testing.T, src string) (*formulas, error) {
 	t.Helper()
 	deadline := time.Now().Add(programTime)
-	tr, err := symex.Translate(build(t, "package p\n\n"+src).Func("F"), symex.Options{MaxIterations: 6, Deadline: deadline})
+	tr, err := symex.Translate(build(t, "package p\n"+commonSrc+src).Func("F"), symex.Options{MaxIterations: 6, Deadline: deadline})
 	if err != nil {
 		return nil, err
 	}
@@ -216,7 +216,7 @@ func main() {
 	for i := range programs {
 		fmt.Fprintf(&src, "F%d, ", i)
 	}
-	src.WriteString("}\n")
+	src.WriteString("}\n" + commonSrc)
 	for i, p := range programs {
 		src.WriteString("\n" + strings.Replace(p, "func F(", fmt.Sprintf("func F%d(", i), 1))
 	}
@@ -242,12 +242,15 @@ type programmer struct {
 	budget int                 // how many more statements to write
 	loops  int                 // how many loops this is in
 	inFunc bool                // in a closure, where only simple statements are written
+	theme  *theme              // or nil
+	deep   int                 // how many number expressions this is inside
+	began  bool                // whether every type has a variable
 }
 
 // randomProgram returns func F(a, b int8) int, which returns a mix of all its
 // variables' values.
-func randomProgram(r *rand.Rand) string {
-	p := &programmer{Rand: r, indent: 1, vars: map[string][]string{}, budget: 5 + r.IntN(8)}
+func randomProgram(r *rand.Rand, theme *theme) string {
+	p := &programmer{Rand: r, theme: theme, indent: 1, vars: map[string][]string{}, budget: 5 + r.IntN(8)}
 	p.declare("int", "int(a)")
 	p.declare("int", "int(b)")
 	p.declare("[]int", "[]int{%s, %s, %s}", p.number(1), p.number(1), p.number(1))
@@ -255,7 +258,11 @@ func randomProgram(r *rand.Rand) string {
 	p.declare("[3]int", "[3]int{%s, %s}", p.number(1), p.number(1))
 	p.declare("map[int]int", "map[int]int{0: %s, 1: %s}", p.number(1), p.number(1))
 	p.declare("*int", "%s", p.address())
+	if theme != nil {
+		theme.begin(p)
+	}
 	p.closure()
+	p.began = true
 	for p.budget > 0 {
 		p.statement()
 	}
@@ -273,6 +280,9 @@ func randomProgram(r *rand.Rand) string {
 	}
 	for _, m := range p.vars["map[int]int"] {
 		p.line("out = out*3 + %s[0] + 5*%s[1] + 7*len(%s)", m, m, m)
+	}
+	if theme != nil {
+		theme.end(p)
 	}
 	return "func F(a, b int8) (out int) {\n\ttype point struct {\n\t\tx, y int\n\t\ts    []int\n\t}\n" + p.lines.String() + "\treturn out\n}\n"
 }
@@ -313,8 +323,13 @@ func (p *programmer) index() string {
 // number returns an int expression. One with a call in it may change what the
 // rest of it reads.
 func (p *programmer) number(depth int) string {
-	if depth == 0 || p.IntN(4) == 0 {
+	p.deep++
+	defer func() { p.deep-- }()
+	if depth == 0 || p.deep > 3 || p.IntN(4) == 0 {
 		return pick(p, p.one("int"), fmt.Sprint(p.IntN(9)-3))
+	}
+	if p.themed(1) {
+		return p.theme.number(p)
 	}
 	choices := []func() string{
 		func() string { return p.one("int") },
@@ -322,7 +337,7 @@ func (p *programmer) number(depth int) string {
 			return fmt.Sprintf("(%s %s %s)", p.number(depth-1), pick(p, "+", "-", "*", "&", "^"), p.number(depth-1))
 		},
 	}
-	if len(p.vars["func() int"]) > 0 { // by when all types have a variable
+	if p.began {
 		choices = append(choices,
 			func() string { return fmt.Sprintf("%s[%s]", p.slice(), p.index()) },
 			func() string { return fmt.Sprintf("len(%s)", p.slice()) },
@@ -337,6 +352,9 @@ func (p *programmer) number(depth int) string {
 }
 
 func (p *programmer) condition() string {
+	if p.themed(1) {
+		return p.theme.condition(p)
+	}
 	return fmt.Sprintf("%s %s %s", p.number(1), pick(p, "<", "<=", "==", "!="), p.number(1))
 }
 
@@ -422,6 +440,10 @@ func (p *programmer) statement() {
 		p.simple()
 		return
 	}
+	if p.IntN(3) == 0 && p.themed(1) {
+		p.theme.block(p)
+		return
+	}
 	switch p.IntN(12) {
 	case 0:
 		p.line("if %s {", p.condition())
@@ -476,6 +498,10 @@ func (p *programmer) loop(head string) {
 
 // simple writes a statement with no block of its own.
 func (p *programmer) simple() {
+	if p.themed(2) {
+		p.theme.simple(p)
+		return
+	}
 	switch p.IntN(12) {
 	case 0, 1:
 		p.line("%s = %s", p.place(), p.number(2))

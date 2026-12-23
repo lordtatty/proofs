@@ -70,7 +70,8 @@ func NilAndShared(a, b int8) int8 {
 }
 
 func Ranged(a, b int8) int8 {
-	m := map[int8]int8{a: 1, b: 2, 5: 3}
+	m := map[int8]int8{a: 1}
+	m[b], m[5] = 2, 3
 	if a > 90 {
 		delete(m, b)
 	}
@@ -219,7 +220,8 @@ func nilAndShared(a, b int8) int8 {
 }
 
 func ranged(a, b int8) int8 {
-	m := map[int8]int8{a: 1, b: 2, 5: 3}
+	m := map[int8]int8{a: 1}
+	m[b], m[5] = 2, 3
 	if a > 90 {
 		delete(m, b)
 	}

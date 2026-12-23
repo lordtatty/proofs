@@ -278,3 +278,15 @@ func TestPartsOfFixedTextForLongInputsAreNotRuledOutByGiven(t *testing.T) {
 		assert.Contains(t, r.errors[0], "string s may have more than 8 bytes")
 	}
 }
+
+func TestReadingPastTheEndOfAConstantStringIsReportedAsAPanic(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, func(x int) bool {
+		s := "k"
+		return len(append([]byte{1}, s[2:]...)) == 0
+	})
+	assert.Empty(t, r.logs)
+	if assert.Len(t, r.errors, 1) {
+		assert.Contains(t, r.errors[0], "slice bounds out of range")
+	}
+}

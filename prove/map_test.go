@@ -330,3 +330,32 @@ func TestCheckSeesAnAppendInAnEarlierRoundOfARangeOverAMap(t *testing.T) {
 		assert.Contains(t, r.errors[0], "prove.Check(s[1] == x)")
 	}
 }
+
+func equalKeysInALiteral(k string) int { return map[string]int{k: 1, "k": 2}["k"] }
+
+// firstTable has equal keys too, which the compiler can't see.
+var firstTable = map[int]int{equalKeysInALiteral(""): 1, 2: 5}
+
+func TestWhichOfTwoEqualKeysInAMapLiteralGoSetsLastIsNotProved(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, func(k string) bool { return equalKeysInALiteral(k) == 2 }, prove.MaxLength(2)) // Go's compiler sets it first
+	assert.Empty(t, r.logs)
+	if assert.Len(t, r.errors, 1) {
+		assert.Regexp(t, `^cannot prove: map_test\.go:\d+:\d+: the result depends on which of two equal keys in a map literal Go sets last, which Go doesn't promise, for example with k = "k"; set one of them in a statement of its own afterwards$`, r.errors[0])
+	}
+
+	r = newRecorder(t)
+	prove.ForAll(r, func(x int) bool { return firstTable[2] == 5 })
+	assert.Empty(t, r.logs)
+	if assert.Len(t, r.errors, 1) {
+		assert.Contains(t, r.errors[0], "package-level variable firstTable, whose first value isn't certain")
+	}
+}
+
+func TestLaterEntryOfAMapReplacesOneInItsLiteral(t *testing.T) {
+	prove.ForAll(t, func(k int) bool {
+		m := map[int]int{k: 1, k + 1: 5}
+		m[3] = 2
+		return m[3] == 2
+	})
+}

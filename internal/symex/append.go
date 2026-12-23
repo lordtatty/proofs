@@ -87,7 +87,7 @@ func (ex *exec) elementsWhere(n *node, cond *term.Term, s *sliceVal, elem types.
 		most = max(most, len(n.mem.at(tg).(*compositeVal).parts))
 	}
 	if s.len.Kind() == term.KindConst {
-		most = min(most, int(s.len.Value()))
+		most = max(min(most, int(s.len.Value())), 0) // it is negative only where the code has panicked
 	} else if longest := ex.t.spans.of(s.len).high; longest >= 0 && longest < int64(most) {
 		most = int(longest)
 		ex.limitAt(n, term.And(cond, term.Sgt(s.len, term.Int(64, longest))), Site{

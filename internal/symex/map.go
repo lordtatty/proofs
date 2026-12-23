@@ -2,6 +2,7 @@ package symex
 
 import (
 	"fmt"
+	"go/ast"
 	"go/token"
 	"go/types"
 
@@ -146,13 +147,49 @@ func (ex *exec) setEntry(n *node, in *ssa.MapUpdate) {
 	for _, s := range old.slots {
 		here := ex.holds(n, s, key, mapType(in.Map.Type()), in.Pos())
 		found = term.Or(found, here)
-		m.slots = append(m.slots, slot{used: s.used, key: s.key, val: ite(here, val, s.val)})
+		if !here.IsFalse() {
+			m.slots = append(m.slots, slot{used: s.used, key: s.key, val: ite(ex.replaces(n, in, here), val, s.val)})
+		} else {
+			m.slots = append(m.slots, s)
+		}
 	}
 	if !found.IsTrue() {
 		m.slots = append(m.slots, slot{used: term.Not(found), key: key, val: val})
 	}
 	m.size = term.Add(old.size, term.Ite(found, term.Int(64, 0), term.Int(64, 1)))
 	n.mem.store(ref, m)
+}
+
+// replaces returns when in changes the entry that already has its key, which
+// is when here holds. In a map literal, Go doesn't promise which of two equal
+// keys it sets last, and its compiler sets constant entries first. So it may do
+// either, for a proof to cover both.
+func (ex *exec) replaces(n *node, in *ssa.MapUpdate, here *term.Term) *term.Term {
+	if !isInLiteral(in) {
+		return here
+	}
+	ex.out.guesses = append(ex.out.guesses, Site{
+		When:   term.And(n.reach, here),
+		Pos:    position(ex.fn, in.Pos()),
+		Reason: "the result depends on which of two equal keys in a map literal Go sets last, which Go doesn't promise",
+		Remedy: "set one of them in a statement of its own afterwards",
+	})
+	return term.And(here, ex.t.unknown("order"))
+}
+
+// isInLiteral reports whether in sets an entry of a map literal.
+func isInLiteral(in *ssa.MapUpdate) bool {
+	src := in.Parent().Syntax()
+	if src == nil { // it is the first value of a package-level variable
+		return true
+	}
+	found := false
+	ast.Inspect(src, func(n ast.Node) bool {
+		entry, ok := n.(*ast.KeyValueExpr)
+		found = found || ok && entry.Colon == in.Pos()
+		return !found
+	})
+	return found
 }
 
 // deleteEntry handles delete(m, key).

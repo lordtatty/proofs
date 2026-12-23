@@ -220,6 +220,9 @@ var mutants = []mutant{
 		"a.add(ex, way{n.block, ifTrue}, term.And(reached, cond))",
 		"_ = cond", "-run=^TestCoverage ./prove"},
 
+	{"a map literal sets its entries in order", "internal/symex/map.go",
+		"return term.And(here, ex.t.unknown(\"order\"))", "return here", "-run=^TestWhichOfTwoEqualKeys ./prove"},
+
 	// Whether the test is built from the source that the proof reads.
 	{"-overlay is allowed", "internal/locate/build.go",
 		`[]string{"overlay", "modfile", "toolexec"}`, `[]string{"modfile", "toolexec"}`, "-run=^TestSettingsThatChangeWhatTheTestIsBuiltFrom$ ./internal/locate"},
