@@ -79,6 +79,32 @@ prove.ForAll(t, func(from, to bank.Account, amount int) {
 
 Make one claim in each check, so that a failure says which one is wrong.
 
+A rule that is a single expression can return a `bool` instead of calling
+`prove.Check`.
+
+To prove that something panics when it should, catch the panic in a small
+helper and check what it returns:
+
+```go
+func panics(f func()) (caught bool) {
+	defer func() { caught = recover() != nil }()
+	f()
+	return false
+}
+
+prove.ForAll(t, func(percent int) {
+	prove.Given(!ValidPercent(percent))
+
+	prove.Check(panics(func() { MustPercent(percent) }))
+})
+```
+
+`prove.Check` can't go inside code that uses `defer`, as a `recover` there
+could hide that it failed. Save the result and check it afterwards.
+
+To say that a branch never runs, call `panic` in it. A `prove.Check(false)`
+there can't pass, as `prove` refuses any check that no input gets to.
+
 ## Limiting the inputs
 
 Start without `prove.Given`. Add one only when a counterexample shows an
