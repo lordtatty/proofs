@@ -75,13 +75,14 @@ import (
 // prop must be a function literal or a named function. It returns nothing and
 // calls Check, or returns a bool that must be true. It can take any number of
 // parameters, each an integer, a float, a bool, a string, an error, a
-// time.Time, or a struct, array, slice, map or pointer of these. Any unexported struct fields
-// must be of the test's own package.
+// time.Time, or a struct, array, slice, map or pointer of these. A type can
+// contain itself by way of a pointer, but not of a slice or map. Any unexported
+// struct fields must be of the test's own package.
 //
-// Slices, strings and maps are covered up to a maximum length (see MaxLength),
-// and two parameters never share memory, except that two pointers may be
-// equal. An error is nil or has any text; a property that depends on more than
-// that can't be proved.
+// Slices, strings, maps and chains of pointers, as in a linked list, are
+// covered up to a maximum length (see MaxLength), and two parameters never
+// share memory, except that two pointers may be equal. An error is nil or has
+// any text; a property that depends on more than that can't be proved.
 //
 // Go visits the entries of a map in any order. A proof covers every order.
 //
@@ -286,12 +287,13 @@ type config struct {
 const defaultTimeout = time.Minute
 
 // MaxLength limits a property to inputs whose slices and maps have at most n
-// elements, and strings at most n bytes. If that leaves any out, the result says so:
-// "proved for all inputs up to length 5".
+// elements, strings at most n bytes, and chains of pointers at most n values of
+// a type in a row, as in a linked list. If that leaves any out, the result says
+// so: "proved for all inputs up to length 5".
 //
-// Without it, ForAll follows slices, strings and maps up to length 8, and
-// fails with "cannot prove" if an input may be longer. Use Given instead for a
-// limit that is part of the code's own rules, or that only one input has.
+// Without it, ForAll follows them all up to length 8, and fails with "cannot
+// prove" if an input may be longer. Use Given instead for a limit that is part
+// of the code's own rules, or that only one input has.
 func MaxLength(n int) Option {
 	return func(c *config) { c.maxLength = n }
 }
@@ -402,8 +404,12 @@ func unsupportedParameter(ft reflect.Type, pkg string) error {
 // type typ, worded to follow the type's name, or returns "" if it can. within
 // has the types that typ is a part of.
 func unsupportedInput(typ reflect.Type, pkg string, within ...reflect.Type) string {
-	if slices.Contains(within, typ) {
-		return ", which leads back to itself; take simpler parameters and build it in the property"
+	if i := slices.Index(within, typ); i >= 0 {
+		// Each slice or map on the way round would hold many more of them.
+		if slices.ContainsFunc(within[i:], func(t reflect.Type) bool { return t.Kind() == reflect.Slice || t.Kind() == reflect.Map }) {
+			return ", which leads back to itself by way of a slice or map; take simpler parameters and build it in the property"
+		}
+		return ""
 	}
 	within = append(slices.Clone(within), typ)
 	if isScalar(typ) || typ == reflect.TypeFor[error]() || typ == reflect.TypeFor[time.Time]() {

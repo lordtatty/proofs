@@ -136,8 +136,24 @@ var mutants = []mutant{
 		`monotonic := t.unknown("monotonic")`,
 		"monotonic := term.True()", "-run=^TestNowMayBeAnyTimeThatGoMakes$ ./internal/symex"},
 	{"what is in a time zone may be replaced", "internal/symex/symex.go",
-		"ex.refuseZone(at, in.Pos())",
+		"ex.follow(n, at, in.Pos())",
 		"_ = at", "-run=^TestCodeThatLooksInsideATimeZone ./prove"},
+
+	{"a package-level variable may start with what the clock reads", "internal/symex/shared.go",
+		"+len(ex.out.guesses)+len(first.vars) > 0 {",
+		" > 0 {", "-run=^TestPackageLevelTimes ./prove"},
+
+	// Types that contain themselves.
+	{"a chain never leads back to its start", "internal/symex/value.go",
+		"in.mem[obj], desc.Parts = in.pointee(obj, inner, elem, pos)",
+		`last := len(in.pointers) - 1
+	it := in.pointers[last]
+	in.pointers = in.pointers[:last]
+	in.mem[obj], desc.Parts = in.pointee(obj, inner, elem, pos)
+	in.pointers = append(in.pointers, it)`, "-run=^TestRulesThatSomeChainBreaks$ ./prove"},
+	{"a chain too long to cover is taken to end", "internal/symex/append.go",
+		"if tg.obj.tooFar {",
+		"if false {", "-run=^TestChainsLongerThanAreCovered ./prove"},
 
 	// prove.Check.
 	{"a failed check is forgotten", "internal/symex/check.go",

@@ -23,7 +23,10 @@ type tree struct {
 	Below []tree
 }
 
-type chain struct{ Next *chain }
+type folder struct {
+	Up     *folder
+	Inside map[string]*folder
+}
 
 type (
 	coinCount   *uint8
@@ -103,20 +106,19 @@ func TestPointersCanBeInputs(t *testing.T) {
 				return n == nil || *n != 1 || len(more) != 1 || more[0] != n
 			})
 		},
-		"which leads back to itself": func(t testing.TB) {
-			prove.ForAll(t, func(c *chain) bool { return c == nil })
-		},
 		"whose keys are *int": func(t testing.TB) {
 			prove.ForAll(t, func(m map[*int]int) bool { return len(m) >= 0 })
 		},
 	})
 }
 
-func TestTypesThatContainThemselvesAreRefused(t *testing.T) {
+func TestTypesThatContainThemselvesInASliceOrMapAreRefused(t *testing.T) {
 	r := newRecorder(t)
 	prove.ForAll(r, func(root tree) bool { return root.Size == root.Size+0 })
-	if assert.Len(t, r.errors, 1) {
-		assert.Contains(t, r.errors[0], "leads back to itself")
+	prove.ForAll(r, func(d *folder) bool { return d == nil })
+	if assert.Len(t, r.errors, 2) {
+		assert.Contains(t, r.errors[0], "leads back to itself by way of a slice or map; ")
+		assert.Contains(t, r.errors[1], "leads back to itself by way of a slice or map; ")
 	}
 }
 

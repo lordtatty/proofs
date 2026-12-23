@@ -192,14 +192,18 @@ It never passes without a proof.
   the text of an error made by `fmt.Errorf` doesn't yet. A property can
   take an `error` as a parameter, but no other interface, so build those from
   simpler ones. Nor can an interface be the key of a map.
-- **Parameters** can't be of a type that contains itself, such as a linked list
-  or tree, or have unexported fields from another package, such as `sync.Mutex`.
-  `time.Time` is the exception.
+- **Parameters** can be of a type that contains itself by way of a pointer, such
+  as a linked list or a tree with a left and a right. `prove.MaxLength` says how
+  many can come in a row. A proof covers those that go round in a circle too, so
+  a loop over a list needs a `prove.Given` that says it ends. Keep a tree to 3 or
+  so in a row. A type can't contain itself by way of a slice or map, or have
+  unexported fields from another package, such as `sync.Mutex`. `time.Time` is
+  the exception to that.
 - **Times:** `time.Now`, `time.Since` and `time.Until` work. The clock may read
   any time from 1885 on, and needn't move forwards, so a rule that depends on
-  what it reads can't be proved. Take the time as a parameter for that. Comparing times,
-  adding to them and `time.Unix` work too, but not what needs a time zone, such
-  as `Year`, `Format` and `time.Date`.
+  what it reads can't be proved. Take the time as a parameter for that.
+  Comparing times, adding to them and `time.Unix` work too, but not what needs
+  a time zone, such as `Year`, `Format` and `time.Date`.
 - **Up to a limit:** slices, strings and maps (say how long to cover with
   `prove.MaxLength`), and loops and recursion (16 rounds, or 16 calls deep,
   unless you set `prove.MaxIterations`).

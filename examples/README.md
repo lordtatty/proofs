@@ -24,7 +24,7 @@ Apart from the bugs in `bugs`, every property here is proved, so `-v` shows
 | `discounts` | Functions that take and return functions |
 | `rollback` | `defer`, and recovering from a panic |
 | `stock` | Maps, and loops over them in every possible order |
-| `exams` | Times, and code that reads the clock |
+| `exams` | Times, code that reads the clock, and a type that contains itself |
 | [`bugs`](bugs/README.md) | Classic Go bugs, each caught by a proof that its fixed version passes |
 
 ## Writing a property
@@ -56,8 +56,11 @@ rules.
 - A struct can have unexported fields only if the test is in the struct's own
   package. Remember to rule out values that the package never makes.
 - A pointer may be nil, or the same as another that could point at the same
-  variable. It never points inside another parameter, such as at a field of a
-  struct.
+  variable. It never points inside something else, such as at a field of a
+  struct or an element of a slice.
+- A type can contain itself by way of a pointer, as a linked list does.
+  `prove.MaxLength` limits how many come in a row. They may go round in a
+  circle, so rule that out with a `prove.Given` if your code relies on it.
 - An `error` is nil, or has any text, which stays the same. A property can't be
   proved if it depends on more than that, such as `errors.Is(err, io.EOF)`.
 - A `time.Time` is any that Go can make, in any time zone. Like Go's own, it may

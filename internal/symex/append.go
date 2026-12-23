@@ -111,12 +111,27 @@ func (ex *exec) write(n *node, s *sliceVal, start *term.Term, vals []value, coun
 	}
 }
 
+// follow records that the code at pos uses what p points at. That goes past a
+// limit where it isn't known, and gives up if it may be inside a time zone.
+func (ex *exec) follow(n *node, p *pointerVal, pos token.Pos) {
+	ex.refuseZone(p, pos)
+	for _, tg := range p.targets {
+		if tg.obj.tooFar {
+			ex.limitAt(n, tg.when, Site{
+				Pos:    position(ex.fn, pos),
+				Reason: "code follows " + tg.obj.name + ", which is further than is covered",
+				Remedy: maxLengthRemedy,
+			})
+		}
+	}
+}
+
 // loaded returns the elem p points at, or a zero one if it points nowhere,
 // which only happens where the code has panicked or never looks.
 func (ex *exec) loaded(n *node, p *pointerVal, elem types.Type, pos token.Pos) value {
 	if len(p.targets) == 0 {
 		return zeroValue(ex.fn, elem, pos)
 	}
-	ex.refuseZone(p, pos)
+	ex.follow(n, p, pos)
 	return n.mem.load(p)
 }

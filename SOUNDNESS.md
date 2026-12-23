@@ -12,7 +12,8 @@ every input that:
 
 - `prove.Given` doesn't leave out. Each `Given` is a promise about the
   callers that the proof doesn't check;
-- needs no slice, string or map longer than the limit. Without
+- needs no slice, string or map longer than the limit, nor a chain of pointers
+  from one value of a type to the next, as in a linked list. Without
   `prove.MaxLength`, an input that may be longer than 8 fails with "cannot
   prove". With it, the result says "proved for all inputs up to length N";
 - needs no loop to go round, or recursion to go deeper, more than 16 times
@@ -47,7 +48,7 @@ are the checks against each.
 | **The solver is tested against brute force.** Small random problems are solved and the answers compared with trying every value. Each logic gate is tried on every choice of inputs. | Mistakes in the SAT solver and the circuits. |
 | **The function proved is the one being run.** The source found for a proof must be where the running program says the property's code is. If not, the test fails with "cannot prove". | A proof of some other property, when the call isn't written plainly, as with `defer prove.ForAll(...)`. |
 | **The source read is what the test was built from.** The version of Go, the versions of modules and the build tags must be the same, and no file may have changed since. Flags that swap source or change what code means, such as `-overlay` and `-gcflags=-lang=go1.21`, fail with "cannot prove". | A proof about other code than the test runs. |
-| **Planted bugs must be caught.** `go test -tags mutants ./internal/mutants` puts 65 known bugs into the translation, formatted text, sorting, times, `prove.Check`, circuits, SAT solver, checker, recheck, coverage and the check of how the test was built, one at a time, and fails if the tests miss any. CI runs it on every push. | Tests that have quietly stopped checking what they should. |
+| **Planted bugs must be caught.** `go test -tags mutants ./internal/mutants` puts 68 known bugs into the translation, formatted text, sorting, times, types that contain themselves, `prove.Check`, circuits, SAT solver, checker, recheck, coverage and the check of how the test was built, one at a time, and fails if the tests miss any. CI runs it on every push. | Tests that have quietly stopped checking what they should. |
 | **The prover proves parts of itself.** Some of its own functions (literals, signed values, bit masks and division in the formulas, adding, subtracting, shifting and resizing constants of every width, what `term.Eval` gives for 64-bit sums, shifts and comparisons, simplifying conditions, the span of numbers that sums, conversions and comparisons can be in, the restart sequence of the SAT solver, its queue of variables and the clauses it is given, and the checker, for small sets of unit clauses) are proved with `prove.ForAll`, each beside a broken twin that must fail. | Bugs in that code, checked a second way. |
 
 ## What is still trusted

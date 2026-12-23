@@ -15,6 +15,9 @@ type object struct {
 	// elements it started with here.
 	cutOff *term.Term
 	kept   int
+	// tooFar marks an input that comes after as many others as are kept, so
+	// that what it holds isn't known. See inputs.pointee.
+	tooFar bool
 	// grows marks an array whose real length isn't known, so that append
 	// may find room past the elements tracked so far.
 	grows bool

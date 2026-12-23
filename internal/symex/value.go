@@ -152,6 +152,9 @@ type inputs struct {
 
 	pointers []inputPointer // every pointer made so far
 	errors   []*errorVal    // every error made so far
+	leading  []types.Type   // what each pointer that leads to the value being made points at
+
+	giveUpIfLate func()
 }
 
 type inputPointer struct {
@@ -246,16 +249,42 @@ func (in *inputs) pointer(name string, typ, elem types.Type, pos token.Pos) (*po
 	if _, ok := elem.Underlying().(*types.Struct); !ok {
 		inner = "*" + name // whether it is nil is another question
 	}
-	held, heldDesc := in.value(inner, elem, pos)
-	in.mem[obj], desc.Parts = held, []Input{heldDesc}
-	in.exists = exists
-
 	val := nilWhen(desc.IsNil, obj)
 	for i, other := range others {
 		val = itePointer(desc.SameAs[i].When, other.val, val)
 	}
+	// This comes before what it points at, which may lead back to it.
 	in.pointers = append(in.pointers, inputPointer{name: name, typ: typ, val: val, exists: exists})
+	in.mem[obj], desc.Parts = in.pointee(obj, inner, elem, pos)
+	in.exists = exists
 	return val, desc
+}
+
+// pointee returns what obj, a variable of type elem that a pointer leads to,
+// holds, and describes it. That is anything at all if obj comes after
+// maxLength others of its type, each leading to the next.
+func (in *inputs) pointee(obj *object, name string, elem types.Type, pos token.Pos) (value, []Input) {
+	before := 0
+	for _, typ := range in.leading {
+		if types.Identical(typ, elem) {
+			before++
+		}
+	}
+	if before == in.maxLength {
+		obj.tooFar = true
+		in.long = append(in.long, Site{
+			When:   in.exists,
+			Pos:    position(in.fn, pos),
+			Reason: fmt.Sprintf("an input may have more than %d of %s in a row, each leading to the next", in.maxLength, types.TypeString(elem, (*types.Package).Name)),
+			Remedy: longInputRemedy,
+		})
+		return zeroValue(in.fn, elem, pos), nil
+	}
+	in.giveUpIfLate()
+	in.leading = append(in.leading, elem)
+	held, desc := in.value(name, elem, pos)
+	in.leading = in.leading[:len(in.leading)-1]
+	return held, []Input{desc}
 }
 
 // mayAlias reports whether pointers of types a and b can point at the same

@@ -209,6 +209,7 @@ func (b builder) pointee(elem reflect.Type, in symex.Input) reflect.Value {
 		}
 	}
 	made := reflect.New(elem)
+	b.pointers[in.Name] = made // what it points at may lead back to it
 	made.Elem().Set(b.value(elem, in.Parts[0]))
 	return made
 }

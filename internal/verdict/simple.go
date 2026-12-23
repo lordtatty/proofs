@@ -57,7 +57,9 @@ func (s *simplicity) add(typ reflect.Type, in symex.Input) {
 		for _, same := range in.SameAs {
 			s.flags = append(s.flags, same.When)
 		}
-		s.add(typ.Elem(), in.Parts[0])
+		for _, p := range in.Parts { // none if it is too far to cover
+			s.add(typ.Elem(), p)
+		}
 	case reflect.Interface: // an error
 		s.add(reflect.TypeFor[string](), in.Parts[0])
 	case reflect.Array, reflect.Slice:

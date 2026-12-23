@@ -6,10 +6,12 @@ import (
 	"time"
 )
 
-// Question is one question of an exam.
+// Question is one question of an exam. Previous is what it was before its last
+// edit, or nil.
 type Question struct {
 	Text              string
 	Approved, LeftOut bool
+	Previous          *Question
 }
 
 // Exam is a set of questions. SignedOffAt is nil until it is signed off.

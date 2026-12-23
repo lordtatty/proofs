@@ -163,6 +163,50 @@ func TestRulesThatDependOnTheClockAreNotProved(t *testing.T) {
 	}
 }
 
+func stamp() time.Time { return time.Now() }
+
+// These have a time that the clock read before the test began.
+var (
+	started      = time.Now()
+	startedLater = time.Now()
+	stamped      = stamp()
+	sinceOpening = time.Since(opening)
+	firstVisit   = &visit{Left: &started}
+)
+
+func TestPackageLevelTimesThatTheClockGaveAreNotCertain(t *testing.T) {
+	for name, prop := range map[string]func(testing.TB){
+		"started: the clock never reads it again": func(t testing.TB) {
+			prove.ForAll(t, func(bool) bool { return !isSame(time.Now(), started) })
+		},
+		"started: the clock always reads it": func(t testing.TB) {
+			prove.ForAll(t, func(bool) bool { return isSame(time.Now(), started) })
+		},
+		"started: same as another": func(t testing.TB) {
+			prove.ForAll(t, func(bool) bool { return isSame(started, startedLater) })
+		},
+		"stamped: by a function": func(t testing.TB) {
+			prove.ForAll(t, func(bool) bool { return isSame(stamped, stamp()) })
+		},
+		"sinceOpening: a duration": func(t testing.TB) {
+			prove.ForAll(t, func(bool) bool { return sinceOpening == time.Since(opening) })
+		},
+		"started: by way of a pointer": func(t testing.TB) {
+			prove.ForAll(t, func(bool) bool { return isSame(*firstVisit.Left, time.Now()) })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRecorder(t)
+			prop(r)
+			variable, _, _ := strings.Cut(name, ":")
+			assert.Empty(t, r.logs)
+			if assert.Len(t, r.errors, 1) {
+				assert.Contains(t, r.errors[0], "unsupported: package-level variable "+variable+", ")
+			}
+		})
+	}
+}
+
 func TestLessThatReadsTheClockIsUnsupported(t *testing.T) {
 	r := newRecorder(t)
 	prove.ForAll(r, func(times []time.Time) bool {

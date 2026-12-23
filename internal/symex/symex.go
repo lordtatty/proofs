@@ -254,7 +254,7 @@ func newTranslator(opts Options) *translator {
 
 // inputs returns what makes the unknown values fn is called with.
 func (t *translator) inputs(fn *ssa.Function) *inputs {
-	return &inputs{fn: fn, maxLength: t.opts.MaxLength, mem: memory{}, exists: term.True(), assume: term.True(), spans: t.spans, zones: t.zones}
+	return &inputs{fn: fn, maxLength: t.opts.MaxLength, mem: memory{}, exists: term.True(), assume: term.True(), spans: t.spans, zones: t.zones, giveUpIfLate: t.giveUpIfLate}
 }
 
 // translation describes result, which out led to when called with in.
@@ -597,7 +597,7 @@ func (ex *exec) acted(n *node, instr ssa.Instruction) bool {
 		}
 	case *ssa.Store:
 		at := ex.dereferenced(n, in.Addr, in.Pos())
-		ex.refuseZone(at, in.Pos())
+		ex.follow(n, at, in.Pos())
 		n.mem.store(at, ex.value(n, in.Val))
 	case *ssa.MapUpdate:
 		ex.setEntry(n, in)
