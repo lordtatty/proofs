@@ -165,12 +165,33 @@ func FitsAfter(read, d *term.Term) *term.Term {
 	return fitsAfter(read, d, ^uint64(0)>>(64-read.Sort().Width()))
 }
 
-// StableOrderIsSorted is whether the stable order of length elements, out of
-// room for len(less), is sorted by less, where less is a consistent ordering,
-// and Consistent is whether it is one.
-func StableOrderIsSorted(less [][]*term.Term, length *term.Term) (sorted, consistent *term.Term) {
-	st := &sorter{s: &sliceVal{len: length}, before: make([]value, len(less))}
-	return st.isSorted(st.stableOrder(less), less), st.isConsistent(less)
+// SortsStably is everything assumed of the order that sort.SliceStable puts
+// the elements of a slice of the given length in, where less is a consistent
+// ordering. IsConsistent is whether it is one.
+func SortsStably(order, less [][]*term.Term, length *term.Term) *term.Term {
+	after := make([][]*term.Term, len(less))
+	for p := range after {
+		for q := range after {
+			is := term.False()
+			for i := range less {
+				for j := range less {
+					is = term.Or(is, all(order[p][i], order[q][j], less[i][j]))
+				}
+			}
+			after[p] = append(after[p], is)
+		}
+	}
+	st := sorterOf(less, length)
+	return term.And(st.sorts(order, less, true), st.neverLess(after))
+}
+
+// IsConsistent is described at SortsStably.
+func IsConsistent(less [][]*term.Term, length *term.Term) *term.Term {
+	return sorterOf(less, length).isConsistent(less)
+}
+
+func sorterOf(less [][]*term.Term, length *term.Term) *sorter {
+	return &sorter{s: &sliceVal{len: length}, before: make([]value, len(less))}
 }
 
 // SetByLinker is setByLinker, for tests.

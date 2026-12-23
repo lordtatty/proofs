@@ -140,6 +140,10 @@ func (t *Term) IsFalse() bool { return t.sort.IsBool() && t.kind == KindConst &&
 // Args returns t's operands. The caller must not modify the slice.
 func (t *Term) Args() []*Term { return t.args }
 
+// WithArgs returns the operation t performs on other operands of the same
+// sorts, given in the same order.
+func (t *Term) WithArgs(args ...*Term) *Term { return op(t.kind, t.sort, args...) }
+
 func (t *Term) String() string {
 	switch t.kind {
 	case KindVar:

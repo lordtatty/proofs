@@ -236,8 +236,10 @@ It never passes without a proof.
   reads anything but the two elements it compares, such as another slice or
   `i` and `j` themselves, isn't a consistent ordering (`<=`, say) or can
   panic gives "cannot prove", and one that changes anything or calls
-  `prove.Given` or `prove.Check` is unsupported. These are slow: keep
-  `prove.MaxLength` at 6 or less, as at 7 or more they give up after 60 s.
+  `prove.Given` or `prove.Check` is unsupported. Most proofs take a few
+  seconds at the default length of 8. Those that compare the result with
+  that of another sort, or sort by long strings, can still need a lower
+  `prove.MaxLength`.
 - **Can be slow:** rules that mix several multiplications or divisions, long
   slices, and some recursion. With floats, two multiplications of unknown
   numbers can be too many. Making them from small integers helps, as in

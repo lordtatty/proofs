@@ -73,6 +73,24 @@ func TestLessThatReadsTheIndexesIsNotProved(t *testing.T) {
 	}
 }
 
+func TestLessThatReadsOneElementWhateverItComparesIsNotProved(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, func(items []int8) bool {
+		prove.Given(len(items) == 3)
+		sort.Slice(items, func(i, j int) bool {
+			if items[2] > 0 {
+				return items[i] < items[j]
+			}
+			return items[i] > items[j]
+		})
+		return true
+	}, prove.MaxLength(3))
+	assert.Empty(t, r.logs)
+	if assert.Len(t, r.errors, 1) {
+		assert.Contains(t, r.errors[0], "sort.Slice with a less function that reads more than the two elements it compares")
+	}
+}
+
 func TestLessThatReadsTheNextElementIsNotProved(t *testing.T) {
 	r := newRecorder(t)
 	prove.ForAll(r, func(items []int8) bool {
@@ -96,6 +114,118 @@ func TestLessThatIsntAConsistentOrderingIsNotProved(t *testing.T) {
 	assert.Empty(t, r.logs)
 	if assert.Len(t, r.errors, 1) {
 		assert.Regexp(t, `^cannot prove: sort_test\.go:\d+:\d+: sort\.Slice with a less function that isn't a consistent ordering of these elements, for example with items = \[.*\]; make less a strict ordering, such as < rather than <=$`, r.errors[0])
+	}
+}
+
+func TestLessThatGoesRoundInACircleIsNotProved(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, func(hands []uint8) bool {
+		prove.Given(len(hands) == 4 && hands[0] == 0 && hands[1] == 1 && hands[2] == 2 && hands[3] == 3)
+		sort.Slice(hands, func(i, j int) bool { return beats(hands[j], hands[i]) })
+		return true
+	}, prove.MaxLength(4))
+	assert.Empty(t, r.logs)
+	if assert.Len(t, r.errors, 1) {
+		assert.Contains(t, r.errors[0], "sort.Slice with a less function that isn't a consistent ordering of these elements")
+	}
+}
+
+// beats reports whether a beats b, where 2 beats 1, 3 beats 2 and 1 beats 3,
+// and all of them beat 0.
+func beats(a, b uint8) bool { return a != b && (b == 0 || a != 0 && a%3 == (b+1)%3) }
+
+func TestLessMayReadTheLengthOfTheSlice(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, func(items []int8) bool {
+		sort.Slice(items, func(i, j int) bool {
+			if len(items) == 2 {
+				return items[i] > items[j]
+			}
+			return items[i] < items[j]
+		})
+		return len(items) == 2 && items[0] >= items[1] || len(items) != 2 && slices.IsSorted(items)
+	}, prove.MaxLength(3))
+	assert.Equal(t, []string{"proved for all inputs up to length 3"}, r.logs)
+	assert.Empty(t, r.errors)
+}
+
+func TestSortByLessThatReadsTheLengthIsNotProvedToIgnoreIt(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, func(items []int8) bool {
+		sort.Slice(items, func(i, j int) bool {
+			if len(items) == 2 {
+				return items[i] > items[j]
+			}
+			return items[i] < items[j]
+		})
+		return slices.IsSorted(items)
+	}, prove.MaxLength(3))
+	assert.Empty(t, r.logs)
+	if assert.Len(t, r.errors, 1) {
+		assert.Regexp(t, `^counterexample: items = \[-?\d+ -?\d+\]$`, r.errors[0])
+	}
+}
+
+func TestLessWrittenDifferentlyForSomeIndexesIsProved(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, func(items []int8) bool {
+		sort.Slice(items, func(i, j int) bool {
+			if i < j {
+				return items[i] < items[j]
+			}
+			return !(items[j] <= items[i])
+		})
+		return slices.IsSorted(items)
+	}, prove.MaxLength(3))
+	assert.Equal(t, []string{"proved for all inputs up to length 3"}, r.logs)
+	assert.Empty(t, r.errors)
+}
+
+func TestSortingSlicesOfTheDefaultLengthIsProved(t *testing.T) {
+	cases := map[string]func(testing.TB){
+		"of ints, smallest first": func(r testing.TB) {
+			prove.ForAll(r, func(items []int8) bool {
+				if len(items) == 0 {
+					return true
+				}
+				smallest := slices.Min(items)
+				sort.Slice(items, func(i, j int) bool { return items[i] < items[j] })
+				return items[0] == smallest
+			}, prove.MaxLength(8))
+		},
+		"of structs, by two fields": func(r testing.TB) {
+			prove.ForAll(r, func(people []person) bool {
+				sort.Slice(people, func(i, j int) bool {
+					if people[i].Age != people[j].Age {
+						return people[i].Age > people[j].Age
+					}
+					return people[i].ID < people[j].ID
+				})
+				for i := 1; i < len(people); i++ {
+					if people[i-1].Age < people[i].Age {
+						return false
+					}
+				}
+				return true
+			}, prove.MaxLength(8))
+		},
+		"of pointers, stably": func(r testing.TB) {
+			prove.ForAll(r, func(people []*person) bool {
+				for _, p := range people {
+					prove.Given(p != nil)
+				}
+				sort.SliceStable(people, func(i, j int) bool { return people[i].Age < people[j].Age })
+				return len(people) < 2 || people[0].Age <= people[len(people)-1].Age
+			}, prove.MaxLength(8))
+		},
+	}
+	for name, run := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newRecorder(t)
+			run(r)
+			assert.Equal(t, []string{"proved for all inputs up to length 8"}, r.logs)
+			assert.Empty(t, r.errors)
+		})
 	}
 }
 
