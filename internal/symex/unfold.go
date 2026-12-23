@@ -69,7 +69,8 @@ func (e *edge) choice() *term.Term {
 }
 
 // unfold unrolls fn's loops up to max iterations each. It calls giveUpIfLate
-// at every step, as nested loops can take very many.
+// at every step, as nested loops can take very many. It gives up on loops
+// with more than one way in.
 func unfold(fn *ssa.Function, limit int, giveUpIfLate func()) *unfolded {
 	loops := findLoops(fn)
 	nodes := map[string]*node{}
@@ -117,21 +118,34 @@ func unfold(fn *ssa.Function, limit int, giveUpIfLate func()) *unfolded {
 		}
 	}
 
-	// Order nodes so each comes after all its predecessors.
+	u.order = inOrder(made, giveUpIfLate)
+	if len(u.order) < len(made) {
+		// Some nodes wait on each other: they form a loop that findLoops
+		// doesn't see, as it can be entered at more than one block.
+		unsupported(fn, token.NoPos, "a loop that goto can enter in more than one place")
+	}
+	return u
+}
+
+// inOrder returns nodes, the first of which leads to the others, so that each
+// comes after all its predecessors. It leaves out any in a cycle, and those
+// that come after one.
+func inOrder(nodes []*node, giveUpIfLate func()) []*node {
+	var order []*node
 	waiting := map[*node]int{}
 	out := map[*node][]*node{}
-	for _, n := range made {
+	for _, n := range nodes {
 		waiting[n] = len(n.in)
 		for _, e := range n.in {
 			out[e.from] = append(out[e.from], n)
 		}
 	}
-	ready := []*node{entry}
+	ready := nodes[:1:1]
 	for len(ready) > 0 {
 		giveUpIfLate()
 		n := ready[0]
 		ready = ready[1:]
-		u.order = append(u.order, n)
+		order = append(order, n)
 		for _, m := range out[n] {
 			waiting[m]--
 			if waiting[m] == 0 {
@@ -139,7 +153,7 @@ func unfold(fn *ssa.Function, limit int, giveUpIfLate func()) *unfolded {
 			}
 		}
 	}
-	return u
+	return order
 }
 
 func nodeKey(b *ssa.BasicBlock, iters map[*ssa.BasicBlock]int) string {

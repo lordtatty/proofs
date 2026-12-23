@@ -126,6 +126,10 @@ var mutants = []mutant{
 		"if f.ex.stoppable != nil {",
 		"if false {", "-run=^TestAppendTo ./prove"},
 
+	{"code in a loop with two ways in never runs", "internal/symex/unfold.go",
+		"if len(u.order) < len(made) {",
+		"if false {", "-run=^TestLoopWithTwoWaysIn ./prove"},
+
 	// Finding the source of a property.
 	{"a proof is taken for an earlier one", "internal/locate/locate.go",
 		"if isFile(start.Filename, at.File) && start.Line <= at.Line && at.Line <= end.Line {",
