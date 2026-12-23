@@ -10,8 +10,12 @@ package locate
 import (
 	"fmt"
 	"go/token"
+	"go/types"
 	"maps"
+	"os"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"runtime/debug"
 	"sync"
 
@@ -87,12 +91,52 @@ func (f *Finder) funcsGivenTo(name string, count int, file string, line int) ([]
 		case *ssa.Function:
 			funcs = append(funcs, fn)
 		case *ssa.MakeClosure:
-			funcs = append(funcs, fn.Fn.(*ssa.Function))
+			made := fn.Fn.(*ssa.Function)
+			if made.Parent() == nil {
+				return nil, fmt.Errorf("%v: unsupported: property must not be a method of a value; call the method in a function literal", pos)
+			}
+			funcs = append(funcs, made)
 		default:
 			return nil, fmt.Errorf("%v: unsupported: property must be a function literal or a named function", pos)
 		}
 	}
 	return funcs, nil
+}
+
+// Confirm returns why fn, found for a call to package prove, isn't the source of
+// running, the function that the call was really given, or nil if it is. The two
+// differ if the call isn't written as one, as with defer prove.ForAll(t, f) or
+// through a variable: an earlier call is then found in its place.
+func Confirm(fn *ssa.Function, running reflect.Value) error {
+	if method, ok := fn.Object().(*types.Func); ok && fn.Syntax() == nil && fn.Synthetic != "" {
+		if called := fn.Prog.FuncValue(method); called != nil {
+			fn = called // fn only calls it, as T.Method does
+		}
+	}
+	src := fn.Syntax()
+	if src == nil && len(fn.Blocks) == 0 {
+		return nil // its source isn't loaded, so nothing can be proved from it
+	}
+	at := firstLine(running)
+	if src != nil {
+		start, end := fn.Prog.Fset.Position(src.Pos()), fn.Prog.Fset.Position(src.End())
+		if isFile(start.Filename, at.File) && start.Line <= at.Line && at.Line <= end.Line {
+			return nil
+		}
+	}
+	return fmt.Errorf("unsupported: can't find where this proof is given the function at %s:%d; call package prove directly, by name and without defer", filepath.Base(at.File), at.Line)
+}
+
+// firstLine returns where the code of the function fn starts, which may be
+// past the line that declares it.
+func firstLine(fn reflect.Value) runtime.Frame {
+	frames := runtime.CallersFrames([]uintptr{runtime.FuncForPC(fn.Pointer()).Entry() + 1})
+	for {
+		// It may start with a call that was inlined, and fn comes after that.
+		if f, more := frames.Next(); !more {
+			return f
+		}
+	}
 }
 
 // callAt returns the call to the proof function name at file:line. A call
@@ -147,6 +191,13 @@ func sameFile(a, b string) bool {
 	a, _ = filepath.Abs(a)
 	b, _ = filepath.Abs(b)
 	return filepath.Clean(a) == filepath.Clean(b)
+}
+
+// isFile is sameFile, but follows links, as Go's own source is often behind one.
+func isFile(a, b string) bool {
+	infoA, errA := os.Stat(a)
+	infoB, errB := os.Stat(b)
+	return sameFile(a, b) || errA == nil && errB == nil && os.SameFile(infoA, infoB)
 }
 
 // program returns the source in dir, loading it the first time.

@@ -114,6 +114,9 @@ func ForAll(t testing.TB, prop any, opts ...Option) {
 	}
 	report(t, file, verdictOn(fv, configured(opts), func(f *locate.Finder) (translator, error) {
 		fn, err := f.Property(file, line)
+		if err == nil {
+			err = locate.Confirm(fn, fv)
+		}
 		return func(limits symex.Options) (*symex.Translation, error) { return symex.Translate(fn, limits) }, err
 	}))
 }

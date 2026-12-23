@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -138,4 +139,12 @@ func TestLoadsTheCodeOfOtherPackagesInTheModule(t *testing.T) {
 		}
 	}
 	assert.ElementsMatch(t, []string{"Fair", "Price"}, followed)
+}
+
+func TestConfirmsOnlyTheFunctionThatIsRunning(t *testing.T) {
+	var f locate.Finder
+	fn, err := f.Property(at(t, "named"))
+	require.NoError(t, err)
+
+	assert.Error(t, locate.Confirm(fn, reflect.ValueOf(TestFindsANamedFunction)))
 }

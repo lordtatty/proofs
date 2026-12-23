@@ -1,6 +1,7 @@
 package prove
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -41,6 +42,9 @@ func Same(t testing.TB, f, g any, opts ...Option) {
 	}
 	report(t, file, verdictOn(agreement(fv, gv), configured(opts), func(finder *locate.Finder) (translator, error) {
 		first, second, err := finder.Pair(file, line)
+		if err == nil {
+			err = errors.Join(locate.Confirm(first, fv), locate.Confirm(second, gv))
+		}
 		return func(limits symex.Options) (*symex.Translation, error) {
 			return symex.TranslateSame(first, second, limits)
 		}, err

@@ -126,6 +126,11 @@ var mutants = []mutant{
 		"if f.ex.stoppable != nil {",
 		"if false {", "-run=^TestAppendTo ./prove"},
 
+	// Finding the source of a property.
+	{"a proof is taken for an earlier one", "internal/locate/locate.go",
+		"if isFile(start.Filename, at.File) && start.Line <= at.Line && at.Line <= end.Line {",
+		"if isFile(start.Filename, at.File) || at.Line <= end.Line {", "-run=ProofIsNot|IsNotTaken ./prove"},
+
 	// Bit-blasting formulas into clauses.
 	{"and rules out both inputs true", "internal/solve/solve.go",
 		"b.s.AddClause(g, x.Not(), y.Not()) // x and y imply g",
