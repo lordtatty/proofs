@@ -31,6 +31,7 @@ package symex
 import (
 	"errors"
 	"fmt"
+	"go/ast"
 	"go/constant"
 	"go/token"
 	"go/types"
@@ -234,7 +235,10 @@ func newTranslator(opts Options) *translator {
 	if opts.MaxLength <= 0 {
 		opts.MaxLength = DefaultMaxLength
 	}
-	return &translator{opts: opts, shared: map[*ssa.Global]*object{}, spans: newSpans(), products: map[*term.Term]bool{}, tables: map[place]*table{}}
+	return &translator{
+		opts: opts, shared: map[*ssa.Global]*object{}, spans: newSpans(), products: map[*term.Term]bool{}, tables: map[place]*table{},
+		readings: map[ast.Node]readings{}, earlyReads: map[*ssa.Call][]earlyRead{},
+	}
 }
 
 // inputs returns what makes the unknown values fn is called with.
@@ -288,7 +292,10 @@ type translator struct {
 	tables   map[place]*table        // those that the property uses a row of
 	rows     []Row                   // the same, in the order they were found
 	products map[*term.Term]bool     // which floats may be a product, see mayBeProduct
+	readings map[ast.Node]readings   // see readingsAround
 	guessing string                  // what calls code that Go may never run, which mustn't narrow the inputs or check anything; see applied
+
+	earlyReads map[*ssa.Call][]earlyRead // those worked out so far
 }
 
 // giveUpIfLate unwinds, for returnGivingUp, if the deadline has passed.
@@ -970,10 +977,10 @@ func (ex *exec) convert(n *node, in *ssa.Convert) value {
 	return term.Resize(ex.scalar(n, in.X), to.Width(), !isUnsigned(in.X.Type()))
 }
 
-// call inlines a call to another function: its formula is built with the
+// called inlines a call to another function: its formula is built with the
 // arguments' formulas in place of its parameters, and its panics,
 // assumptions and limits count only when this call is reached.
-func (ex *exec) call(n *node, in *ssa.Call) {
+func (ex *exec) called(n *node, in *ssa.Call) {
 	if b, ok := in.Call.Value.(*ssa.Builtin); ok {
 		n.env[in] = ex.builtin(n, in, b.Name())
 		return

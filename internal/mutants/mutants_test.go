@@ -52,6 +52,13 @@ var mutants = []mutant{
 		"for _, after := range instrs[slices.Index(instrs, ssa.Instruction(call))+1:] {",
 		"for _, after := range instrs[len(instrs):] {", "-run=^TestMessageWorkedOutBeforeTheCodeIsSureToPanicIsNotSkipped$ ./prove"},
 
+	{"a variable is read when ssa says, whatever Go does", "internal/symex/order.go",
+		"for _, e := range early {",
+		"for _, e := range early[:0] {", "-run=WhenAVariableIsRead ./prove"},
+	{"a variable read only for some inputs is never read again", "internal/symex/order.go",
+		"boolBit(changed(before, n.mem))",
+		"boolBit(changed(before, before))", "-run=WhenAVariableIsRead ./prove"},
+
 	// Formatted text.
 	{"a number's digits may overflow", "internal/symex/format.go",
 		"spare := term.Const(term.BV(bits), largest/10), term.Const(term.BV(bits), largest%10)",
