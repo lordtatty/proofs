@@ -298,3 +298,35 @@ func TestLoopOverEitherOfTwoMapsMayMissANewEntry(t *testing.T) {
 		assert.Len(t, r.errors, 1)
 	}
 }
+
+func TestAppendToAnArrayThatALaterRoundOfARangeOverAMapReads(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, func(x int) bool {
+		shared := []int{x, x}
+		m := map[int][]int{0: shared, 1: shared}
+		sum := 0
+		for _, s := range m { // the first round changes what the second reads
+			sum += s[1]
+			sum += len(append(s[:1], x+1))
+		}
+		return sum == x+x+4
+	})
+	assert.Equal(t, []string{"counterexample: x = 0"}, r.errors)
+	assert.Empty(t, r.logs)
+}
+
+func TestCheckSeesAnAppendInAnEarlierRoundOfARangeOverAMap(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, func(x int) {
+		shared := []int{x, x}
+		m := map[int][]int{0: shared, 1: shared}
+		for _, s := range m {
+			prove.Check(s[1] == x)
+			prove.Check(len(append(s[:1], x+1)) == 2)
+		}
+	})
+	assert.Empty(t, r.logs)
+	if assert.Len(t, r.errors, 1) {
+		assert.Contains(t, r.errors[0], "prove.Check(s[1] == x)")
+	}
+}

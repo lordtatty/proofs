@@ -88,3 +88,27 @@ func TestSliceUsedOnlyAfterAPanicMayStillShareMemory(t *testing.T) {
 	assert.Empty(t, r.logs)
 	assert.Len(t, r.errors, 1)
 }
+
+type holder struct{ items []int }
+
+func TestAppendToAnArrayThatOnlyAPanicStillHolds(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, func(x int) (same bool) {
+		h := &holder{}
+		defer func() {
+			first := h.items[:1]
+			h.items = nil
+			grown := append(first, x+1) // changes what recover returns
+			held := recover().([]int)
+			same = len(grown) == 2 && held[1] == x
+		}()
+		func() {
+			items := []int{x, x}
+			h.items = items
+			panic(items)
+		}()
+		return true
+	})
+	assert.Equal(t, []string{"counterexample: x = 0"}, r.errors)
+	assert.Empty(t, r.logs)
+}

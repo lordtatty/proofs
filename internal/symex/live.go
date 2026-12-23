@@ -19,6 +19,9 @@ type frame struct {
 func inUse(frames []frame, mem memory) map[*object]bool {
 	var vals []value
 	for _, f := range frames {
+		if f.ex.stoppable != nil { // recover may return what the panic holds
+			vals = append(vals, pointerTo(f.ex.stoppable))
+		}
 		if f.ex.deferred != nil {
 			// A panic may lead to what liveAfter doesn't know of.
 			vals = append(vals, slices.Collect(maps.Values(f.n.env))...)
@@ -88,6 +91,8 @@ func inside(v value) []value {
 			parts = append(append(parts, d.callee), d.args...)
 		}
 		return parts
+	case *mapIterator:
+		return []value{v.ref}
 	case *mapVal:
 		var parts []value
 		for _, s := range v.slots {

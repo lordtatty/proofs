@@ -118,6 +118,14 @@ var mutants = []mutant{
 		"if !found {",
 		"if !found && len(order) == 0 {", "-run=Check ./prove"},
 
+	// Whether anything else still uses an array that append writes to.
+	{"an array that a range over a map leads to isn't in use", "internal/symex/live.go",
+		"return []value{v.ref}",
+		"return nil", "-run=^TestAppendTo ./prove"},
+	{"an array that only a panic holds isn't in use", "internal/symex/live.go",
+		"if f.ex.stoppable != nil {",
+		"if false {", "-run=^TestAppendTo ./prove"},
+
 	// Bit-blasting formulas into clauses.
 	{"and rules out both inputs true", "internal/solve/solve.go",
 		"b.s.AddClause(g, x.Not(), y.Not()) // x and y imply g",
