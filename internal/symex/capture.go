@@ -130,7 +130,7 @@ func (c *captures) loaded(addr ssa.Value, load ssa.Instruction, name string) val
 	case *ssa.FieldAddr:
 		return c.loaded(addr.X, load, name).(*compositeVal).parts[addr.Field]
 	case *ssa.IndexAddr:
-		tb := c.tableAt(place{addr.X, addr.Index}, name)
+		tb := c.tableAt(place{addr.X, addr.Index}, load, name)
 		return tb.at(tb.vals)
 	}
 	c.giveUp(name)
@@ -153,11 +153,11 @@ func (c *captures) value(v ssa.Value, name string) value {
 			return c.loaded(v.X, v, name)
 		}
 	case *ssa.Index:
-		tb := c.tableAt(place{v.X, v.Index}, name)
+		tb := c.tableAt(place{v.X, v.Index}, v, name)
 		return tb.at(tb.vals)
 	case *ssa.Extract: // from a range loop
 		if next, ok := v.Tuple.(*ssa.Next); ok && !next.IsString {
-			tb := c.tableAt(place{next.Iter.(*ssa.Range).X, next}, name)
+			tb := c.tableAt(place{next.Iter.(*ssa.Range).X, next}, next, name)
 			if v.Index == 1 {
 				return tb.at(tb.keys)
 			}

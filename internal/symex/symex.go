@@ -253,6 +253,7 @@ func newTranslator(opts Options) *translator {
 	}
 	t := &translator{
 		opts: opts, began: time.Now(), zones: newZones(), shared: map[*ssa.Global]*object{}, spans: newSpans(), products: map[*term.Term]bool{}, tables: map[place]*table{},
+		outside: &node{reach: term.True(), env: env{}, mem: memory{}}, outsideDone: map[ssa.Instruction]bool{},
 		readings: map[ast.Node]readings{}, beforeCalls: map[*ssa.Function]map[token.Pos]bool{}, earlyReads: map[*ssa.Call][]earlyRead{},
 	}
 	if opts.Arrivals {
@@ -321,6 +322,7 @@ type translator struct {
 	covered  *term.Term              // which inputs a proof has to cover, before any prove.Given
 	tables   map[place]*table        // those that the property uses a row of
 	rows     []Row                   // the same, in the order they were found
+	outside  *node                   // what those tables led to, in the functions around the property
 	products map[*term.Term]bool     // which floats may be a product, see mayBeProduct
 	readings map[ast.Node]readings   // see readingsAround
 	arrivals *arrivals               // nil unless Options.Arrivals is set
@@ -331,6 +333,7 @@ type translator struct {
 	pastText string                  // see Translation.PastText
 	guessing string                  // what calls code that Go may never run, which mustn't narrow the inputs or check anything; see applied
 
+	outsideDone map[ssa.Instruction]bool             // what has been carried out in outside
 	earlyReads  map[*ssa.Call][]earlyRead            // those worked out so far
 	beforeCalls map[*ssa.Function]map[token.Pos]bool // where what is done comes before a call; see beforeACall
 }

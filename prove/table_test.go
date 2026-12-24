@@ -162,3 +162,61 @@ func TestRowsThatMayChangeAreNotProved(t *testing.T) {
 		assert.Contains(t, e, "from outside it, which isn't set just once, before it, to a constant, a function or a row of a table of them")
 	}
 }
+
+// These take an int, as running the property on every int8 would find the
+// mistake however the proof went wrong.
+func TestARowReadBeforeItsTableChangesIsNotTakenForTheNewOne(t *testing.T) {
+	r := newRecorder(t)
+	limits := []int8{10, 20}
+	first := limits[0]
+	limits[0] = 99
+	second := limits[0]
+	prove.ForAll(r, func(x int) bool { return second == 99 }) // so the table is known
+	prove.ForAll(r, func(x int) bool { return first == 99 })
+	prove.ForAll(r, func(x int) bool { return second == 99 && first == 99 })
+	assert.Equal(t, []string{"proved for all inputs"}, r.logs)
+	assert.Len(t, r.errors, 2)
+}
+
+func TestPointersFromOneTableAreEqualWhereverTheyAreRead(t *testing.T) {
+	r := newRecorder(t)
+	pointers := []*int8{new(int8), new(int8)}
+	first, again, second := pointers[0], pointers[0], pointers[1]
+	prove.ForAll(r, func(x int) bool { return first == again && first != second })
+	assert.Equal(t, []string{"proved for all inputs"}, r.logs)
+	for _, a := range pointers {
+		for _, b := range pointers {
+			prove.ForAll(r, func(x int) bool { return a != b })
+		}
+	}
+	shared := new(int8)
+	some, others := []*int8{shared}, []*int8{shared}
+	for _, a := range some {
+		for _, b := range others {
+			prove.ForAll(r, func(x int) bool { return a != b })
+		}
+	}
+	assert.Len(t, r.logs, 1)
+	assert.Len(t, r.errors, 5)
+}
+
+func counter() func() int {
+	calls := 0
+	return func() int { calls++; return calls }
+}
+
+func TestARowMadeByAClosureIsNotProved(t *testing.T) {
+	r := newRecorder(t)
+	calls := 0
+	count, next := func() int { calls++; return calls }, counter()
+	count()
+	next()
+	for _, limit := range []int{count()} {
+		prove.ForAll(r, func(x int) bool { return limit == 1 }) // it is 2
+	}
+	for _, limit := range []int{next()} {
+		prove.ForAll(r, func(x int) bool { return limit == 1 }) // so is this
+	}
+	assert.Empty(t, r.logs)
+	assert.Len(t, r.errors, 2)
+}
