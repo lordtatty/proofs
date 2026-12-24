@@ -8,6 +8,7 @@
 package locate
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"go/token"
@@ -17,6 +18,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
+	"strings"
 	"sync"
 
 	"golang.org/x/tools/go/packages"
@@ -251,7 +254,7 @@ func load(dir string, allSource bool) *program {
 	if allSource {
 		cfg.Mode |= packages.NeedDeps
 	}
-	loaded, err := packages.Load(cfg, paths...)
+	loaded, err := loadWithoutTests(cfg, paths, testsOutside(listed, isWanted, isInDir))
 	if err != nil {
 		return &program{err: fmt.Errorf("locate: loading %s: %w", dir, err)}
 	}
@@ -286,6 +289,49 @@ func wanted(cfg *packages.Config, listed []*packages.Package, isInDir map[string
 		}
 	})
 	return paths, isWanted
+}
+
+// testsOutside returns the test files of the wanted packages in other directories.
+func testsOutside(listed []*packages.Package, isWanted, isInDir map[string]bool) []string {
+	var files []string
+	packages.Visit(listed, nil, func(pkg *packages.Package) {
+		if !isWanted[pkg.ID] || isInDir[pkg.ID] {
+			return
+		}
+		entries, _ := os.ReadDir(pkg.Dir) // without them, loading only takes longer
+		for _, e := range entries {
+			if strings.HasSuffix(e.Name(), "_test.go") {
+				files = append(files, filepath.Join(pkg.Dir, e.Name()))
+			}
+		}
+	})
+	return files
+}
+
+// loadWithoutTests loads the packages at paths as if the given test files weren't
+// there. The go command would otherwise compile those too, after every change to
+// what they import, though no proof needs them.
+func loadWithoutTests(cfg *packages.Config, paths, tests []string) ([]*packages.Package, error) {
+	missing := map[string]string{}
+	for _, file := range tests {
+		missing[file] = ""
+	}
+	overlay, err := json.Marshal(map[string]any{"Replace": missing})
+	if err != nil {
+		return nil, fmt.Errorf("leaving out tests: %w", err)
+	}
+	file, err := os.CreateTemp("", "proofs-*.json")
+	if err != nil {
+		return nil, fmt.Errorf("leaving out tests: %w", err)
+	}
+	defer os.Remove(file.Name()) //nolint:errcheck // it is in the directory for temporary files
+	_, err = file.Write(overlay)
+	if err := errors.Join(err, file.Close()); err != nil {
+		return nil, fmt.Errorf("leaving out tests: %w", err)
+	}
+	without := *cfg
+	without.BuildFlags = append(slices.Clone(cfg.BuildFlags), "-overlay="+file.Name())
+	return packages.Load(&without, paths...) //nolint:wrapcheck // the caller says what was being loaded
 }
 
 // source returns the wanted packages of those loaded and their imports, or

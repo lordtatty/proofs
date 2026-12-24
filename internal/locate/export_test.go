@@ -16,6 +16,12 @@ var FlagValues = flagValues
 // SplitQuoted is splitQuoted, for tests.
 var SplitQuoted = splitQuoted
 
+// TestsOutside is testsOutside, for tests.
+var TestsOutside = testsOutside
+
+// LoadWithoutTests is loadWithoutTests, for tests.
+var LoadWithoutTests = loadWithoutTests
+
 // GoEnv is goEnv, for tests.
 type GoEnv = goEnv
 

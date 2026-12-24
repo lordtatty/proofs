@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/ssa"
 
 	"github.com/lordtatty/proofs/internal/locate"
@@ -148,6 +149,35 @@ func TestLoadsTheCodeOfOtherPackagesInTheModule(t *testing.T) {
 		}
 	}
 	assert.ElementsMatch(t, []string{"Fair", "Price"}, followed)
+}
+
+func TestFindsTheTestsOfOtherPackages(t *testing.T) {
+	// given a package that imports one of its module and one that isn't
+	listed := []*packages.Package{{ID: "shop", Dir: "testdata/shop", Imports: map[string]*packages.Package{
+		"rules": {ID: "rules", Dir: "testdata/shop/rules"},
+		"other": {ID: "other", Dir: "testdata/calls"},
+	}}}
+	isWanted := map[string]bool{"shop": true, "rules": true}
+
+	files := locate.TestsOutside(listed, isWanted, map[string]bool{"shop": true})
+
+	// then only the other package of its module has tests to leave out
+	assert.Equal(t, []string{filepath.Join("testdata", "shop", "rules", "broken_test.go")}, files)
+}
+
+func TestLoadsAPackageWithoutItsTests(t *testing.T) {
+	// given a package with a test that doesn't compile
+	dir, err := filepath.Abs("testdata/shop/rules")
+	require.NoError(t, err)
+	cfg := &packages.Config{Mode: packages.NeedName | packages.NeedFiles, Dir: dir, Tests: true}
+
+	loaded, err := locate.LoadWithoutTests(cfg, []string{"."}, []string{filepath.Join(dir, "broken_test.go")})
+
+	// then only its code is loaded, and later loads aren't affected
+	require.NoError(t, err)
+	require.Len(t, loaded, 1)
+	assert.Equal(t, []string{filepath.Join(dir, "rules.go")}, loaded[0].GoFiles)
+	assert.Empty(t, cfg.BuildFlags)
 }
 
 func TestConfirmsOnlyTheFunctionThatIsRunning(t *testing.T) {
