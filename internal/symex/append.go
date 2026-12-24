@@ -36,6 +36,7 @@ func (ex *exec) appended(n *node, in *ssa.Call, s, t *sliceVal, elem types.Type)
 	if !ex.shared(n, in, s) {
 		// Appending nothing to a nil slice leaves it nil.
 		copied.array = nilWhen(term.And(s.array.isNil, term.Eq(length, term.Int(64, 0))), array)
+		copied.capIsMin = term.Not(copied.array.isNil) // a nil slice never has spare room
 		ex.write(n, copied, s.len, added, t.len)
 		return copied
 	}

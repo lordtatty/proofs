@@ -540,6 +540,24 @@ func appendNothing(a, b int8) int8 {
 	return int8(len(append(s, s...))) + append(s, s...)[1]
 }
 
+func appendToNil(a, b int8) int8 {
+	var none, start []int8
+	for i := int8(0); i < a%3; i++ {
+		start = append(start, i)
+	}
+	start = append(start, none...)
+	wasNil := start == nil
+	one := append(start, b)
+	two := append(start[:len(start):len(start)], 7)
+	if one == nil || two == nil {
+		return -1
+	}
+	if wasNil {
+		return one[0]
+	}
+	return one[len(one)-1] + 3*two[len(two)-1] + int8(len(one))
+}
+
 func stack(a, b int8) int8 {
 	var stack [][]int8
 	stack = append(stack, []int8{a}, []int8{b, a})
@@ -686,6 +704,24 @@ func AppendNothing(a, b int8) int8 {
 	return int8(len(append(s, s...))) + append(s, s...)[1]
 }
 
+func AppendToNil(a, b int8) int8 {
+	var none, start []int8
+	for i := int8(0); i < a%3; i++ {
+		start = append(start, i)
+	}
+	start = append(start, none...)
+	wasNil := start == nil
+	one := append(start, b)
+	two := append(start[:len(start):len(start)], 7)
+	if one == nil || two == nil {
+		return -1
+	}
+	if wasNil {
+		return one[0]
+	}
+	return one[len(one)-1] + 3*two[len(two)-1] + int8(len(one))
+}
+
 func Stack(a, b int8) int8 {
 	var stack [][]int8
 	stack = append(stack, []int8{a}, []int8{b, a})
@@ -730,6 +766,7 @@ func TestAppendMatchesGo(t *testing.T) {
 		"Without":              without,
 		"Overwrites":           overwrites,
 		"AppendNothing":        appendNothing,
+		"AppendToNil":          appendToNil,
 		"Stack":                stack,
 	}
 	assertMatchesGo(t, pkg, cases)
