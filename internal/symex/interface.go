@@ -61,6 +61,7 @@ func iteInterface(cond *term.Term, a, b *interfaceVal) *interfaceVal {
 // values of the same type.
 func (ex *exec) sameHeld(n *node, pos token.Pos, a, b *interfaceVal) *term.Term {
 	same := term.And(a.isNil, b.isNil)
+	ex.refuseMockFailure(a, b, pos)
 	for _, pair := range [][2]*interfaceVal{{a, b}, {b, a}} {
 		input, _ := pair[0].of(inputError)
 		for _, h := range pair[1].held {

@@ -8,9 +8,9 @@ import (
 	"golang.org/x/tools/go/ssa"
 )
 
-// printsQuietly gives up if printing v with package fmt may change something,
+// printsQuietly gives up if by, which prints v with package fmt, may change something,
 // as that can call methods of what v holds and of whatever is inside it.
-func (ex *exec) printsQuietly(n *node, v *interfaceVal, pos token.Pos) {
+func (ex *exec) printsQuietly(n *node, by string, v *interfaceVal, pos token.Pos) {
 	var outer types.Type
 	reachableFrom(n.mem, func(inner value) {
 		x, ok := inner.(*interfaceVal)
@@ -21,7 +21,7 @@ func (ex *exec) printsQuietly(n *node, v *interfaceVal, pos token.Pos) {
 			if h.typ == modelledError || h.when.IsFalse() {
 				continue
 			}
-			what := "fmt.Errorf with a "
+			what := by + " with a "
 			if outer == nil {
 				outer = h.typ
 			} else if x != v {

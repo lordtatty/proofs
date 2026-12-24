@@ -46,8 +46,8 @@
 // Only part of Go can be proved so far: integers, floats, bools, strings,
 // structs, arrays, slices, maps, pointers and interfaces, and functions built
 // from these, in any package. Goroutines work if the code waits for them with a
-// sync.WaitGroup or an errgroup.Group.
-// Anything else (channels, mutexes, ...) fails the test with "cannot
+// sync.WaitGroup or an errgroup.Group, and so do mocks made with testify.
+// Anything else (channels, most of package sync, ...) fails the test with "cannot
 // prove" and the reason, rather than passing without a proof.
 package prove
 

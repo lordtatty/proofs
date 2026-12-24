@@ -243,6 +243,19 @@ func TestLessThatCanPanicIsNotProved(t *testing.T) {
 	}
 }
 
+func TestSortWithoutLessIsNotProved(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, func(item int8) (panics bool) { // it doesn't, with nothing to compare
+		defer func() { panics = recover() != nil }()
+		sort.Slice([]int8{item}, nil)
+		return false
+	}, prove.Recheck(false))
+	assert.Empty(t, r.logs)
+	if assert.Len(t, r.errors, 1) {
+		assert.Contains(t, r.errors[0], "sort.Slice with a less function that can panic: nil pointer dereference")
+	}
+}
+
 func TestLessThatChangesAnythingIsUnsupported(t *testing.T) {
 	r := newRecorder(t)
 	prove.ForAll(r, func(items []int8) bool {

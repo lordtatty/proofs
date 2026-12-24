@@ -128,6 +128,13 @@ func (ex *exec) timeCall(c modelledCall) (value, bool) {
 		refuseZones(ex.fn, c.pos())
 	case "time.Until":
 		return ex.timeBetween(c, c.args[0], ex.now(c)), true
+	case "time.Sleep":
+		ex.limitAt(c.n, term.Sgt(c.args[0].(*term.Term), term.Int(64, 0)), Site{
+			Pos:    position(ex.fn, c.pos()),
+			Reason: "time.Sleep would make a proof wait",
+			Remedy: "take what sleeps as a parameter, so that the property can leave it out",
+		})
+		return nil, true
 	}
 	return nil, false
 }

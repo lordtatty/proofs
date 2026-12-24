@@ -286,7 +286,20 @@ It never passes without a proof.
   `ctx.Done()` is a channel, and check results with `prove.Check` after waiting.
   For a group with `SetLimit`, call `Go` only in the goroutine that set the
   limit, as others could wait for each other for ever.
-  Mutexes, `sync.Once`, `sync/atomic` and `TryGo` aren't supported.
+  A `sync.Mutex` only works while no goroutine is running. `sync.Once`,
+  `sync/atomic` and `TryGo` aren't supported.
+- **Mocks made with testify** work, including those that mockery writes, for
+  testify v1.10.0 to v1.12.1, but not from a `vendor` directory, as that doesn't
+  say which version it has. Make one inside the property with `&MockStore{}`,
+  not `NewMockStore(t)`, as a property can't use `t`. `On`, `Return`, `Once`,
+  `Times`, `Run`, `mock.Anything`, `mock.AnythingOfType`, `mock.MatchedBy` and
+  mockery's `EXPECT()` are supported. `mock.IsType`, `mock.FunctionalOptions`
+  and `WaitUntil` aren't. Instead of `AssertExpectations(t)`, check what `Calls`
+  holds, such as `len(store.Calls) == 1`. A call that no `On` allows is a panic,
+  so it fails the proof. A function given to `mock.MatchedBy` can't change
+  anything. Calling a mock from a goroutine doesn't work, as mocks use a mutex;
+  there, use a stand-in written by hand, such as a struct with a field for each
+  function.
 - **Not supported:** complex numbers, channels, and `defer` or `recover`
   inside a range over a function.
 - **Calls to other packages** are followed, including into the standard

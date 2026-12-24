@@ -248,10 +248,14 @@ func isWrapper(fn *ssa.Function) bool {
 var runtimeError types.Type = types.NewNamed(types.NewTypeName(token.NoPos, nil, "runtime error", nil),
 	types.NewSignatureType(nil, nil, nil, nil, nil, false), nil)
 
-// refuseRuntimeType gives up if x may hold a runtimeError and typ is one of
+// refuseRuntimeType gives up if x may hold a mockFailure and typ is string. It
+// also does if x may hold a runtimeError and typ is one of
 // package runtime's own types, as symex doesn't know which of them x holds.
 func (ex *exec) refuseRuntimeType(x *interfaceVal, typ types.Type, pos token.Pos) {
 	if _, ok := x.of(runtimeError); ok && strings.Contains(typ.String(), "runtime.") {
 		unsupported(ex.fn, pos, "asking whether a runtime error is a "+typ.String())
+	}
+	if _, ok := x.of(mockFailure); ok && types.Identical(typ, types.Typ[types.String]) {
+		unsupported(ex.fn, pos, "the text of a mock's failure")
 	}
 }

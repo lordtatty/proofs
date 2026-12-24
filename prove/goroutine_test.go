@@ -282,6 +282,29 @@ func TestGoroutinesThatUsePointersInsideOtherInputs(t *testing.T) {
 // copyOf copies what go vet says not to copy, without go vet noticing.
 func copyOf[T any](p *T) T { return *p }
 
+type lockedSum struct {
+	mu      sync.Mutex
+	balance int
+}
+
+func (a *lockedSum) add(x int) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.balance += x
+	return a.balance
+}
+
+func TestMutexThatOneGoroutineUses(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, func(x, y int) {
+		var a lockedSum
+		_ = a.add(x)
+		prove.Check(a.add(y) == x+y)
+	})
+	assert.Equal(t, []string{"proved for all inputs"}, r.logs)
+	assert.Empty(t, r.errors)
+}
+
 func TestGoroutinesThatMayGoWrong(t *testing.T) {
 	t.Parallel()
 	const (
@@ -572,11 +595,44 @@ func TestGoroutinesThatMayGoWrong(t *testing.T) {
 				g.Wait()
 			})
 		}},
-		{"a mutex", "sync.Mutex", func(r testing.TB) {
+		{"a mutex", "a sync.Mutex may be used while goroutines are running", func(r testing.TB) {
 			prove.ForAll(r, func(x int) {
 				var mu sync.Mutex
+				var wg sync.WaitGroup
+				total := 0
+				wg.Go(func() {
+					mu.Lock()
+					defer mu.Unlock()
+					total += x
+				})
+				wg.Wait()
+				prove.Check(total == x)
+			})
+		}},
+		{"locking twice", "Lock would never return", func(r testing.TB) {
+			prove.ForAll(r, func(twice bool) {
+				var mu sync.Mutex
 				mu.Lock()
-				defer mu.Unlock()
+				if twice {
+					mu.Lock()
+				}
+				prove.Check(true)
+			}, prove.Recheck(false)) // it would hang if this were ever proved
+		}},
+		{"unlocking twice", "Unlock stops the whole program", func(r testing.TB) {
+			prove.ForAll(r, func(twice bool) {
+				var mu sync.Mutex
+				mu.Lock()
+				if twice {
+					mu.Unlock()
+				}
+				mu.Unlock()
+				prove.Check(true)
+			}, prove.Recheck(false))
+		}},
+		{"sleeping", "time.Sleep", func(r testing.TB) {
+			prove.ForAll(r, func(x int8) {
+				time.Sleep(time.Duration(x))
 				prove.Check(true)
 			})
 		}},

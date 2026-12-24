@@ -47,11 +47,6 @@ func (ex *exec) threadCall(c modelledCall) (value, bool) {
 	case "(*context.cancelCtx).Done":
 		unsupported(ex.fn, pos, "channels, such as what a context's Done returns; use its Err")
 	default:
-		for _, lock := range []string{"sync.Mutex", "sync.RWMutex", "sync.Once", "sync.Map", "sync.Cond", "sync/atomic"} {
-			if strings.HasPrefix(strings.TrimPrefix(c.name, "(*"), lock+".") || strings.HasPrefix(c.name, "(*"+lock+")") {
-				unsupported(ex.fn, pos, lock)
-			}
-		}
 		return nil, false
 	}
 	return nil, true

@@ -47,6 +47,9 @@ func (d *deepComparison) same(n *node, typ types.Type, a, b value) *term.Term {
 		d.limitAt(n, term.True(), fmt.Sprintf("compares values more than %d deep", maxDepth), "limit the inputs with prove.Given")
 		return term.True()
 	}
+	if name := typ.String(); name == callType || name == matchType {
+		unsupported(d.ex.fn, d.pos, "comparing what is in a "+name) // which has parts that symex doesn't know
+	}
 	switch u := typ.Underlying().(type) {
 	case *types.Struct:
 		return d.sameParts(n, a, b, func(i int) types.Type { return u.Field(i).Type() })
@@ -160,6 +163,7 @@ func (d *deepComparison) isWithin(a, b target) bool {
 // sameHeld compares what two interfaces hold.
 func (d *deepComparison) sameHeld(n *node, a, b *interfaceVal) *term.Term {
 	same := term.And(a.isNil, b.isNil)
+	d.ex.refuseMockFailure(a, b, d.pos)
 	for _, h := range a.held {
 		for _, other := range b.held {
 			looks := n.when(term.And(h.when, other.when))

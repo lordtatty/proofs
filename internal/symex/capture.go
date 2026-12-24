@@ -82,7 +82,7 @@ func (c *captures) variable(fn *ssa.Function, i int) value {
 }
 
 // insteadOfTest is what a property can do rather than use a *testing.T.
-const insteadOfTest = "say what must be true with prove.Check, not t or an assert package"
+const insteadOfTest = "say what must be true with prove.Check, not t or an assert package, and make a mock with &MockStore{}, not NewMockStore(t)"
 
 // isForTests reports whether typ is a *testing.T or the like, or what testify
 // makes from one.

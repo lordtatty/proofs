@@ -61,7 +61,7 @@ func newError(e *errorVal) *interfaceVal {
 func (ex *exec) errorf(n *node, in ssa.CallInstruction, a *sliceVal) value {
 	args := ex.interfacesIn(n, a, in.Pos())
 	for _, arg := range args {
-		ex.printsQuietly(n, arg, in.Pos())
+		ex.printsQuietly(n, "fmt.Errorf", arg, in.Pos())
 	}
 	format, ok := in.Common().Args[0].(*ssa.Const)
 	if !ok {

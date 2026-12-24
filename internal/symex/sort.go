@@ -2,6 +2,7 @@ package symex
 
 import (
 	"go/types"
+	"maps"
 
 	"golang.org/x/tools/go/ssa"
 
@@ -50,7 +51,6 @@ func (ex *exec) sortSlice(c modelledCall, stable bool) {
 		st.unsupported("of anything but a slice")
 	}
 	st.s, st.elem = x.held[0].val.(*sliceVal), slice.Elem()
-	ex.panicAt(st.n, st.less.isNil, st.in.Pos(), "nil pointer dereference")
 	st.before = ex.elements(st.n, st.s, st.elem, st.in.Pos())
 
 	less := st.lessOf(st.n)
@@ -79,30 +79,49 @@ func (st *sorter) lessOf(n *node) [][]*term.Term {
 		less[i] = make([]*term.Term, len(st.before))
 		for j := range less[i] {
 			both := term.And(st.exists(i), st.exists(j))
-			path := n.when(both)
-			saved := ex.out
-			ex.out = outcome{assume: term.True()}
-			outer := ex.t.guessing
-			ex.t.guessing = st.name + " with a less function"
-			result := ex.calledValue(path, st.in, st.less, []value{term.Int(64, int64(i)), term.Int(64, int64(j))})
-			ex.t.guessing = outer
-			called := ex.out
-			ex.out = saved
-			ex.out.assume = term.And(ex.out.assume, called.assume)
-			ex.out.limits = append(ex.out.limits, called.limits...)
-			ex.out.guesses = append(ex.out.guesses, called.guesses...)
-			for _, p := range called.panics {
-				p.Reason = st.name + " with a less function that can panic: " + p.Reason
-				p.Remedy = "make less true or false for every pair of elements, without panicking"
-				ex.out.limits = append(ex.out.limits, p)
-			}
-			if changed(n.mem, path.mem) {
-				st.unsupported("with a less function that changes anything")
-			}
-			less[i][j] = result.(*term.Term)
+			args := []value{term.Int(64, int64(i)), term.Int(64, int64(j))}
+			less[i][j] = ex.asked(n.when(both), st.in, st.less, args, question{
+				by:     st.name + " with a less function",
+				remedy: "make less true or false for every pair of elements, without panicking",
+			})
 		}
 	}
 	return less
+}
+
+// question is a function given to code that isn't followed, which may call it any
+// number of times to ask for a bool.
+type question struct {
+	by     string // what calls it, and what it is
+	remedy string // for when it panics
+}
+
+// asked returns what f gives for args, called where path is reached. It gives up
+// if that changes anything, and the call can't be proved where f panics.
+func (ex *exec) asked(path *node, in ssa.CallInstruction, f *funcVal, args []value, q question) *term.Term {
+	before, saved := maps.Clone(path.mem), ex.out
+	outer := ex.t.guessing
+	ex.out = outcome{assume: term.True()}
+	ex.t.guessing = q.by
+	result := ex.calledValue(path, in, f, args)
+	ex.t.guessing = outer
+	called := ex.out
+	ex.out = saved
+	ex.out.assume = term.And(ex.out.assume, called.assume)
+	ex.out.limits = append(ex.out.limits, called.limits...)
+	ex.out.guesses = append(ex.out.guesses, called.guesses...)
+	for _, p := range called.panics {
+		p.Reason = q.by + " that can panic: " + p.Reason
+		p.Remedy = q.remedy
+		ex.out.limits = append(ex.out.limits, p)
+	}
+	if changed(before, path.mem) {
+		unsupported(ex.fn, in.Pos(), q.by+" that changes anything")
+	}
+	if holds, ok := result.(*term.Term); ok {
+		return holds
+	}
+	return term.False() // f is nil, so calling it panics
 }
 
 // changed reports whether after holds anything different from before, for

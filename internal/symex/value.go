@@ -640,14 +640,10 @@ func (ex *exec) equal(n *node, pos token.Pos, typ types.Type, a, b value) *term.
 	case *types.Slice: // Go only compares slices with nil
 		return samePointer(a.(*sliceVal).array, b.(*sliceVal).array)
 	case *types.Struct:
-		eq := term.True()
-		for i := range u.NumFields() {
-			if u.Field(i).Name() == "_" {
-				continue // Go's == ignores blank fields
-			}
-			eq = term.And(eq, ex.equal(n, pos, u.Field(i).Type(), a.(*compositeVal).parts[i], b.(*compositeVal).parts[i]))
+		if typ.String() == matchType {
+			unsupported(ex.fn, pos, "comparing what mock.MatchedBy returns")
 		}
-		return eq
+		return ex.sameFields(n, pos, u, a.(*compositeVal), b.(*compositeVal))
 	case *types.Array:
 		eq := term.True()
 		for i := range a.(*compositeVal).parts {
@@ -663,6 +659,18 @@ func (ex *exec) equal(n *node, pos token.Pos, typ types.Type, a, b value) *term.
 		}
 	}
 	return term.Eq(a.(*term.Term), b.(*term.Term))
+}
+
+// sameFields is a == b for two structs of type typ, compared at pos in n.
+func (ex *exec) sameFields(n *node, pos token.Pos, typ *types.Struct, a, b *compositeVal) *term.Term {
+	eq := term.True()
+	for i := range typ.NumFields() {
+		if typ.Field(i).Name() == "_" {
+			continue // Go's == ignores blank fields
+		}
+		eq = term.And(eq, ex.equal(n, pos, typ.Field(i).Type(), a.parts[i], b.parts[i]))
+	}
+	return eq
 }
 
 // samePointer is when both are nil or both point at the same variable.
