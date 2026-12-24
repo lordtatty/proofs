@@ -60,6 +60,8 @@ type threads struct {
 	limit int       // how many goroutines w2 may run at once, or 0 for any number
 	own   []operand // what the code being made mostly keeps to, or none for anything
 	left  []operand // what no goroutine has for its own yet
+
+	guarded []operand // what is only used with m0 locked, or none for anything
 }
 
 // stmt is a statement. What the parts are for depends on kind.
@@ -71,6 +73,7 @@ type stmt struct {
 	body     []stmt
 	early    bool // whether a goroutine calls Done first, and not last
 	fails    int  // which error a goroutine of an errgroup.Group may return
+	isShared bool // whether it uses RLock, and not Lock
 }
 
 // operand is a variable or a number.
@@ -115,6 +118,9 @@ func randomThreads(r *rand.Rand) *threads {
 		}
 		r.Shuffle(len(p.left), func(i, j int) { p.left[i], p.left[j] = p.left[j], p.left[i] })
 		p.own, p.left = p.left[:1], p.left[1:]
+		if r.IntN(2) == 0 {
+			p.guarded, p.left = p.left[:1], p.left[1:]
+		}
 	}
 	p.limit = max(r.IntN(8)-5, 0)
 	p.body = p.stmts(3+r.IntN(4), 0)
@@ -135,6 +141,9 @@ func (p *threads) goroutine(depth int) []stmt {
 		p.own, p.left = p.left[:1], p.left[1:]
 	}
 	body := p.stmts(1+p.IntN(2), depth)
+	if len(p.guarded) > 0 && depth == 1 { // something that takes a turn, most likely just once
+		body = slices.Concat(p.stmts(p.IntN(2), depth), p.turn(depth), p.stmts(p.IntN(2), depth))
+	}
 	p.own = outer
 	return body
 }
@@ -181,6 +190,12 @@ func (p *threads) stmt(depth int) []stmt {
 		}
 	}
 	s := stmt{kind: kinds[p.IntN(len(kinds))], to: p.variable(), x: p.operand(), y: p.operand(), op: []string{"+", "-", "^"}[p.IntN(3)], group: p.IntN(2)}
+	if p.IntN(12) == 0 {
+		return p.turn(depth)
+	}
+	if depth == 0 && len(p.left) > 0 && p.IntN(12) == 0 {
+		return p.afterAnother()
+	}
 	switch s.kind {
 	case "if":
 		s.body = p.stmts(1, max(depth, 1))
@@ -199,23 +214,112 @@ func (p *threads) stmt(depth int) []stmt {
 			s.body = append(s.body, inner, stmt{kind: "done", group: s.group})
 			return []stmt{{kind: "add", group: s.group}, s, {kind: "wait", group: s.group}}
 		}
+	case "wait":
+		if depth == 0 && p.IntN(8) == 0 { // fine unless what it waits for needs m1
+			return []stmt{{kind: "lock", group: 1, body: []stmt{s}}}
+		}
 	}
 	return []stmt{s}
 }
 
+// turn returns something that goroutines can only do one after another.
+func (p *threads) turn(depth int) []stmt {
+	s := stmt{to: p.variable(), x: p.operand(), group: p.IntN(2)}
+	s.kind = []string{"lock", "lock", "lock", "lock", "bump", "ticket", "load", "once"}[p.IntN(8)]
+	switch s.kind {
+	case "lock":
+		s.isShared, s.early = p.IntN(4) == 0, p.IntN(30) == 0
+		if len(p.guarded) > 0 {
+			s.group = 0
+		}
+		s.body = p.lockedStmts(s.isShared)
+	case "once":
+		s.body = p.lockedStmts(false)
+	}
+	if depth == 1 && p.IntN(8) == 0 { // what a goroutine does after its turn is safe only in some orders
+		return []stmt{s, {kind: "set", to: p.variable(), x: p.guardedOr(p.variable()), y: operand{n: 1}, op: "+"}}
+	}
+	return []stmt{s}
+}
+
+// afterAnother returns two goroutines, where one only does something if the other
+// went first, and then code that waits for them.
+func (p *threads) afterAnother() []stmt {
+	saw := p.left[0]
+	then := []stmt{{kind: "done", group: 1}, {kind: "lock", group: 1, body: []stmt{{kind: "set", to: saw, x: saw, y: operand{n: 1}, op: "+"}}}, p.stmts(1, 2)[0]}[p.IntN(3)]
+	one := stmt{kind: "wgGo", body: []stmt{{kind: "load", to: saw}, {kind: "if", x: saw, body: []stmt{then}}}}
+	other := stmt{kind: "wgGo", body: []stmt{{kind: "bump", x: operand{n: 3}}}}
+	both := []stmt{one, other}
+	if p.IntN(2) == 0 {
+		both = []stmt{other, one}
+	}
+	if then.kind == "done" {
+		both = append([]stmt{{kind: "add", group: 1}}, both...)
+	}
+	wait := []stmt{{kind: "wait"}}
+	if p.IntN(2) == 0 {
+		wait = []stmt{{kind: "lock", group: 1, body: wait}}
+	}
+	return slices.Concat(both, wait, []stmt{{kind: "wait", group: 1}})
+}
+
+func (p *threads) guardedOr(o operand) operand {
+	if len(p.guarded) > 0 {
+		return p.guarded[0]
+	}
+	return o
+}
+
+// lockedStmts returns what code does with a mutex locked.
+func (p *threads) lockedStmts(isShared bool) []stmt {
+	if len(p.guarded) == 0 || p.IntN(20) == 0 {
+		return p.stmts(1+p.IntN(2), 2)
+	}
+	change := stmt{kind: "set", to: p.guarded[0], x: p.guarded[0], y: p.operand(), op: []string{"+", "+", "+", "-", "^"}[p.IntN(5)]}
+	if isShared || p.IntN(4) == 0 {
+		change.to = p.variable()
+	}
+	body := []stmt{change}
+	if p.IntN(4) == 0 {
+		body = []stmt{{kind: "if", x: p.guarded[0], body: body}}
+	}
+	if p.IntN(4) == 0 {
+		body = append(body, stmt{kind: "set", to: p.variable(), x: p.guarded[0], y: p.operand(), op: "+"})
+	}
+	return body
+}
+
+// onceSource is sync.Once, whose own source isn't loaded here. It always locks the
+// mutex, as symex takes sync.Once to do.
+const onceSource = `
+type once struct {
+	done uint32
+	m    sync.Mutex
+}
+
+func (o *once) Do(f func()) {
+	o.m.Lock()
+	defer o.m.Unlock()
+	if atomic.LoadUint32(&o.done) == 0 {
+		defer atomic.StoreUint32(&o.done, 1)
+		f()
+	}
+}
+`
+
 // source returns the program as Go code.
 func (p *threads) source() string {
 	var b strings.Builder
-	b.WriteString("package p\n\nimport (\n\t\"errors\"\n\t\"sync\"\n\n\t\"golang.org/x/sync/errgroup\"\n)\n\n")
+	b.WriteString("package p\n\nimport (\n\t\"errors\"\n\t\"sync\"\n\t\"sync/atomic\"\n\n\t\"golang.org/x/sync/errgroup\"\n)\n\n")
 	for i := range p.fail {
 		fmt.Fprintf(&b, "var e%d = errors.New(\"%d\")\n", i+1, i+1)
 	}
-	b.WriteString("\nfunc F(a, b int8) int {\n\tvar w0, w1 sync.WaitGroup\n\tvar w2 errgroup.Group\n\tv0, v1, v2, s := 1, 2, 3, []int{4, 5, 6}\n")
+	b.WriteString("\nfunc F(a, b int8) int {\n\tvar w0, w1 sync.WaitGroup\n\tvar w2 errgroup.Group\n\tvar m0, m1 sync.RWMutex\n\tvar o once\n\tvar c int64\n\tv0, v1, v2, s := 1, 2, 3, []int{4, 5, 6}\n")
 	if p.limit > 0 {
 		fmt.Fprintf(&b, "\tw2.SetLimit(%d)\n", p.limit)
 	}
 	p.write(&b, p.body, "\t")
-	b.WriteString("\t_, _, _ = &w0, &w1, &w2\n\treturn v0 + 10*v1 + 100*v2 + 1000*s[0] + 10000*s[1] + 100000*s[2]\n}\n\nvar _ = errors.New\n")
+	b.WriteString("\t_, _, _, _, _, _ = &w0, &w1, &w2, &m0, &m1, &o\n\treturn v0 + 10*v1 + 100*v2 + 1000*s[0] + 10000*s[1] + 100000*s[2] + 1000000*int(atomic.LoadInt64(&c))\n}\n\nvar _ = errors.New\n" + onceSource)
 	return b.String()
 }
 
@@ -233,6 +337,26 @@ func (p *threads) write(b *strings.Builder, body []stmt, indent string) {
 			line("if %v > 2 {", s.x)
 			inside()
 			line("}")
+		case "lock":
+			which := ""
+			if s.isShared {
+				which = "R"
+			}
+			line("m%d.%sLock()", s.group, which)
+			p.write(b, s.body, indent)
+			if !s.early {
+				line("m%d.%sUnlock()", s.group, which)
+			}
+		case "once":
+			line("o.Do(func() {")
+			inside()
+			line("})")
+		case "bump":
+			line("atomic.AddInt64(&c, int64(%v))", s.x)
+		case "ticket":
+			line("%v = int(atomic.AddInt64(&c, int64(%v)))", s.to, s.x)
+		case "load":
+			line("%v = int(atomic.LoadInt64(&c))", s.to)
 		case "go":
 			when := "defer "
 			if s.early {
@@ -307,6 +431,27 @@ func steps(body []stmt, a, b int8) []move {
 		case "if":
 			read(0, s.x)
 			out = append(append(out, move{kind: "unless", place: len(inner)}), inner...)
+		case "lock":
+			mode := 0
+			if s.isShared {
+				mode = 1
+			}
+			out = append(append(out, move{kind: "lock", place: s.group, n: mode}), inner...)
+			if !s.early {
+				out = append(out, move{kind: "unlock", place: s.group, n: mode})
+			}
+		case "once":
+			out = append(append(out, move{kind: "lock", place: 2}, move{kind: "unlessDone", place: len(inner)}), inner...)
+			out = append(out, move{kind: "unlock", place: 2})
+		case "bump", "ticket", "load":
+			if s.kind == "load" {
+				s.x = operand{}
+			}
+			read(0, s.x)
+			out = append(out, move{kind: "count"})
+			if s.kind != "bump" {
+				out = append(out, move{kind: "write", place: s.to.place(a, b), value: first})
+			}
 		case "go":
 			if s.early {
 				inner = append([]move{done}, inner...)
@@ -342,9 +487,13 @@ func steps(body []stmt, a, b int8) []move {
 type state struct {
 	vars   [6]int
 	counts [3]int
-	failed int // the first error
-	limit  int // how many goroutines w2 may run at once, or 0 for any number
-	inside int // how many it does
+	failed int     // the first error
+	limit  int     // how many goroutines w2 may run at once, or 0 for any number
+	inside int     // how many it does
+	locked [3]bool // whether m0, m1 and the one inside o are
+	shared [3]int  // how many have them locked with RLock
+	isDone bool    // whether o is
+	count  int     // what c holds
 	at     []runner
 }
 
@@ -356,7 +505,7 @@ type runner struct {
 
 func (s state) key() string {
 	var b strings.Builder
-	fmt.Fprint(&b, s.vars, s.counts, s.failed, s.inside)
+	fmt.Fprint(&b, s.vars, s.counts, s.failed, s.inside, s.locked, s.shared, s.isDone, s.count)
 	for _, g := range s.at {
 		fmt.Fprint(&b, " ", len(g.left), g.regs)
 		if len(g.left) > 0 {
@@ -387,7 +536,7 @@ func (o *outcomes) follow(s state) {
 	}
 	if len(s.at[0].left) == 0 {
 		v := s.vars
-		o.results[v[0]+10*v[1]+100*v[2]+1000*v[3]+10000*v[4]+100000*v[5]] = true
+		o.results[v[0]+10*v[1]+100*v[2]+1000*v[3]+10000*v[4]+100000*v[5]+1000000*s.count] = true
 		return // the others can change nothing now
 	}
 	var canGo []int
@@ -430,6 +579,8 @@ func (s state) canDo(m move) bool {
 		return s.counts[m.place] == 0
 	case "enter":
 		return s.limit == 0 || s.inside < s.limit
+	case "lock":
+		return !s.locked[m.place] && (m.n == 1 || s.shared[m.place] == 0)
 	}
 	return true
 }
@@ -496,6 +647,28 @@ func (s state) after(i int) (state, bool) {
 	case "add":
 		s.counts[did.place] += did.n
 		return s, s.counts[did.place] >= 0
+	case "lock":
+		if did.n == 1 {
+			s.shared[did.place]++
+		} else {
+			s.locked[did.place] = true
+		}
+	case "unlock":
+		if did.n == 1 {
+			s.shared[did.place]--
+			return s, s.shared[did.place] >= 0
+		}
+		wasLocked := s.locked[did.place]
+		s.locked[did.place] = false
+		return s, wasLocked
+	case "unlessDone":
+		if s.isDone {
+			g.left = g.left[did.place:]
+		}
+		s.isDone = true // nothing else looks before the mutex is unlocked
+	case "count":
+		s.count += g.regs[0]
+		g.regs[0] = s.count
 	case "enter":
 		s.inside++
 	case "leave":
@@ -515,6 +688,7 @@ func (p *threads) compare(t *testing.T) (found []string) {
 	tr, err := symex.Translate(build(t, src).Func("F"), symex.Options{Deadline: deadline})
 	require.NoError(t, err, "%s", src)
 	f := formulasOf(tr, deadline)
+	takesTurns := slices.ContainsFunc(tr.Guesses, func(g symex.Site) bool { return strings.Contains(g.Reason, "which goroutine goes first") })
 	for _, a := range []int8{0, 1} {
 		for _, b := range []int8{0, 1} {
 			did := &outcomes{results: map[int]bool{}, seen: map[string]bool{}}
@@ -528,7 +702,7 @@ func (p *threads) compare(t *testing.T) (found []string) {
 				continue
 			}
 			if did.unsafe != "" {
-				assert.False(t, f.saysResult(t, a, b), "with -programs.seed %d, a = %d and b = %d, the formulas give a result, but it %s in some order, for\n%s", *programSeed, a, b, did.unsafe, src)
+				assert.True(t, f.mayGoWrong(t, a, b), "with -programs.seed %d, a = %d and b = %d, the formulas always give a result, but it %s in some order, for\n%s", *programSeed, a, b, did.unsafe, src)
 				found = append(found, "unsafe")
 				continue
 			}
@@ -540,23 +714,27 @@ func (p *threads) compare(t *testing.T) (found []string) {
 					result = "safe, but not told"
 				}
 			}
+			if takesTurns && result == "safe, and told" {
+				found = append(found, "safe, and told where the order matters")
+			}
 			found = append(found, result)
 		}
 	}
 	return found
 }
 
-// saysResult reports whether f gives any result for a and b.
-func (f *formulas) saysResult(t *testing.T, a, b int8) bool {
+// mayGoWrong reports whether f lets the program panic, or go past a limit, with a
+// and b. In another order, it may still give a result.
+func (f *formulas) mayGoWrong(t *testing.T, a, b int8) bool {
 	t.Helper()
 	inputs := term.True()
 	for i, v := range []int8{a, b} {
 		p := f.Params[i].Var
 		inputs = term.And(inputs, term.Eq(p, term.Const(p.Sort(), uint64(uint8(v)))))
 	}
-	_, says, err := solve.Check(f.deadline, inputs, term.Not(f.unclear), term.Not(f.panics))
+	_, may, err := solve.Check(f.deadline, inputs, term.Or(f.unclear, f.panics))
 	require.NoError(t, err)
-	return says
+	return may
 }
 
 // TestEveryUseOfAVariableIsNoticed has a goroutine do one thing with a variable

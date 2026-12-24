@@ -329,17 +329,6 @@ func TestUsesOfMocksThatAreNotSupported(t *testing.T) {
 				prove.Check(all != nil)
 			})
 		}},
-		{"from a goroutine", "a sync.Mutex may be used while goroutines are running", func(r testing.TB) {
-			prove.ForAll(r, func(x int) {
-				all := &mockPeople{}
-				all.On("Save", mock.Anything, mock.Anything).Return(nil)
-				done := make([]error, 1)
-				var g crew
-				g.wg.Go(func() { done[0] = all.Save(ctx, colleague{}) })
-				g.wg.Wait()
-				prove.Check(done[0] == nil)
-			})
-		}},
 		{"what it says when it fails", "the text of a mock's failure", func(r testing.TB) {
 			prove.ForAll(r, func(x int) {
 				all := &mockPeople{}

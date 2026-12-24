@@ -20,15 +20,18 @@ import (
 // does. So each use of a variable is compared with what the goroutines that may
 // still be running did, and the code has gone past a limit where they clash.
 //
-// Where goroutines wait for each other in a way that isn't described here, such
-// as with a mutex or a channel, the order can matter without any clash. Those
-// are unsupported.
+// Goroutines that lock a mutex wait for each other, so what they did before
+// unlocking it is over for whichever locks it next. Their order can then matter
+// without any clash; see turns.go. Those that wait for each other in a way that
+// isn't described here, such as with a channel, are unsupported.
 
 // threadsVal is what is known of the goroutines at one point in the code.
 type threadsVal struct {
 	watch   *watch
 	running []running // those that nothing has waited for
 	facts   []fact
+	// isSplit is when only some of those that took turns have been waited for.
+	isSplit *term.Term
 }
 
 // running is a goroutine that may be running still, if when holds. What it did
@@ -47,6 +50,7 @@ type thread struct {
 	start  memory            // what was in memory when it started
 	placed int               // how many of uses have their when
 	depth  int               // how many calls it started inside
+	turns
 }
 
 // use is something done with a variable.
@@ -63,16 +67,32 @@ type usage int
 const (
 	reads  usage = iota
 	writes       // or both reads and writes
+	looks        // reads with package atomic
+	swaps        // writes with package atomic
+	bumps        // adds with package atomic, without looking at the result
+	locks        // locks or unlocks it
+	fails        // may set the error of a group, whose Wait reads it
 	adds         // says that there is more to wait for
 	ends         // says that some of it is over
 	waits        // waits for all of it to be over
 )
+
+// changes reports whether u may change what goroutines have in common, other than
+// how much there is to wait for.
+func (u usage) changes() bool { return u == writes || u == swaps || u == bumps || u == fails }
+
+// isAtomic reports whether u is by way of package atomic.
+func (u usage) isAtomic() bool { return u == looks || u == swaps || u == bumps }
 
 // watch is what the goroutines have in common.
 type watch struct {
 	inside  []*thread // the goroutine being followed, after those that it started in
 	clashes []clash   // those found since the last call to exec.placeUses
 	limits  map[*object]groupLimit
+	// contested has each mutex, or variable that package atomic changes, where the
+	// goroutine that gets to it first can matter.
+	contested []target
+	isTurn    bool // whether that was so for the goroutine being followed
 }
 
 // clash is when a use may happen at the same time as one by a goroutine.
@@ -110,7 +130,7 @@ func (m memory) threads() *threadsVal {
 
 // allowThreads lets code that starts with m start goroutines.
 func (m memory) allowThreads() {
-	m[threadsAt] = &threadsVal{watch: &watch{limits: map[*object]groupLimit{}}}
+	m[threadsAt] = &threadsVal{watch: &watch{limits: map[*object]groupLimit{}}, isSplit: term.False()}
 }
 
 // current returns the goroutine being followed, or nil for the property itself.
@@ -123,7 +143,7 @@ func (v *threadsVal) current() *thread {
 
 // iteThreads is "if cond then a else b".
 func iteThreads(cond *term.Term, a, b *threadsVal) *threadsVal {
-	v := &threadsVal{watch: a.watch}
+	v := &threadsVal{watch: a.watch, isSplit: term.Ite(cond, a.isSplit, b.isSplit)}
 	for _, r := range a.running {
 		r.when = term.And(cond, r.when)
 		v.running = append(v.running, r)
@@ -208,14 +228,39 @@ func (m memory) used(tg target, how usage) {
 	}
 	for _, r := range v.running {
 		either := term.False()
-		for _, i := range r.usesOf[tg.obj] {
-			if u := r.uses[i]; i >= r.after && clashes(u.how, how) && u.tg.overlaps(tg) {
-				either = term.Or(either, all(u.when, u.tg.when, tg.when))
+		for _, run := range v.runsBefore(r) {
+			for _, i := range run.usesOf[tg.obj] {
+				u := run.uses[i]
+				if i < r.after || !u.tg.overlaps(tg) {
+					continue
+				}
+				if u.how == bumps && how == bumps {
+					v.bothAdd(r.thread)
+				}
+				if clashes(u.how, how) {
+					same := all(u.when, u.tg.when, tg.when)
+					either = term.Or(either, term.And(same, term.Not(v.inTurn(run, i, how, same))))
+				}
 			}
 		}
 		if when := term.And(r.when, either); !when.IsFalse() {
 			v.watch.clashes = append(v.watch.clashes, clash{when, r.thread})
 		}
+	}
+}
+
+// bothAdd records that the code being followed adds to a variable that r adds to
+// at the same time.
+func (v *threadsVal) bothAdd(r *thread) {
+	now := v.turn()
+	if now != nil {
+		now = now.of
+		if !slices.Contains(now.addsToo, r) {
+			now.addsToo = append(now.addsToo, r)
+		}
+	}
+	if !slices.Contains(r.addsToo, now) {
+		r.addsToo = append(r.addsToo, now)
 	}
 }
 
@@ -234,14 +279,16 @@ func (a target) overlaps(b target) bool {
 // one to say that there is more to wait for, what waits may do so too soon.
 func clashes(earlier, later usage) bool {
 	switch earlier {
-	case reads:
-		return later != reads
-	case writes:
+	case reads, looks:
+		return later != reads && later != looks
+	case writes, swaps:
 		return true
+	case bumps, locks, fails:
+		return later != earlier
 	case adds:
 		return later != adds
 	case ends:
-		return later == reads || later == writes
+		return later != adds && later != ends && later != waits
 	default: // waits, and Go panics if a count is used again before a wait is over
 		return later != waits && later != ends
 	}
@@ -258,10 +305,7 @@ func (ex *exec) placeUses(n *node, pos token.Pos) {
 		if th.placed == len(th.uses) {
 			continue
 		}
-		when := n.reach
-		for _, f := range ex.t.callers[th.depth:] {
-			when = term.And(f.n.reach, when)
-		}
+		when := ex.since(th, n)
 		for ; th.placed < len(th.uses); th.placed++ {
 			th.uses[th.placed].when = when
 		}
@@ -285,6 +329,15 @@ func (ex *exec) placeUses(n *node, pos token.Pos) {
 			Remedy: "wait for the goroutine first, or give each goroutine a variable of its own",
 		})
 	}
+}
+
+// since is when th, which is being followed, gets to n.
+func (ex *exec) since(th *thread, n *node) *term.Term {
+	when := n.reach
+	for _, f := range ex.t.callers[th.depth:] {
+		when = term.And(f.n.reach, when)
+	}
+	return when
 }
 
 // setAside keeps what the code used since the last call to placeUses for the
@@ -314,29 +367,25 @@ func (ex *exec) started(n *node, in *ssa.Go) {
 		unsupported(ex.fn, in.Pos(), "go with the built-in function "+b.Name())
 	}
 	callee, args := ex.value(n, in.Call.Value), ex.values(n, in.Call.Args)
-	ex.inGoroutine(n, in, func() { ex.followed(n, in, callee, args) })
+	ex.inGoroutine(n, in, func(ex *exec, n *node) { ex.followed(n, in, callee, args) })
 }
 
-// inGoroutine carries out what run does to n in a goroutine that in starts.
-func (ex *exec) inGoroutine(n *node, in ssa.CallInstruction, run func()) {
+// inGoroutine carries out what run does in a goroutine that in, at n, starts.
+func (ex *exec) inGoroutine(n *node, in ssa.CallInstruction, run func(*exec, *node)) {
 	outer := n.mem.threads()
 	if outer == nil {
 		unsupported(ex.fn, in.Pos(), "goroutines")
 	}
 	defer n.mem.setAside()()
-	th := &thread{pos: position(ex.fn, in.Pos()), usesOf: map[*object][]int{}, start: n.mem, depth: len(ex.t.callers)}
-	watch := outer.watch
-	watch.inside = append(watch.inside, th)
-	guessing, stoppable, panics := ex.t.guessing, n.stoppable, len(ex.out.panics)
-	n.mem = maps.Clone(n.mem)
-	ex.t.guessing, n.stoppable = "a goroutine", nil // it has no part in any panic outside it
-
-	run()
-
-	ex.placeUses(n, in.Pos())
-	ex.t.guessing, n.stoppable = guessing, stoppable
-	watch.inside = watch.inside[:len(watch.inside)-1]
-	ex.refusePanics(n, panics)
+	th := &thread{pos: position(ex.fn, in.Pos())}
+	th.turns = turns{of: th, run: run, in: in, isInner: outer.current() != nil, before: n.mem, isOff: term.False(), waited: term.False()}
+	for _, r := range outer.running {
+		th.ahead = append(th.ahead, r.thread)
+	}
+	if !th.isInner && len(outer.running) > 0 {
+		th.before, th.isOff = ex.undone(n, outer.running)
+	}
+	ex.carryOut(n, th)
 
 	// What it waited for, nothing else has.
 	after := *n.mem.threads()
@@ -344,14 +393,43 @@ func (ex *exec) inGoroutine(n *node, in ssa.CallInstruction, run func()) {
 		return slices.ContainsFunc(outer.running, func(o running) bool { return o.thread == r.thread })
 	}), []running{{thread: th, when: term.True()}})
 	n.mem[threadsAt] = &after
+	if !th.isInner && after.watch.isTurn {
+		after.watch.isTurn = false
+		ex.takeTurns(n, th)
+	}
+}
+
+// carryOut does all that th does, starting with what is in memory at n.
+func (ex *exec) carryOut(n *node, th *thread) {
+	th.start, th.usesOf, th.depth = n.mem, map[*object][]int{}, len(ex.t.callers)
+	th.when = ex.since(th, n)
+	watch := n.mem.threads().watch
+	watch.inside = append(watch.inside, th)
+	guessing, stoppable := ex.t.guessing, n.stoppable
+	panics, limits := len(ex.out.panics), len(ex.out.limits)
+	n.mem = maps.Clone(n.mem)
+	ex.t.guessing, n.stoppable = "a goroutine", nil // it has no part in any panic outside it
+
+	th.run(ex, n)
+
+	ex.placeUses(n, th.in.Pos())
+	ex.t.guessing, n.stoppable = guessing, stoppable
+	watch.inside = watch.inside[:len(watch.inside)-1]
+	ex.refusePanics(n, panics, limits)
+	ex.limitAt(n, th.holds(), Site{
+		Pos:    position(ex.fn, th.in.Pos()),
+		Reason: "a goroutine ends without unlocking a mutex, so another may wait for it for ever",
+		Remedy: "unlock it with defer",
+	})
 }
 
 // refusePanics turns the panics of a goroutine, which are those from the first
 // on, into limits. Nothing outside it can recover from one, and as it stops the
-// whole program, running the code can't confirm it.
-func (ex *exec) refusePanics(n *node, first int) {
-	panics := slices.Clone(ex.out.panics[first:])
-	ex.out.panics = ex.out.panics[:first]
+// whole program, running the code can't confirm it. They go before the limits from
+// firstLimit on, which may only be past since deferred calls run after a panic.
+func (ex *exec) refusePanics(n *node, first, firstLimit int) {
+	panics, limits := slices.Clone(ex.out.panics[first:]), slices.Clone(ex.out.limits[firstLimit:])
+	ex.out.panics, ex.out.limits = ex.out.panics[:first], ex.out.limits[:firstLimit]
 	for _, p := range panics {
 		ex.limitAt(n, p.When, Site{
 			Pos:    p.Pos,
@@ -359,12 +437,14 @@ func (ex *exec) refusePanics(n *node, first int) {
 			Remedy: "to see it fail, call the function outside a goroutine",
 		})
 	}
+	ex.out.limits = append(ex.out.limits, limits...)
 }
 
 // hasWaited records that every goroutine that said to group that it is over has
 // got at least that far.
 func (n *node) hasWaited(group target) {
 	v := *n.mem.threads()
+	v.isSplit = term.Or(v.isSplit, v.splitBy(group))
 	var left []running
 	for _, r := range v.running {
 		ended := v.knows(hasEnded, r.thread, group)
@@ -408,9 +488,15 @@ func (o outcome) leftRunning(fn *ssa.Function) []Site {
 }
 
 // mayBeInUse reports whether another goroutine may have a slice of the array obj.
-func (v *threadsVal) mayBeInUse(obj *object) bool {
+func (m memory) mayBeInUse(obj *object) bool {
+	v := m.threads()
 	if th := v.current(); th != nil {
-		if _, isOlder := th.start[obj]; isOlder {
+		// Others may find it by way of any variable that is older than th.
+		var older []value
+		for known := range th.start {
+			older = append(older, pointerTo(known))
+		}
+		if reachableFrom(m, func(value) {}, older...)[obj] {
 			return true
 		}
 	}

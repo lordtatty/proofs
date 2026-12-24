@@ -276,7 +276,8 @@ It never passes without a proof.
   `errgroup.Group`, `SetLimit` and `WithContext` included. A proof covers every
   order they could run in, not just the ones that a test run happens to see. No
   goroutine may use a variable that another may be changing, so give each a
-  variable or an element of its own, as in `out[i] = v`. Two goroutines can't
+  variable or an element of its own, as in `out[i] = v`, or have them take turns
+  (see below). Two goroutines can't
   write to one map, as Go doesn't allow that either. If the
   proof can't rule out a data race, it fails with "cannot prove" and says which
   goroutine is in the way. The same goes for one that panics, that may never end,
@@ -286,8 +287,17 @@ It never passes without a proof.
   `ctx.Done()` is a channel, and check results with `prove.Check` after waiting.
   For a group with `SetLimit`, call `Go` only in the goroutine that set the
   limit, as others could wait for each other for ever.
-  A `sync.Mutex` only works while no goroutine is running. `sync.Once`,
-  `sync/atomic` and `TryGo` aren't supported.
+  `TryGo` isn't supported.
+- **Goroutines that share a variable** by way of a `sync.Mutex`, `RWMutex`,
+  `Once` or `sync/atomic` take turns, and a proof covers every order that they
+  could go in. So a total under a mutex is proved, and so is a list that they
+  append to, as long as the rule doesn't depend on its order. This has limits,
+  each of which is a "cannot prove" that says what is in the way: at most 5
+  goroutines that take turns, one turn for each (reading a total, unlocking and
+  then writing it is two), one mutex locked at a time, and waiting for all of
+  them before the property uses the mutex itself. `TryLock`, `sync.Map`,
+  `sync.Cond`, `sync.Pool`, `atomic.Pointer` and `atomic.Value` aren't
+  supported.
 - **Mocks made with testify** work, including those that mockery writes, for
   testify v1.10.0 to v1.12.1, but not from a `vendor` directory, as that doesn't
   say which version it has. Make one inside the property with `&MockStore{}`,
@@ -297,9 +307,9 @@ It never passes without a proof.
   and `WaitUntil` aren't. Instead of `AssertExpectations(t)`, check what `Calls`
   holds, such as `len(store.Calls) == 1`. A call that no `On` allows is a panic,
   so it fails the proof. A function given to `mock.MatchedBy` can't change
-  anything. Calling a mock from a goroutine doesn't work, as mocks use a mutex;
-  there, use a stand-in written by hand, such as a struct with a field for each
-  function.
+  anything. Goroutines can't share a mock, as it unlocks its mutex halfway
+  through a call; give each its own, or use a stand-in written by hand, such as a
+  struct with a field for each function.
 - **Not supported:** complex numbers, channels, and `defer` or `recover`
   inside a range over a function.
 - **Calls to other packages** are followed, including into the standard

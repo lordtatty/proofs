@@ -25,8 +25,9 @@ func (ex *exec) threadCall(c modelledCall) (value, bool) {
 	case waitGroup + "Go":
 		at := ex.counter(c)
 		ex.count(c, at, term.Int(64, 1))
-		ex.inGoroutine(n, c.in, func() {
+		ex.inGoroutine(n, c.in, func(ex *exec, n *node) {
 			ex.calledValue(n, c.in, c.args[1].(*funcVal), nil)
+			c.n = n
 			ex.count(c, at, term.Int(64, -1))
 		})
 	case waitGroup + "Wait":
@@ -112,6 +113,9 @@ func (ex *exec) count(c modelledCall, at target, delta *term.Term) {
 		n.mem.used(at, ends)
 		n.mem.learns(hasEnded, at, term.Slt(delta, term.Int(64, 0)))
 	}
+	if ex.countedInTurn(n, at, delta) {
+		return
+	}
 	sum := term.Add(n.mem.peek(at).(*term.Term), delta)
 	n.mem[at.obj] = replaced(n.mem[at.obj], at.path, sum)
 	ex.limitAt(n, term.Not(term.Eq(sum, term.SignExt(term.Trunc(sum, 32), 64))), Site{
@@ -137,6 +141,7 @@ func (ex *exec) count(c modelledCall, at target, delta *term.Term) {
 // of those counted, which would wait for ever.
 func (ex *exec) waitForCount(c modelledCall, at target) {
 	c.n.mem.used(at, waits)
+	ex.waitsInTurn(c.n, at, c.pos())
 	ex.limitAt(c.n, term.Not(term.Eq(c.n.mem.peek(at).(*term.Term), term.Int(64, 0))), Site{
 		Pos:    position(ex.fn, c.pos()),
 		Reason: "Wait may never return, as some of what it waits for isn't done here",
@@ -152,12 +157,14 @@ func (ex *exec) goInErrGroup(c modelledCall, group target) {
 	n, count, at := c.n, ex.counter(c), ex.fieldOf(c, group, "err")
 	ex.waitForRoom(c, group)
 	ex.count(c, count, term.Int(64, 1))
-	ex.inGoroutine(n, c.in, func() {
+	ex.inGoroutine(n, c.in, func(ex *exec, n *node) {
+		c.n = n
 		none := &interfaceVal{isNil: term.True()}
 		err := none
 		if v, ok := ex.calledValue(n, c.in, c.args[1].(*funcVal), nil).(*interfaceVal); ok { // it may always panic
 			err = v
 		}
+		n.mem.used(at, fails)
 		ex.count(c, count, term.Int(64, -1))
 		first := n.mem.peek(at).(*interfaceVal)
 		both := term.And(term.Not(err.isNil), term.Not(first.isNil))
@@ -208,6 +215,7 @@ func (ex *exec) setLimit(c modelledCall, group target) {
 func (ex *exec) waitForRoom(c modelledCall, group target) {
 	ex.refuseCopies(c, group)
 	v := c.n.mem.threads()
+	ex.waitsInTurn(c.n, group, c.pos())
 	sem := c.n.mem.peek(ex.fieldOf(c, group, "sem")).(*pointerVal)
 	for _, tg := range sem.targets {
 		if v.watch.limits[tg.obj].by != v.current() {

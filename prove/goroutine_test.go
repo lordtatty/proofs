@@ -595,20 +595,6 @@ func TestGoroutinesThatMayGoWrong(t *testing.T) {
 				g.Wait()
 			})
 		}},
-		{"a mutex", "a sync.Mutex may be used while goroutines are running", func(r testing.TB) {
-			prove.ForAll(r, func(x int) {
-				var mu sync.Mutex
-				var wg sync.WaitGroup
-				total := 0
-				wg.Go(func() {
-					mu.Lock()
-					defer mu.Unlock()
-					total += x
-				})
-				wg.Wait()
-				prove.Check(total == x)
-			})
-		}},
 		{"locking twice", "Lock would never return", func(r testing.TB) {
 			prove.ForAll(r, func(twice bool) {
 				var mu sync.Mutex
@@ -633,13 +619,6 @@ func TestGoroutinesThatMayGoWrong(t *testing.T) {
 		{"sleeping", "time.Sleep", func(r testing.TB) {
 			prove.ForAll(r, func(x int8) {
 				time.Sleep(time.Duration(x))
-				prove.Check(true)
-			})
-		}},
-		{"once", "sync.Once", func(r testing.TB) {
-			prove.ForAll(r, func(x int) {
-				var once sync.Once
-				once.Do(func() {})
 				prove.Check(true)
 			})
 		}},

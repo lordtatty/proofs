@@ -67,7 +67,7 @@ func (ex *exec) appended(n *node, in *ssa.Call, s, t *sliceVal, elem types.Type)
 func (ex *exec) shared(n *node, in *ssa.Call, s *sliceVal) bool {
 	used := inUse(append(slices.Clone(ex.t.callers), frame{ex, n, in}), n.mem)
 	return slices.ContainsFunc(s.array.targets, func(tg target) bool {
-		return used[tg.obj] || n.mem.threads() != nil && n.mem.threads().mayBeInUse(tg.obj)
+		return used[tg.obj] || n.mem.threads() != nil && n.mem.mayBeInUse(tg.obj)
 	})
 }
 

@@ -64,9 +64,17 @@ func lookedUp(table []value, index *term.Term) value {
 // store makes what p points at hold v.
 func (m memory) store(p *pointerVal, v value) {
 	for _, tg := range p.targets {
+		m.used(tg, writes)
+	}
+	m.put(p, v)
+}
+
+// put is store for symex itself to use, where the code being followed doesn't
+// write to p like any other variable.
+func (m memory) put(p *pointerVal, v value) {
+	for _, tg := range p.targets {
 		tg.obj.touched.writes(tg)
 		stored := v
-		m.used(tg, writes)
 		if !tg.when.IsTrue() {
 			stored = ite(tg.when, v, m.peek(tg))
 		}

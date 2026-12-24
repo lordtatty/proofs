@@ -177,7 +177,12 @@ func emptySlice() *sliceVal { return newString(nil, term.Int(64, 0)) }
 func (ex *exec) mockLocks(c modelledCall, m *pointerVal, locks bool) {
 	typ := c.callee.Pkg.Type("Mock").Type()
 	i := fieldCalled(typ, "mutex")
-	ex.lock(c.n, m.field(i), typ.Underlying().(*types.Struct).Field(i).Type(), locks, c.pos())
+	u := mutexUse{n: c.n, m: m.field(i), typ: typ.Underlying().(*types.Struct).Field(i).Type(), pos: c.pos()}
+	if locks {
+		ex.lock(u)
+	} else {
+		ex.unlock(u)
+	}
 }
 
 // mockFails handles a call to a mock that nothing expects. It is a panic where
