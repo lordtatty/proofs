@@ -2,6 +2,7 @@ package prove_test
 
 import (
 	"errors"
+	"maps"
 	"reflect"
 	"strings"
 	"testing"
@@ -55,6 +56,20 @@ func TestDeepEqualIsProved(t *testing.T) {
 		prove.Check(!reflect.DeepEqual(a, int(a)))
 		prove.Check(!reflect.DeepEqual([]int8(nil), []int8{}))
 		prove.Check(reflect.DeepEqual(b, b))
+	}, prove.MaxLength(2))
+}
+
+func TestDeepEqualOfMapsWithTextKeys(t *testing.T) {
+	prove.ForAll(t, func(m map[string]int8, gone string) {
+		c := maps.Clone(m)
+		prove.Check(reflect.DeepEqual(c, m))
+		_, had := m[gone]
+		delete(c, gone)
+		prove.Check(reflect.DeepEqual(c, m) == !had)
+	}, prove.MaxLength(2))
+
+	prove.ForAll(t, func(a, b map[string]int8) {
+		prove.Check(reflect.DeepEqual(a, b) == ((a == nil) == (b == nil) && maps.Equal(a, b)))
 	}, prove.MaxLength(2))
 }
 

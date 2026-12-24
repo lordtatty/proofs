@@ -110,7 +110,7 @@ func (d *deepComparison) sameMaps(n *node, typ *types.Map, a, b *pointerVal) *te
 	for _, e := range entries.slots {
 		found, val := term.False(), zeroValue(d.ex.fn, typ.Elem(), d.pos)
 		for _, other := range others.slots {
-			here := d.ex.holds(looks, other, e.key, typ, d.pos)
+			here := d.ex.holds(looks.when(e.used), other, e.key, typ, d.pos)
 			found, val = term.Or(found, here), ite(here, other.val, val)
 		}
 		sameVal := d.same(looks.when(term.And(e.used, found)), typ.Elem(), e.val, val)
