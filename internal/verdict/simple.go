@@ -10,20 +10,21 @@ import (
 
 // simplicity collects what would make inputs simple to read.
 type simplicity struct {
-	lengths []*term.Term // to keep short
-	sizes   []*term.Term // to keep small: how far each number is from a plain one
-	digits  []*term.Term // to be mostly 0 at the end: the fractions of floats
-	flags   []*term.Term // to be false: bools, nils and minus signs
-	spots   []*term.Term // to be 0: which part of something else a pointer points at
+	lengths [][]*term.Term // to keep short, by how many others each is inside
+	sizes   []*term.Term   // to keep small: how far each number is from a plain one
+	digits  []*term.Term   // to be mostly 0 at the end: the fractions of floats
+	flags   []*term.Term   // to be false: bools, nils and minus signs
+	spots   []*term.Term   // to be 0: which part of something else a pointer points at
 }
 
 // preferences lists what would make prop's inputs simple to read, most
-// important first: short slices and strings, then small numbers. Earlier rows
-// of tables come before later ones.
+// important first: short slices and strings, then small numbers. Outer slices
+// come before what is in them, as two long elements are easier to read than
+// three short ones. Earlier rows of tables come before later ones.
 func preferences(prop reflect.Value, tr *symex.Translation) []*term.Term {
 	var s simplicity
 	for i, p := range tr.Params {
-		s.add(prop.Type().In(i), p, false)
+		s.add(prop.Type().In(i), p, 0, false)
 	}
 	for _, r := range tr.Rows {
 		s.sizes = append(s.sizes, r.Index)
@@ -32,7 +33,10 @@ func preferences(prop reflect.Value, tr *symex.Translation) []*term.Term {
 	if len(tr.Elsewhere) > 0 {
 		prefer = append(prefer, term.Not(anyOf(tr.Elsewhere))) // inputs that a test can make
 	}
-	prefer = append(append(prefer, clearBits(s.lengths)...), clearBits(s.sizes)...)
+	for _, lengths := range s.lengths {
+		prefer = append(prefer, clearBits(lengths)...)
+	}
+	prefer = append(prefer, clearBits(s.sizes)...)
 	lastFirst := clearBits(s.digits)
 	slices.Reverse(lastFirst)
 	prefer = append(prefer, lastFirst...)
@@ -42,10 +46,12 @@ func preferences(prop reflect.Value, tr *symex.Translation) []*term.Term {
 	return append(prefer, clearBits(s.spots)...)
 }
 
-// add adds a value of type typ, which may be a field of a struct.
-func (s *simplicity) add(typ reflect.Type, in symex.Input, isField bool) {
+// add adds a value of type typ, which is inside depth others that have a length,
+// and may be a field of a struct.
+func (s *simplicity) add(typ reflect.Type, in symex.Input, depth int, isField bool) {
 	if in.Len != nil {
-		s.lengths = append(s.lengths, in.Len)
+		s.addLength(in.Len, depth)
+		depth++
 	}
 	if in.IsNil != nil {
 		s.addNil(typ, in.IsNil, isField)
@@ -57,7 +63,7 @@ func (s *simplicity) add(typ reflect.Type, in symex.Input, isField bool) {
 	switch typ.Kind() {
 	case reflect.Struct:
 		for i, p := range in.Parts {
-			s.add(typ.Field(i).Type, p, true)
+			s.add(typ.Field(i).Type, p, depth, true)
 		}
 	case reflect.Pointer:
 		for _, same := range in.SameAs {
@@ -67,22 +73,30 @@ func (s *simplicity) add(typ reflect.Type, in symex.Input, isField bool) {
 			s.spots = append(s.spots, in.Inside.Spot)
 		}
 		for _, p := range in.Parts { // none if it is too far to cover
-			s.add(typ.Elem(), p, false)
+			s.add(typ.Elem(), p, depth, false)
 		}
 	case reflect.Interface: // an error
-		s.add(reflect.TypeFor[string](), in.Parts[0], false)
+		s.add(reflect.TypeFor[string](), in.Parts[0], depth, false)
 	case reflect.Array, reflect.Slice:
 		for _, p := range in.Parts {
-			s.add(typ.Elem(), p, false)
+			s.add(typ.Elem(), p, depth, false)
 		}
 	case reflect.Map:
 		for i := range in.Parts {
-			s.add(typ.Key(), in.Keys[i], false)
-			s.add(typ.Elem(), in.Parts[i], false)
+			s.add(typ.Key(), in.Keys[i], depth, false)
+			s.add(typ.Elem(), in.Parts[i], depth, false)
 		}
 	default:
 		s.addScalar(typ, in)
 	}
+}
+
+// addLength adds the length of a value that is inside depth others.
+func (s *simplicity) addLength(length *term.Term, depth int) {
+	for len(s.lengths) <= depth {
+		s.lengths = append(s.lengths, nil)
+	}
+	s.lengths[depth] = append(s.lengths[depth], length)
 }
 
 // addNil adds whether a value of type typ is nil. An empty slice or map is
@@ -99,7 +113,7 @@ func (s *simplicity) addScalar(typ reflect.Type, in symex.Input) {
 	switch typ.Kind() {
 	case reflect.String:
 		for _, p := range in.Parts {
-			s.sizes = append(s.sizes, term.BvXor(p.Var, term.Const(p.Var.Sort(), 'a')))
+			s.sizes = append(s.sizes, plainness(p.Var))
 		}
 	case reflect.Bool:
 		s.flags = append(s.flags, in.Var)
@@ -117,6 +131,18 @@ func (s *simplicity) addScalar(typ reflect.Type, in symex.Input) {
 	default:
 		s.sizes = append(s.sizes, in.Var)
 	}
+}
+
+// plainness is smaller the plainer a byte of text is to read: "a" is the
+// plainest, then "b" and so on to "z", then the capital letters, and then the
+// rest. It is made of few gates, as there can be thousands of bytes.
+func plainness(char *term.Term) *term.Term {
+	num := func(v uint64) *term.Term { return term.Const(char.Sort(), v) }
+	letter := term.BvXor(char, num('`'))                      // or one of a few signs
+	beforeA := term.Eq(term.BvAnd(char, num(0x5f)), num('@')) // "@" and "`" come just before "A" and "a"
+	return term.Ite(term.Eq(term.BvAnd(char, num(0xc0)), num('@')),
+		term.Ite(beforeA, term.BvOr(letter, num(0x3f)), letter),
+		term.BvXor(char, num('a')))
 }
 
 // addFloat adds a float with the given number of bits after the leading 1. The

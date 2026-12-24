@@ -911,6 +911,49 @@ func TestCounterexampleUsesPlainLetters(t *testing.T) {
 	assert.Equal(t, []string{`counterexample: s = "a-a"`}, r.errors)
 }
 
+func TestCounterexampleUsesTheFirstLetters(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, func(a, b, c string) bool { return a == "" || b == "" || c == "" || a == b || b == c || a == c })
+	if assert.Len(t, r.errors, 1) {
+		assert.Regexp(t, `^counterexample: a = "[abc]", b = "[abc]", c = "[abc]"$`, r.errors[0])
+	}
+}
+
+func TestCounterexampleUsesCapitalsWhereSmallLettersWontDo(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, func(s string) bool { return len(s) != 1 || s[0] >= 'a' })
+	assert.Equal(t, []string{`counterexample: s = "A"`}, r.errors)
+}
+
+type label struct{ Name, Value string }
+
+type page struct{ Labels, Notes []label }
+
+type post struct {
+	ID, Status   string
+	Pages, Older []page // nothing reads these
+}
+
+func statusOf(posts []post, id string) string {
+	for _, p := range posts {
+		if p.ID == id {
+			return p.Status
+		}
+	}
+	return ""
+}
+
+func TestCounterexampleIsPlainWhenManyFieldsAreNeverRead(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, func(posts []post, first, second string) bool {
+		return statusOf(posts, first) != "approved" || statusOf(posts, second) != "rejected"
+	}, prove.MaxLength(3), prove.MaxTextLength(8))
+	if assert.Len(t, r.errors, 1) {
+		// On a busy computer, time may run out before the letters are plain ones.
+		assert.Regexp(t, `^counterexample: posts = \[({(ID:"[^"]*" )?Status:"(approved|rejected)"( Pages:\[\] Older:\[\])?} ?){2}\], first = "[^"]*", second = "[^"]*"$`, r.errors[0])
+	}
+}
+
 func TestCounterexampleIsOnlyNegativeOrTrueWhereItMatters(t *testing.T) {
 	r := newRecorder(t)
 	prove.ForAll(r, func(a, b int8, c, d bool) bool { return a >= 0 || !c })
