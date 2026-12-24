@@ -40,6 +40,25 @@ func TestFailedCheckShowsTheCheckAndBothSides(t *testing.T) {
 	}
 }
 
+func TestPropertyThatUsesTheTestIsToldAboutCheck(t *testing.T) {
+	is := assert.New(t)
+	failures := prooftest.FailuresOf(t, func(r testing.TB) {
+		prove.ForAll(r, func(x uint8) { assert.Less(t, x, uint8(200)) })
+		prove.ForAll(r, func(x uint8) {
+			if x > 200 {
+				t.Errorf("%d is over 200", x)
+			}
+		})
+		prove.ForAll(r, func(x uint8) { is.Less(x, uint8(200)) })
+		prove.ForAll(r, func(x uint8) { assert.Less(r, x, uint8(200)) })
+	})
+	if assert.Len(t, failures, 4) {
+		for i, name := range []string{"t", "t", "is", "r"} {
+			assert.Contains(t, failures[i], "unsupported: a property that uses "+name+", as a proof works out what the code does without running the test; say what must be true with prove.Check, not t or an assert package")
+		}
+	}
+}
+
 func TestSecondCheckIsNamedWhenItIsTheOneThatFails(t *testing.T) {
 	failures := prooftest.FailuresOf(t, func(t testing.TB) {
 		prove.ForAll(t, func(x int8) {

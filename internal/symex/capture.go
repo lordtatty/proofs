@@ -64,6 +64,9 @@ func (c *captures) closure(fn *ssa.Function) closure {
 // variable returns a pointer to the variable that fn's free variable i is.
 func (c *captures) variable(fn *ssa.Function, i int) value {
 	name := fn.FreeVars[i].Name()
+	if isForTests(fn.FreeVars[i].Type().Underlying().(*types.Pointer).Elem()) {
+		unsupported(c.ex.fn, c.ex.fn.Pos(), "a property that uses "+name+", as a proof works out what the code does without running the test; "+insteadOfTest)
+	}
 	addr := c.declared(fn.FreeVars[i], name)
 	if obj, ok := c.seen[addr]; ok {
 		return pointerTo(obj)
@@ -76,6 +79,28 @@ func (c *captures) variable(fn *ssa.Function, i int) value {
 	c.seen[addr] = obj // first, as a function may use the variable it is in
 	c.mem[obj] = c.held(addr, user, name)
 	return pointerTo(obj)
+}
+
+// insteadOfTest is what a property can do rather than use a *testing.T.
+const insteadOfTest = "say what must be true with prove.Check, not t or an assert package"
+
+// isForTests reports whether typ is a *testing.T or the like, or what testify
+// makes from one.
+func isForTests(typ types.Type) bool {
+	if ptr, ok := types.Unalias(typ).(*types.Pointer); ok {
+		typ = ptr.Elem()
+	}
+	named, ok := types.Unalias(typ).(*types.Named)
+	if !ok || named.Obj().Pkg() == nil {
+		return false
+	}
+	switch named.Obj().Pkg().Path() {
+	case "testing":
+		return slices.Contains([]string{"T", "B", "F", "TB"}, named.Obj().Name())
+	case "github.com/stretchr/testify/assert", "github.com/stretchr/testify/require":
+		return named.Obj().Name() == "Assertions"
+	}
+	return false
 }
 
 // declared returns where the variable that free is gets declared, in a function
