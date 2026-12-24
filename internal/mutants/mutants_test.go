@@ -410,6 +410,10 @@ var mutants = []mutant{
 		"if !hasSource(fn) { // asked first", "if false { // asked first", "-run=^TestCallsAreReadOnceTheirPackageIsInSSAForm$ ./internal/symex"},
 	{"strings.Compare takes text that is the same to be in order", "internal/symex/string.go",
 		"term.Int(64, 0), term.Int(64, 1))\n\treturn", "term.Int(64, 1), term.Int(64, 1))\n\treturn", "-run=^TestComparingText$ ./prove"},
+	{"a slice may be shorter than the array it is turned into", "internal/symex/slice.go",
+		"ex.panicAt(n, term.Not(fits), pos,", "ex.panicAt(n, term.False(), pos,", "-run=^TestTurningASliceIntoAnArray$ ./prove"},
+	{"a slice turned into an array is read before every call", "internal/symex/order.go",
+		"isCopy { // the slice", "false && isCopy { // the slice", "-run=^TestPropertyThatDependsOnWhenAVariableIsReadIsNotProved$ ./prove"},
 	{"panic(nil) always holds an error", "internal/symex/symex.go",
 		"!v.isNil.IsFalse() && !nilPanicHoldsError()", "false && !nilPanicHoldsError()", "-run=^TestPanicWithNil ./internal/symex"},
 }

@@ -215,6 +215,8 @@ It never passes without a proof.
   slices, maps, methods, generic functions, closures, functions as values,
   `defer` and `recover`. Go loops over a map in any order, and a proof covers
   every order.
+  Turning a slice into an array, as in `[4]byte(b)`, works, but not using it
+  through a pointer, as in `(*[4]byte)(b)[0] = 1`.
 - **Floats** round exactly as in Go. They include NaN and the infinities, so
   most rules need `prove.Given(x >= 0 && x <= 1e6)` or similar to leave those
   out. Floats can't be in the keys of a map. On processors that can work out

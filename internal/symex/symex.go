@@ -761,6 +761,8 @@ func (ex *exec) collection(n *node, instr ssa.Instruction) (value, bool) {
 		return ex.madeSlice(n, in), true
 	case *ssa.Slice:
 		return ex.sliceOf(n, in), true
+	case *ssa.SliceToArrayPointer:
+		return ex.arrayOf(n, in), true
 	case *ssa.MakeMap:
 		obj := &object{name: "map"}
 		n.mem[obj] = emptyMap()

@@ -168,6 +168,9 @@ func (ex *exec) rereadDiffers(n *node, load ssa.Value, before memory) *term.Term
 	}
 	switch load := load.(type) {
 	case *ssa.UnOp:
+		if _, isCopy := load.X.(*ssa.SliceToArrayPointer); isCopy { // the slice has to be read again
+			return differs(was, ex.wouldRead(n, load, n.mem))
+		}
 		now := ex.loaded(n, ex.value(n, load.X).(*pointerVal), load.Type(), load.Pos())
 		return differs(was, now)
 	case *ssa.Lookup:
@@ -183,14 +186,13 @@ func (ex *exec) rereadDiffers(n *node, load ssa.Value, before memory) *term.Term
 // readDiffers is when load, which the code has yet to do, would give something
 // else now than it would have before a call that started with that memory.
 func (ex *exec) readDiffers(n *node, load ssa.Value, before memory) *term.Term {
-	panics := len(ex.out.panics)
-	defer func() { ex.out.panics = ex.out.panics[:panics] }() // reading it for real will add them
-	was := ex.wouldRead(n, load, before)
-	return differs(was, ex.wouldRead(n, load, n.mem))
+	return differs(ex.wouldRead(n, load, before), ex.wouldRead(n, load, n.mem))
 }
 
 // wouldRead returns what load gives where mem is what is in memory.
 func (ex *exec) wouldRead(n *node, load ssa.Value, mem memory) value {
+	panics := len(ex.out.panics)
+	defer func() { ex.out.panics = ex.out.panics[:panics] }() // reading it for real adds them
 	then := *n
 	then.env, then.mem = maps.Clone(n.env), mem
 	var work func(v ssa.Value)
@@ -201,6 +203,8 @@ func (ex *exec) wouldRead(n *node, load ssa.Value, mem memory) value {
 			ex.instruction(&then, v)
 		case *ssa.IndexAddr:
 			work(v.X)
+			ex.instruction(&then, v)
+		case *ssa.SliceToArrayPointer:
 			ex.instruction(&then, v)
 		}
 	}

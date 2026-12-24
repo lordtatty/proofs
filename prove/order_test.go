@@ -23,6 +23,8 @@ func (c tally) plus(m int) int { return c.n + m }
 
 func first(a, _ int) int { return a }
 
+func sum(a [2]int, b int) int { return a[0] + a[1] + b }
+
 func readAndNext(c *tally) (int, int) { return c.n, c.next() }
 
 // Each property is only true if Go reads a variable before a call in the same
@@ -34,6 +36,20 @@ func TestPropertyThatDependsOnWhenAVariableIsReadIsNotProved(t *testing.T) {
 				x := a
 				change := func() int { x++; return 0 }
 				return x+change() == a
+			})
+		},
+		"slice turned into an array": func(t testing.TB) {
+			prove.ForAll(t, func(a int) bool {
+				list := []int{a, 1}
+				change := func() int { list[0]++; return 0 }
+				return sum([2]int(list), change()) == a+1
+			})
+		},
+		"slice turned into an array through a pointer": func(t testing.TB) {
+			prove.ForAll(t, func(a int) bool {
+				list := []int{a, 1}
+				change := func() int { list[0]++; return 0 }
+				return sum(*(*[2]int)(list), change()) == a+1
 			})
 		},
 		"field": func(t testing.TB) {
@@ -347,6 +363,13 @@ func TestOrderThatGoPromisesIsProved(t *testing.T) {
 				c.list[0] += c.inner.next()
 				c.list[1] += c.next()
 				return c.n == 1 && c.list[0] == a && c.list[1] == 1 && c.inner.n == 2
+			})
+		},
+		"a slice turned into an array, and a call that changes the rest of it": func(t testing.TB) {
+			prove.ForAll(t, func(a int) bool {
+				list := []int{a, 1, 2}
+				change := func() int { list[2]++; return 0 }
+				return sum([2]int(list), change()) == a+1
 			})
 		},
 		"a call that puts back what it changes": func(t testing.TB) {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/token"
 	"go/types"
+	"slices"
 
 	"golang.org/x/tools/go/ssa"
 
@@ -110,6 +111,47 @@ func (ex *exec) sliceOf(n *node, in *ssa.Slice) *sliceVal {
 		s.cap, s.capIsMin = term.Sub(top, low), term.False()
 	}
 	return s
+}
+
+// arrayOf handles [4]T(s), and *(*[4]T)(s), which ssa gives as a read through
+// a pointer into s. It returns a pointer to a copy, so it gives up on code that
+// does more with the pointer than read it straight away.
+func (ex *exec) arrayOf(n *node, in *ssa.SliceToArrayPointer) *pointerVal {
+	pos := sourcePos(in)
+	if !isReadAtOnce(in) {
+		unsupported(ex.fn, pos, "a pointer to an array inside a slice")
+	}
+	s := ex.value(n, in.X).(*sliceVal)
+	typ := in.Type().Underlying().(*types.Pointer).Elem().Underlying().(*types.Array)
+	size := term.Int(64, typ.Len())
+	fits := term.Not(term.Slt(s.len, size))
+	ex.panicAt(n, term.Not(fits), pos, fmt.Sprintf("slice is shorter than the array of %d it is converted to", typ.Len()))
+
+	window := *s
+	window.len = size
+	held := zeroValue(ex.fn, typ, pos).(*compositeVal)
+	copy(held.parts, ex.elementsWhere(n, fits, &window, typ.Elem(), pos)) // fewer only where it has panicked or gone past a limit
+	array := &object{name: "array"}
+	n.mem[array] = held
+	p := pointerTo(array)
+	if typ.Len() == 0 {
+		p.isNil = s.array.isNil
+	}
+	return p
+}
+
+// isReadAtOnce reports whether all that is done with p is to read what it
+// points at, in the very next instruction.
+func isReadAtOnce(p *ssa.SliceToArrayPointer) bool {
+	isDebug := func(instr ssa.Instruction) bool { _, ok := instr.(*ssa.DebugRef); return ok }
+	users := slices.DeleteFunc(slices.Clone(*p.Referrers()), isDebug)
+	after := p.Block().Instrs[slices.Index(p.Block().Instrs, ssa.Instruction(p))+1:]
+	next := slices.IndexFunc(after, func(instr ssa.Instruction) bool { return !isDebug(instr) })
+	if len(users) != 1 || users[0] != after[next] {
+		return false
+	}
+	read, ok := users[0].(*ssa.UnOp)
+	return ok && read.Op == token.MUL
 }
 
 // mostMade is the most elements that make gets room for when its size isn't a

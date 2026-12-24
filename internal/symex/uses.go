@@ -72,7 +72,7 @@ func (u *uses) reads(instr ssa.Instruction, v ssa.Value) bool {
 		return true
 	case *ssa.UnOp:
 		return in.Op == token.MUL && (!u.throughLoads || !holdsReference(in.Type()) || u.readOnly(in))
-	case *ssa.IndexAddr, *ssa.FieldAddr, *ssa.Slice, *ssa.Phi, *ssa.Range, *ssa.Next:
+	case *ssa.IndexAddr, *ssa.FieldAddr, *ssa.Slice, *ssa.SliceToArrayPointer, *ssa.Phi, *ssa.Range, *ssa.Next:
 		return u.readOnly(in.(ssa.Value))
 	case *ssa.Field, *ssa.Index, *ssa.Lookup, *ssa.Extract, *ssa.ChangeType, *ssa.ChangeInterface, *ssa.MakeInterface, *ssa.TypeAssert:
 		return !holdsReference(in.(ssa.Value).Type()) || u.readOnly(in.(ssa.Value))
