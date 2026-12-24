@@ -42,6 +42,10 @@ func (c modelledCall) pos() token.Pos { return c.in.Pos() }
 func (ex *exec) textCall(c modelledCall) (value, bool) {
 	n, args := c.n, c.args
 	switch c.name {
+	case "crypto/internal/constanttime.boolToUint8": // behind crypto/subtle; its source only panics, as the compiler replaces it
+		return term.Ite(args[0].(*term.Term), term.Const(term.BV(8), 1), term.Const(term.BV(8), 0)), true
+	case "internal/abi.EscapeNonString": // behind hash/maphash and unique; the same goes for it, and it only says where to keep a value
+		return nil, true
 	case "maps.clone": // behind maps.Clone, and not written in Go
 		return ex.clonedMap(n, args[0].(*interfaceVal), c.pos()), true
 	case "internal/bytealg.IndexByteString", "internal/bytealg.IndexByte":
