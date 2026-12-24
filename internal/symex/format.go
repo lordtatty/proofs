@@ -244,15 +244,44 @@ func (p *printer) typedValue(arg *interfaceVal) *sliceVal {
 // the flags of part.
 func (p *printer) heldTypedValue(h held, part formatPart) *sliceVal {
 	part.verb = 'v'
-	return p.join(p.constant(typeName(h.typ)+"="), p.heldText(h, part, true))
+	return p.join(p.join(p.typeOf(h), p.constant("=")), p.heldText(h, part, true))
 }
 
-// typeName is typ's name as package reflect writes it.
+// typeName is typ's name for a message to people.
 func typeName(typ types.Type) string {
-	if b, ok := typ.(*types.Basic); ok {
-		return types.Typ[b.Kind()].Name() // uint8 for byte, and int32 for rune
-	}
 	return types.TypeString(typ, func(p *types.Package) string { return p.Name() })
+}
+
+// writtenName is typ's name as package reflect writes it, which isn't always how
+// Go code does. It is false for types whose name symex can't write yet.
+func writtenName(typ types.Type) (string, bool) {
+	switch t := types.Unalias(typ).(type) {
+	case *types.Basic:
+		return types.Typ[t.Kind()].Name(), true // uint8 for byte, and int32 for rune
+	case *types.Named:
+		isGo := t.Obj().Pkg() != nil || types.Identical(t, errorType) // and not one of symex's own, such as modelledError
+		// A type declared inside a generic function has the function's type
+		// arguments in its name. Package ssa copies it for each of them, and
+		// the copy has no scope.
+		isGeneric := t.TypeArgs().Len() > 0 || t.Obj().Parent() == nil
+		return typeName(t), isGo && !isGeneric
+	case *types.Pointer:
+		elem, ok := writtenName(t.Elem())
+		return "*" + elem, ok
+	case *types.Slice:
+		elem, ok := writtenName(t.Elem())
+		return "[]" + elem, ok
+	case *types.Array:
+		elem, ok := writtenName(t.Elem())
+		return fmt.Sprintf("[%d]%s", t.Len(), elem), ok
+	case *types.Map:
+		key, okKey := writtenName(t.Key())
+		elem, okElem := writtenName(t.Elem())
+		return "map[" + key + "]" + elem, okKey && okElem
+	case *types.Interface:
+		return "interface {}", t.Empty()
+	}
+	return typeName(typ), false
 }
 
 // verbs are what fmt can print each kind of value with: those symex can
@@ -263,11 +292,20 @@ var verbs = map[types.BasicInfo]struct{ written, unwritten string }{
 	types.IsString:  {"svxX", "q"},
 }
 
+// typeOf is what %T prints for h.
+func (p *printer) typeOf(h held) *sliceVal {
+	name, ok := writtenName(h.typ)
+	if !ok {
+		p.unsupported("with the name of the type " + typeName(h.typ))
+	}
+	return p.constant(name)
+}
+
 // heldText is h, as part prints it. In a message about a mistake, fmt doesn't use
 // methods such as String.
 func (p *printer) heldText(h held, part formatPart, inMistake bool) *sliceVal {
 	if part.verb == 'T' {
-		return p.padded(p.constant(typeName(h.typ)), part)
+		return p.padded(p.typeOf(h), part)
 	}
 	if !inMistake {
 		if part.verb == 'w' {

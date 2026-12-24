@@ -367,6 +367,13 @@ var mutants = []mutant{
 	{"a map literal sets its entries in order", "internal/symex/map.go",
 		"return term.And(here, ex.t.unknown(\"order\"))", "return here", "-run=^TestWhichOfTwoEqualKeys ./prove"},
 
+	{"%T writes the name of a generic type as Go code does", "internal/symex/format.go",
+		"t.TypeArgs().Len() > 0 || t.Obj().Parent() == nil",
+		"t.Obj().Parent() == nil", "-run=^TestTypeNames ./prove"},
+	{"%T writes the name of a type inside a generic function without its type arguments", "internal/symex/format.go",
+		"t.TypeArgs().Len() > 0 || t.Obj().Parent() == nil",
+		"t.TypeArgs().Len() > 0", "-run=^TestTypeNames ./prove"},
+
 	// Whether the test is built from the source that the proof reads.
 	{"-overlay is allowed", "internal/locate/build.go",
 		`[]string{"overlay", "modfile", "toolexec"}`, `[]string{"modfile", "toolexec"}`, "-run=^TestSettingsThatChangeWhatTheTestIsBuiltFrom$ ./internal/locate"},

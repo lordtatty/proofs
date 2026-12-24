@@ -278,8 +278,9 @@ It never passes without a proof.
   The verbs `%v`, `%d`, `%s`, `%t`, `%x`, `%X` and `%T` work, with a width and
   the `-`, `+`, ` ` and `0` flags, and so do Go's own messages for mistakes,
   such as `%!d(string=hi)`. Floats, structs, pointers, `%q`, `%c`, a
-  precision such as `%.2d`, `#`, `*` and `[1]` don't yet, nor does any value
-  with a `String`, `Error` or `Format` method that fmt would call. A message
+  precision such as `%.2d`, `#`, `*` and `[1]` don't yet. Nor does any value
+  with a `String`, `Error` or `Format` method that fmt would call, or `%T` for
+  a generic type or an error from the standard library. A message
   made with any of these still works in `panic(fmt.Sprintf(...))` when
   nothing recovers the panic. Comparing what two `int8` or `int16` numbers
   print takes a few seconds, but for an `int32` or `int` it gives up after
