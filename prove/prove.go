@@ -89,7 +89,11 @@ import (
 // It can use a variable of the surrounding test that is set just once, before
 // it, to a function literal, a row of a table, or a value worked out from
 // constants, such as []string{"a", "b"} or context.Background(). Nothing may
-// change what it leads to. A proof covers every row of the table.
+// change what it leads to.
+//
+// In a table-driven test, a proof covers every row of the table, unless the row
+// is run as its own subtest. If t is that of a t.Run named by a field of the row,
+// the proof covers only the rows whose subtests can have t's name.
 //
 // ForAll passes silently when the property is proved (go test -v shows
 // "proved for all inputs", and any MaxLength). Otherwise it marks t as failed, with one of:
@@ -119,7 +123,7 @@ func ForAll(t testing.TB, prop any, opts ...Option) {
 		t.Fatalf("prove.ForAll: %v", err)
 		return
 	}
-	report(t, file, verdictOn(fv, configured(opts), func(f *locate.Finder) (translator, error) {
+	report(t, file, verdictOn(fv, configured(t, opts), func(f *locate.Finder) (translator, error) {
 		fn, err := f.Property(file, line)
 		if err == nil {
 			err = locate.Confirm(fn, fv)
@@ -301,8 +305,11 @@ func shownToCoverage(prop reflect.Value, tr *symex.Translation, deadline time.Ti
 	return v, err
 }
 
-func configured(opts []Option) config {
+func configured(t testing.TB, opts []Option) config {
 	cfg := config{}
+	if t, ok := t.(*testing.T); ok { // others may not say the name that Go gave the test
+		cfg.test = t.Name()
+	}
 	for _, o := range opts {
 		o(&cfg)
 	}
@@ -323,7 +330,7 @@ func configured(opts []Option) config {
 
 // limits returns the limits on a proof that starts now.
 func (c config) limits() symex.Options {
-	return symex.Options{MaxIterations: c.maxIterations, MaxLength: c.maxLength, MaxTextLength: c.maxTextLength, Deadline: time.Now().Add(c.timeout), MayFuse: mayFuse, Arrivals: isMeasuringCoverage()}
+	return symex.Options{MaxIterations: c.maxIterations, MaxLength: c.maxLength, MaxTextLength: c.maxTextLength, Deadline: time.Now().Add(c.timeout), Test: c.test, MayFuse: mayFuse, Arrivals: isMeasuringCoverage()}
 }
 
 // shortPath returns path relative to dir if that is shorter, as the go
@@ -358,6 +365,7 @@ type config struct {
 	recheckAtLeast time.Duration
 	recheckAtMost  time.Duration
 	skipRecheck    bool
+	test           string // the name of the test, if t is Go's own
 }
 
 const defaultTimeout = time.Minute

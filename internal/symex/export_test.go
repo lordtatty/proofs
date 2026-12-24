@@ -227,3 +227,6 @@ func Folded(name string, args ...any) any {
 	}
 	return nil
 }
+
+// Rewritten returns name as it should be in the name of a subtest.
+func Rewritten(name string) string { return rewritten(name) }

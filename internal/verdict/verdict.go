@@ -226,7 +226,7 @@ func (q question) covering(proved Verdict, tooLong *term.Term) (Verdict, error) 
 		return v, err
 	}
 	for _, r := range q.tr.Rows {
-		for i := range r.Count {
+		for _, i := range r.Of {
 			row := term.Eq(r.Index, term.Int(64, int64(i)))
 			_, covered, err := q.solution(nil, row)
 			if err != nil {
@@ -273,10 +273,11 @@ func (q question) brokenOnSomeRow(prop reflect.Value, model term.Env, prefer, br
 		Outcome: CannotProve,
 		Reason:  q.tr.Rows[0].Name + " may be any row of its table, and one breaks this",
 		Inputs:  q.inputs(goArgs(q.tr, prop, model), model),
+		Remedy:  "to prove one row at a time, run each with t.Run, under a name from the row that no other has",
 	}
 	combinations := 1
 	for _, r := range q.tr.Rows {
-		combinations = min(combinations*r.Count, maxRowTries+1)
+		combinations = min(combinations*len(r.Of), maxRowTries+1)
 	}
 	for tries := 1; tries <= maxRowTries; tries++ {
 		same := term.True()

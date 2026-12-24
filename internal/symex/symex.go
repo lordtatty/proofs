@@ -70,6 +70,9 @@ type Options struct {
 	// MayFuse says that Go may work out x*y + z for floats as if with one
 	// rounding, which depends on the processor.
 	MayFuse bool
+	// Test is the name of the test that is running, if it is known. It must be
+	// that of the *testing.T that package prove was given.
+	Test string
 	// Arrivals asks for Translation.Arrivals.
 	Arrivals bool
 }
@@ -288,7 +291,7 @@ func (t *translator) translation(params []Input, in *inputs, out outcome, result
 	vars := slices.Concat(in.vars, t.vars)
 	for _, r := range t.rows {
 		vars = append(vars, r.Index)
-		in.assume = term.And(in.assume, term.Ult(r.Index, term.Int(64, int64(r.Count))))
+		in.assume = term.And(in.assume, r.covered())
 	}
 	return &Translation{
 		Params:        params,
@@ -337,6 +340,7 @@ type translator struct {
 	pastText string                  // see Translation.PastText
 	guessing string                  // what calls code that Go may never run, which mustn't narrow the inputs or check anything; see applied
 
+	rowsLeft    map[ssa.Value][]int                  // which rows each of these may pick, where the test's name rules some out
 	outsideDone map[ssa.Instruction]bool             // what has been carried out in outside
 	earlyReads  map[*ssa.Call][]earlyRead            // those worked out so far
 	beforeCalls map[*ssa.Function]map[token.Pos]bool // where what is done comes before a call; see beforeACall

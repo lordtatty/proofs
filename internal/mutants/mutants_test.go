@@ -244,6 +244,16 @@ var mutants = []mutant{
 		"if reads && (isCall",
 		"if reads && !reads && (isCall", "-run=^TestValuesFromOutside ./prove"},
 
+	{"a subtest's function is only run once", "internal/symex/subtest.go",
+		"if only != nil {",
+		"if only != nil && v == nil {", "-run=^TestOnlyRowsThat ./prove"},
+	{"a repeat of a subtest's name has no number", "internal/symex/subtest.go",
+		"i >= 0 && isNumber(test[i+1:])",
+		"i < 0 && isNumber(test[i+1:])", "-run=^TestOnlyRowsThat ./prove"},
+	{"a space stays one in the name of a subtest", "internal/symex/subtest.go",
+		"case slices.Contains(nameSpaces, r):",
+		"case r != ' ' && slices.Contains(nameSpaces, r):", "-run=^TestOnlyRowsThat ./prove"},
+
 	// The span of numbers that a term can be in.
 	{"a sum that wraps round keeps its span", "internal/symex/span.go",
 		"(a.high < 0) == (b.high < 0) && (high < 0) != (a.high < 0) {",

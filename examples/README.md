@@ -75,9 +75,12 @@ rules.
   from constants, such as `[]string{"a", "b"}` or `context.Background()`.
   Nothing may change it afterwards, in the test or in the property. Pass anything
   else as a parameter.
-- In a table-driven test, each proof covers every row of the table, as it can't
-  tell which one the test has got to. If any row breaks the rule, the proof
-  fails for all of them, and the message says which row it was.
+- In a table-driven test, run each row with `t.Run(tt.name, ...)`, and a proof
+  inside that uses the inner `t` covers just that row. Give every row a different
+  name, straight from a field of the row. Otherwise each proof covers every row
+  it might be, as it can't tell which one the test has got to. If any of them
+  breaks the rule, the proof fails for all, and the message says which row it
+  was.
 - A `prove.Check` inside an `if` covers only the inputs that get to it.
 - Loops are unrolled 16 times by default, and recursion is followed 16 deep. If some input needs more, the test
   fails with `cannot prove` and an example input. Narrow the inputs with

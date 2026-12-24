@@ -73,7 +73,7 @@ func TestACounterexampleSaysWhichRowItIsFor(t *testing.T) {
 	assert.Empty(t, r.logs)
 	assert.Equal(t, []string{
 		"counterexample: x = 10",
-		"cannot prove: tc may be any row of its table, and one breaks this, for example with x = 10, tc = row 1 of its table",
+		"cannot prove: tc may be any row of its table, and one breaks this, for example with x = 10, tc = row 1 of its table; to prove one row at a time, run each with t.Run, under a name from the row that no other has",
 		"counterexample: x = 10",
 		"counterexample: x = 20",
 	}, r.errors[:4])

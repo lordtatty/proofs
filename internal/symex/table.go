@@ -3,6 +3,7 @@ package symex
 import (
 	"fmt"
 	"go/constant"
+	"slices"
 
 	"golang.org/x/tools/go/ssa"
 
@@ -10,12 +11,24 @@ import (
 )
 
 // Row says that a property uses a row of a table, such as the loop variable
-// of a table-driven test. A proof covers every row, as nothing in the source
-// says which one the test has got to.
+// of a table-driven test. A proof covers every row that the test may have got
+// to, as far as its name says.
 type Row struct {
 	Name  string     // of a variable that comes from the row
 	Index *term.Term // which row it is, from 0
-	Count int        // how many there are
+	Of    []int      // the rows it may be, in order
+}
+
+// covered is when Index is one of those that it may be.
+func (r Row) covered() *term.Term {
+	last := r.Of[len(r.Of)-1]
+	isOne := term.Ult(r.Index, term.Int(64, int64(last)+1))
+	for i := range last {
+		if !slices.Contains(r.Of, i) {
+			isOne = term.And(isOne, term.Not(term.Eq(r.Index, term.Int(64, int64(i)))))
+		}
+	}
+	return isOne
 }
 
 // table is a slice, array or map literal, and which of its rows is in use.
@@ -56,14 +69,33 @@ func (c *captures) tableAt(at place, pick ssa.Instruction, name string) *table {
 		if !exact || i < 0 || i >= int64(count) {
 			c.giveUp(name)
 		}
-		tb.row = Row{Name: name, Index: term.Int(64, i), Count: count}
+		tb.row = Row{Name: name, Index: term.Int(64, i), Of: []int{int(i)}}
 		t.tables[at] = tb
 		return tb
 	}
-	tb.row = Row{Name: name, Index: term.Var(fmt.Sprintf("row#%d", len(t.rows)), term.BV(64)), Count: count}
-	t.covered = term.And(t.covered, term.Ult(tb.row.Index, term.Int(64, int64(count))))
+	rows := t.rowsAt(at.by, count)
+	if len(rows) == 1 && count > 1 { // the test's name says which
+		tb.row = Row{Name: name, Index: term.Int(64, int64(rows[0])), Of: rows}
+		t.tables[at] = tb
+		return tb
+	}
+	tb.row = Row{Name: name, Index: term.Var(fmt.Sprintf("row#%d", len(t.rows)), term.BV(64)), Of: rows}
+	t.covered = term.And(t.covered, tb.row.covered())
 	t.tables[at], t.rows = tb, append(t.rows, tb.row)
 	return tb
+}
+
+// rowsAt returns which of a table's count rows by may pick.
+func (t *translator) rowsAt(by ssa.Value, count int) []int {
+	all := make([]int, count)
+	for i := range all {
+		all[i] = i
+	}
+	left, ok := t.rowsLeft[by]
+	if !ok || slices.Max(left) >= count {
+		return all
+	}
+	return left
 }
 
 // madeAt returns the literal that the table at is, and what uses it in the

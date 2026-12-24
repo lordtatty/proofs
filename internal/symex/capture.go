@@ -32,6 +32,9 @@ func (t *translator) captured(fn *ssa.Function, mem memory) closure {
 	for inner := fn; inner.Parent() != nil; inner = inner.Parent() {
 		c.made[inner.Parent()] = makerOf(inner)
 	}
+	if fn.Parent() != nil {
+		c.ruleOutRows(fn)
+	}
 	return c.closure(fn)
 }
 
