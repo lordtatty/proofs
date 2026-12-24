@@ -127,14 +127,43 @@ func (p *pointerVal) whenAt(tg target) *term.Term {
 // itePointer is "if cond then a else b".
 func itePointer(cond *term.Term, a, b *pointerVal) *pointerVal {
 	p := &pointerVal{isNil: term.Ite(cond, a.isNil, b.isNil)}
+	inA, inB, inP := newWhens(a.targets), newWhens(b.targets), newWhens(nil)
 	for _, tg := range slices.Concat(a.targets, b.targets) {
-		if slices.ContainsFunc(p.targets, tg.sameVariable) {
+		if _, done := inP.at(tg); done {
 			continue
 		}
-		tg.when = term.Ite(cond, a.whenAt(tg), b.whenAt(tg))
+		whenA, _ := inA.at(tg)
+		whenB, _ := inB.at(tg)
+		tg.when = term.Ite(cond, whenA, whenB)
 		p.targets = append(p.targets, tg)
+		inP.add(tg)
 	}
 	return p
+}
+
+// whens says when a pointer points at each of its targets. A pointer into a list
+// of lists can have hundreds, so they are kept by object.
+type whens map[*object][]target
+
+func newWhens(targets []target) whens {
+	w := whens{}
+	for _, tg := range targets {
+		w.add(tg)
+	}
+	return w
+}
+
+func (w whens) add(tg target) { w[tg.obj] = append(w[tg.obj], tg) }
+
+// at returns when the pointer points at the same variable as tg, and whether it
+// ever does.
+func (w whens) at(tg target) (*term.Term, bool) {
+	for _, own := range w[tg.obj] {
+		if own.sameVariable(tg) {
+			return own.when, true
+		}
+	}
+	return term.False(), false
 }
 
 // inputs makes the unknown values a function is called with.

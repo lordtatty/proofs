@@ -64,6 +64,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lordtatty/proofs/internal/heap"
 	"github.com/lordtatty/proofs/internal/locate"
 	"github.com/lordtatty/proofs/internal/solve"
 	"github.com/lordtatty/proofs/internal/symex"
@@ -106,7 +107,8 @@ import (
 //   - "cannot prove", with the reason, such as code that isn't supported
 //     yet, a loop that may run more times than ForAll unrolls it (see
 //     MaxIterations), a slice, string or map that may be too
-//     long (see MaxLength), or a proof that takes too long (see Timeout).
+//     long (see MaxLength), or a proof that takes too long or too
+//     much memory (see Timeout).
 //
 // Under go test -cover, once a property is proved, ForAll also runs it on a few
 // inputs that between them reach all the code the proof does, so that Go counts
@@ -182,20 +184,20 @@ func verdictUsing(prop reflect.Value, cfg config, finder *locate.Finder, find fu
 }
 
 // attempt returns the verdict on prop within c's limits, and whether it is
-// that time ran out.
+// that time or memory ran out.
 func (c config) attempt(prop reflect.Value, translate translator) (v verdict.Verdict, gaveUp bool, err error) {
 	start := time.Now()
 	limits := c.limits()
 	tr, err := translate(limits)
 	if errors.Is(err, solve.ErrOutOfTime) {
-		return c.gaveUp(verdict.Hardest(nil, err)), true, nil
+		return c.gaveUp(nil, err), true, nil
 	}
 	if err != nil {
 		return verdict.Verdict{}, false, err
 	}
 	v, err = verdict.Of(prop, tr, limits.Deadline)
 	if errors.Is(err, solve.ErrOutOfTime) {
-		return c.gaveUp(verdict.Hardest(tr, err)), true, nil
+		return c.gaveUp(tr, err), true, nil
 	}
 	if err == nil && v.Outcome == verdict.Proved && !c.skipRecheck {
 		v = rechecked(prop, tr, c.recheckDeadline(time.Since(start), limits.Deadline), v)
@@ -206,7 +208,7 @@ func (c config) attempt(prop reflect.Value, translate translator) (v verdict.Ver
 	return v, false, err
 }
 
-// shorter returns gaveUp, the verdict on prop when time ran out, after adding
+// shorter returns gaveUp, the verdict on prop when time or memory ran out, after adding
 // the longest length it can prove in a little more time. If a short input breaks
 // prop, or no input is any longer, the verdict is that instead.
 func (c config) shorter(prop reflect.Value, translate translator, gaveUp verdict.Verdict) (verdict.Verdict, error) {
@@ -222,6 +224,7 @@ func (c config) shorter(prop reflect.Value, translate translator, gaveUp verdict
 	if c.maxLength <= 0 && limit == &c.maxLength && takesNested(prop.Type()) {
 		last, of = symex.DefaultMaxNested, "" // more would make those types bigger than they were
 	}
+	c.isRetry = true
 	end := time.Now().Add(c.shorterFor)
 	for n := 1; n <= last; n++ {
 		*limit, c.timeout = n, time.Until(end)
@@ -251,15 +254,26 @@ func (c config) shorter(prop reflect.Value, translate translator, gaveUp verdict
 	return gaveUp, nil
 }
 
-// gaveUp is the verdict when time runs out, mostly spent on hardest unless it
-// is nil.
-func (c config) gaveUp(hardest *symex.Call) verdict.Verdict {
+// maxBlaming limits how long gaveUp takes, on top of the timeout, to find out
+// what the hardest part was.
+const maxBlaming = 5 * time.Second
+
+// gaveUp is the verdict when time or memory runs out with err. tr is the
+// property's translation, if it got that far.
+func (c config) gaveUp(tr *symex.Translation, err error) verdict.Verdict {
 	v := verdict.Verdict{
 		Outcome: verdict.CannotProve,
 		Reason:  fmt.Sprintf("gave up after %v s", c.timeout.Seconds()),
 		Remedy:  "limit the inputs with prove.Given, or allow more time with prove.Timeout",
 	}
-	if hardest != nil {
+	if errors.Is(err, solve.ErrOutOfMemory) {
+		v.Reason = fmt.Sprintf("gave up as the tests were using %.3g GB of memory", float64(heap.Limit())/(1<<30))
+		v.Remedy = "limit the inputs with prove.Given, or allow more memory by setting GOMEMLIMIT"
+	}
+	if c.isRetry {
+		return v // nobody will see it
+	}
+	if hardest := verdict.Hardest(tr, err, time.Now().Add(maxBlaming)); hardest != nil {
 		v.Pos = hardest.Pos
 		v.Reason += ", and the hardest part was the call to " + hardest.Name
 	}
@@ -367,6 +381,7 @@ type config struct {
 	recheckAtMost  time.Duration
 	skipRecheck    bool
 	test           string // the name of the test, if t is Go's own
+	isRetry        bool   // with a shorter length, after giving up
 }
 
 const defaultTimeout = time.Minute
@@ -415,6 +430,10 @@ func MaxIterations(n int) Option {
 // If the inputs have a length (see MaxLength), it then tries shorter ones, for
 // up to a quarter as long again and at most 15 seconds, and says how long an
 // input it could prove. That may find a short input that breaks the property.
+// Working out which call was the hardest can take a few seconds more.
+//
+// They also give up, and do the same, once the whole test run uses about 4 GB
+// of memory. Set Go's own limit to change that, as in GOMEMLIMIT=8GiB go test.
 func Timeout(d time.Duration) Option {
 	return func(c *config) { c.timeout = d }
 }

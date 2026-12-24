@@ -40,7 +40,9 @@ import (
 
 	"golang.org/x/tools/go/ssa"
 
+	"github.com/lordtatty/proofs/internal/heap"
 	"github.com/lordtatty/proofs/internal/sat"
+	"github.com/lordtatty/proofs/internal/solve"
 	"github.com/lordtatty/proofs/internal/term"
 )
 
@@ -346,14 +348,20 @@ type translator struct {
 	beforeCalls map[*ssa.Function]map[token.Pos]bool // where what is done comes before a call; see beforeACall
 }
 
-// giveUpIfLate unwinds, for returnGivingUp, if the deadline has passed.
+// giveUpIfLate unwinds, for returnGivingUp, if the deadline has passed or there
+// is too little memory left.
 func (t *translator) giveUpIfLate() {
+	if heap.IsFull() {
+		t.giveUp(solve.ErrOutOfMemory)
+	}
 	if sat.Passed(t.opts.Deadline) {
-		t.giveUp()
+		t.giveUp(solve.ErrOutOfTime)
 	}
 }
 
-func (t *translator) giveUp() { panic(&TooSlowError{Calls: t.calls, Took: time.Since(t.began)}) }
+func (t *translator) giveUp(why error) {
+	panic(&TooSlowError{Calls: t.calls, Took: time.Since(t.began), Why: why})
+}
 
 // unknown returns a new bool that Go doesn't promise either way, such as
 // whether an append finds spare capacity.
@@ -440,6 +448,8 @@ type exec struct {
 	stoppable *object // as in node, if this is a deferred call
 
 	checked map[*ssa.Call]*Compared // the last of each call whose result prove.Check is given
+
+	noPanic, noLimit noneOf // for unlessStopped
 }
 
 // leave works out the call's result and final memory by combining those of
@@ -553,6 +563,7 @@ func (ex *exec) merge(n *node) {
 	n.env = env{}
 	first := in[0].from.env
 	for k := range first {
+		ex.t.giveUpIfLate()
 		vals := make([]value, len(in))
 		ok := true
 		for i, e := range in {
@@ -894,12 +905,26 @@ func (ex *exec) arrivesAt(n *node) *term.Term { return ex.unlessStopped(n.reach)
 
 // unlessStopped is when cond holds and no panic or limit so far has.
 func (ex *exec) unlessStopped(cond *term.Term) *term.Term {
-	for _, stops := range [][]Site{ex.out.panics, ex.out.limits} {
-		for _, s := range stops {
-			cond = term.And(cond, term.Not(s.When))
+	return all(cond, ex.noPanic.of(ex.out.panics), ex.noLimit.of(ex.out.limits))
+}
+
+// noneOf works out when none of a list of sites happens. Code can have thousands
+// and asks again after nearly every one, so it keeps what it worked out before.
+type noneOf struct {
+	whens []*term.Term // when each site happened, the last time
+	none  []*term.Term // when no site up to and including that one happens
+}
+
+func (o *noneOf) of(sites []Site) *term.Term {
+	none := term.True()
+	for i, s := range sites {
+		if i == len(o.whens) || o.whens[i] != s.When {
+			o.whens = append(o.whens[:i], s.When)
+			o.none = append(o.none[:i], term.And(none, term.Not(s.When)))
 		}
+		none = o.none[i]
 	}
-	return cond
+	return none
 }
 
 // limitAt records that the translation says nothing when n is reached and

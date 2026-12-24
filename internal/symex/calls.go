@@ -8,7 +8,7 @@ import (
 
 	"golang.org/x/tools/go/ssa"
 
-	"github.com/lordtatty/proofs/internal/solve"
+	"github.com/lordtatty/proofs/internal/sat"
 	"github.com/lordtatty/proofs/internal/term"
 )
 
@@ -21,15 +21,16 @@ type Call struct {
 	Took   time.Duration
 }
 
-// TooSlowError is a solve.ErrOutOfTime for code that takes too long to follow.
+// TooSlowError is for code that takes too long, or too much memory, to follow.
 type TooSlowError struct {
 	Calls []*Call // as in Translation
 	Took  time.Duration
+	Why   error // solve.ErrOutOfTime or solve.ErrOutOfMemory
 }
 
-func (e *TooSlowError) Error() string { return solve.ErrOutOfTime.Error() }
+func (e *TooSlowError) Error() string { return e.Why.Error() }
 
-func (e *TooSlowError) Unwrap() error { return solve.ErrOutOfTime }
+func (e *TooSlowError) Unwrap() error { return e.Why }
 
 // follows records that caller's call to callee at pos starts now, and returns
 // what to call when it ends. A function literal has no name to record.
@@ -90,25 +91,37 @@ func (ex *exec) makesByCall(n *node, args []value, result value, sites ...[]Site
 }
 
 // MadeBy returns which call each term of the formulas was made for, and nil or
-// nothing for one that is part of the property itself.
-func (tr *Translation) MadeBy() map[*term.Term]*Call {
-	by := map[*term.Term]*Call{}
+// nothing for one that is part of the property itself. It returns nil if there
+// are too many terms to work that out before the deadline.
+func (tr *Translation) MadeBy(deadline time.Time) map[*term.Term]*Call {
+	cl := claims{by: map[*term.Term]*Call{}, deadline: deadline}
 	for _, m := range tr.made { // a term is part of the first value to have it
 		for _, v := range m.vals {
-			eachTerm(v, func(t *term.Term) { claim(by, t, m.by) })
+			eachTerm(v, func(t *term.Term) { cl.add(t, m.by) })
+		}
+		if cl.late {
+			return nil
 		}
 	}
-	return by
+	return cl.by
 }
 
-// claim says that t and its parts were made for c, but for those claimed before.
-func claim(by map[*term.Term]*Call, t *term.Term, c *Call) {
-	if _, claimed := by[t]; claimed || t == nil {
+// claims says which call each term was made for, unless it is late.
+type claims struct {
+	by       map[*term.Term]*Call
+	deadline time.Time
+	late     bool
+}
+
+// add says that t and its parts were made for c, but for those claimed before.
+func (cl *claims) add(t *term.Term, c *Call) {
+	if _, claimed := cl.by[t]; claimed || t == nil || cl.late {
 		return
 	}
-	by[t] = c
+	cl.by[t] = c
+	cl.late = len(cl.by)%1024 == 0 && sat.Passed(cl.deadline)
 	for _, part := range t.Args() {
-		claim(by, part, c)
+		cl.add(part, c)
 	}
 }
 

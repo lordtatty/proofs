@@ -5,6 +5,7 @@ package refute
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -12,12 +13,23 @@ import (
 	"github.com/lordtatty/proofs/internal/sat"
 )
 
+// ErrLate means that there was no time to check a refutation.
+var ErrLate = errors.New("refute: no time to finish")
+
 // Flaw returns what is wrong with lemmas as a refutation of clauses, or nil if
 // nothing is. A contradiction must follow from the clauses and lemmas by unit
 // propagation, and so must each lemma it depends on, from the clauses and the
 // lemmas before it. Lemmas nothing depends on aren't checked.
 func Flaw(clauses, lemmas [][]sat.Lit) error {
-	k := newKnown(clauses, lemmas)
+	return FlawUnless(func() bool { return false }, clauses, lemmas)
+}
+
+// FlawUnless is Flaw, but returns ErrLate if late says to give up first.
+func FlawUnless(late func() bool, clauses, lemmas [][]sat.Lit) error {
+	k := newKnown(late, clauses, lemmas)
+	if k == nil {
+		return ErrLate
+	}
 	if k.stuck {
 		return nil
 	}
@@ -25,6 +37,9 @@ func Flaw(clauses, lemmas [][]sat.Lit) error {
 		return fmt.Errorf("refute: the last step doesn't reach a contradiction")
 	}
 	for i, lemma := range slices.Backward(lemmas) {
+		if late() {
+			return ErrLate
+		}
 		id := len(clauses) + i
 		if k.needed[id] && !k.follows(lemma, id) {
 			return fmt.Errorf("refute: lemma %d (%s) doesn't follow", i+1, text(lemma))
@@ -57,9 +72,13 @@ type known struct {
 	units []int
 }
 
-func newKnown(clauses, lemmas [][]sat.Lit) *known {
+// newKnown returns nil if late says to give up.
+func newKnown(late func() bool, clauses, lemmas [][]sat.Lit) *known {
 	k := &known{given: len(clauses)}
 	for _, c := range append(slices.Clone(clauses), lemmas...) {
+		if late() {
+			return nil
+		}
 		c = slices.Clone(c)
 		slices.Sort(c)
 		k.clauses = append(k.clauses, slices.Compact(c))

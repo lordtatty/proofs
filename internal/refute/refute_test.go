@@ -94,3 +94,17 @@ func TestClausesThatCanAllBeTrueAreNeverRefuted(t *testing.T) {
 	}
 	assert.Greater(t, refuted, 3000)
 }
+
+func TestRefutationThatThereIsNoTimeToCheckIsNotAccepted(t *testing.T) {
+	lemmas := [][]sat.Lit{{x.Pos()}, {}}
+	for allowed := 0; ; allowed++ { // how many times late says no before it says yes, once
+		asked := 0
+		err := refute.FlawUnless(func() bool { asked++; return asked == allowed+1 }, allFour, lemmas)
+		if asked <= allowed {
+			require.NoError(t, err)
+			assert.Greater(t, allowed, len(allFour)+len(lemmas))
+			return
+		}
+		require.ErrorIs(t, err, refute.ErrLate)
+	}
+}

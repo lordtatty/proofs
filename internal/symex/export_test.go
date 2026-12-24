@@ -230,3 +230,16 @@ func Folded(name string, args ...any) any {
 
 // Rewritten returns name as it should be in the name of a subtest.
 func Rewritten(name string) string { return rewritten(name) }
+
+// NoneOf returns when none of some sites happens, given when each does, as often
+// as it is asked.
+func NoneOf() func(whens ...*term.Term) *term.Term {
+	var none noneOf
+	return func(whens ...*term.Term) *term.Term {
+		var sites []Site
+		for _, w := range whens {
+			sites = append(sites, Site{When: w})
+		}
+		return none.of(sites)
+	}
+}

@@ -15,6 +15,8 @@ import (
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/lordtatty/proofs/internal/heap"
 )
 
 // Var is a true/false unknown the solver picks a value for, such as
@@ -62,7 +64,7 @@ func (l Lit) String() string {
 type Result int
 
 const (
-	// Unknown means that Solve ran out of time.
+	// Unknown means that Solve ran out of time or memory.
 	Unknown Result = iota
 	// Satisfiable means an assignment exists; read it with Value.
 	Satisfiable
@@ -112,6 +114,8 @@ type Solver struct {
 
 	// Deadline is when to give up, or zero for never.
 	Deadline time.Time
+	late     bool // see Late
+	full     bool // see IsFull
 
 	prefer []Lit // literals to decide on before any others, in order
 
@@ -206,7 +210,7 @@ func (s *Solver) AddClause(lits ...Lit) {
 }
 
 // Solve searches for an assignment that satisfies every clause. It returns
-// Unknown if it gets to the Deadline first.
+// Unknown if it is Late first.
 func (s *Solver) Solve() Result {
 	s.model = nil
 	if s.unsat {
@@ -274,7 +278,7 @@ func (s *Solver) Value(v Var) bool {
 }
 
 // search runs CDCL until it finds an answer or hits maxConflicts,
-// or the Deadline, in which case it returns Unknown so the caller can restart.
+// or is Late, in which case it returns Unknown so the caller can restart.
 func (s *Solver) search(maxConflicts int) Result {
 	conflicts := 0
 	for steps := 0; ; steps++ {
@@ -313,8 +317,19 @@ func (s *Solver) search(maxConflicts int) Result {
 	}
 }
 
-// Late reports whether the Deadline has passed.
-func (s *Solver) Late() bool { return Passed(s.Deadline) }
+// Late reports whether to give up, as the Deadline has passed or there is too
+// little memory left. Once it has said so it always does, so that whatever was
+// left unfinished because of it is never relied on.
+func (s *Solver) Late() bool {
+	if !s.late {
+		s.full = heap.IsFull()
+		s.late = s.full || Passed(s.Deadline)
+	}
+	return s.late
+}
+
+// IsFull reports whether s is Late for want of memory.
+func (s *Solver) IsFull() bool { return s.full }
 
 // Passed reports whether deadline has. A zero deadline never does.
 func Passed(deadline time.Time) bool { return !deadline.IsZero() && time.Now().After(deadline) }

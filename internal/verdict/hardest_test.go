@@ -38,7 +38,7 @@ func TestHardestCallTookMoreThanHalfTheTime(t *testing.T) {
 		"a function that calls itself": {[]*symex.Call{outer, again}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			assert.Same(t, c.want, verdict.Hardest(nil, &symex.TooSlowError{Calls: c.calls, Took: 100}))
+			assert.Same(t, c.want, verdict.Hardest(nil, &symex.TooSlowError{Calls: c.calls, Took: 100}, time.Time{}))
 		})
 	}
 }

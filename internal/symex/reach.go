@@ -1,6 +1,7 @@
 package symex
 
 import (
+	"errors"
 	"slices"
 
 	"golang.org/x/tools/go/ssa"
@@ -39,8 +40,11 @@ func (ex *exec) canHappen(n *node) bool {
 		conds = append(conds, f.ex.arrivesAt(f.n), f.ex.out.assume)
 	}
 	_, found, err := solve.Check(ex.t.opts.Deadline, conds...)
-	if err != nil { // only for being late
-		ex.t.giveUp()
+	switch {
+	case errors.Is(err, solve.ErrOutOfMemory):
+		ex.t.giveUp(solve.ErrOutOfMemory)
+	case err != nil: // only for being late
+		ex.t.giveUp(solve.ErrOutOfTime)
 	}
 	return found
 }

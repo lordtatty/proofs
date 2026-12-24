@@ -3,6 +3,7 @@ package sat_test
 import (
 	"math/rand"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -343,4 +344,15 @@ func TestSimplifyThatTakesTooLongKeepsTheAnswer(t *testing.T) {
 	for _, c := range clauses {
 		assert.True(t, satisfied(c, s.Value), "answer breaks clause %v", c)
 	}
+}
+
+// Whoever asked before may have left something unfinished.
+func TestSolverThatIsLateStaysLate(t *testing.T) {
+	s := sat.New()
+	assert.False(t, s.Late())
+	s.Deadline = time.Now().Add(-time.Second)
+	assert.True(t, s.Late())
+	s.Deadline = time.Time{}
+	assert.True(t, s.Late())
+	assert.False(t, s.IsFull())
 }

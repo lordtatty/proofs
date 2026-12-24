@@ -2,6 +2,7 @@ package verdict
 
 import (
 	"errors"
+	"time"
 
 	"github.com/lordtatty/proofs/internal/solve"
 	"github.com/lordtatty/proofs/internal/symex"
@@ -9,15 +10,16 @@ import (
 
 // Hardest returns the call that made a proof run out of time with err: one in
 // the module to the function that took more than half of the work, or nil if
-// none did. tr is the property's translation, if there was time for it.
-func Hardest(tr *symex.Translation, err error) *symex.Call {
+// none did. tr is the property's translation, if there was time for it. It
+// returns nil too if there is too much to go through by deadline.
+func Hardest(tr *symex.Translation, err error, deadline time.Time) *symex.Call {
 	var slow *symex.TooSlowError
 	var hard *solve.TooHardError
 	switch {
 	case errors.As(err, &slow):
 		return hardest(slow.Calls, slow.Took.Seconds(), func(c *symex.Call) float64 { return c.Took.Seconds() })
 	case errors.As(err, &hard) && tr != nil:
-		by, work, total := tr.MadeBy(), map[*symex.Call]float64{}, 0.0
+		by, work, total := tr.MadeBy(deadline), map[*symex.Call]float64{}, 0.0
 		for t, effort := range hard.Effort {
 			total += float64(effort)
 			for c := by[t]; c != nil; c = c.Within {

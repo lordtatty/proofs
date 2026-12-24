@@ -240,30 +240,44 @@ func (t runeText) folded() []*term.Term {
 // so it is far quicker to reason about than the ranges that package unicode
 // keeps.
 type runeMap struct {
-	low, high *runeMap // what to do if the bit is 0 or 1; nil if they are the same
-	adds      rune
+	bit       int      // which bit to choose by, from 0
+	low, high *runeMap // what to do if the bit is 0 or 1, or nil if there is nothing to choose
+	adds      rune     // how much to add then
 }
 
 // runeBits is enough bits for any rune.
 const runeBits = 21
 
 var (
-	toLower  = sync.OnceValue(func() *runeMap { return newRuneMap(unicode.ToLower, 0, runeBits) })
-	toUpper  = sync.OnceValue(func() *runeMap { return newRuneMap(unicode.ToUpper, 0, runeBits) })
-	toFolded = sync.OnceValue(func() *runeMap { return newRuneMap(leastFolded, 0, runeBits) })
+	toLower  = sync.OnceValue(func() *runeMap { return newRuneMap(unicode.ToLower) })
+	toUpper  = sync.OnceValue(func() *runeMap { return newRuneMap(unicode.ToUpper) })
+	toFolded = sync.OnceValue(func() *runeMap { return newRuneMap(leastFolded) })
 )
 
-// newRuneMap returns what f does to the runes that start with those bits of
-// first that are above the lowest few.
-func newRuneMap(f func(rune) rune, first rune, bits int) *runeMap {
-	if bits == 0 {
-		return &runeMap{adds: f(first) - first}
+// newRuneMap returns what f does to each rune.
+func newRuneMap(f func(rune) rune) *runeMap {
+	parts := map[runeMap]*runeMap{} // so that equal ones are the same
+	the := func(m runeMap) *runeMap {
+		if parts[m] == nil {
+			parts[m] = &m
+		}
+		return parts[m]
 	}
-	low, high := newRuneMap(f, first, bits-1), newRuneMap(f, first|1<<(bits-1), bits-1)
-	if low.low == nil && high.low == nil && low.adds == high.adds {
-		return low
+	// from is what f does to the runes that have the bits of first above the
+	// lowest few.
+	var from func(first rune, bits int) *runeMap
+	from = func(first rune, bits int) *runeMap {
+		if bits == 0 {
+			return the(runeMap{adds: f(first) - first})
+		}
+		bit := bits - 1
+		low, high := from(first, bit), from(first|1<<bit, bit)
+		if low == high {
+			return low
+		}
+		return the(runeMap{bit: bit, low: low, high: high})
 	}
-	return &runeMap{low: low, high: high}
+	return from(0, runeBits)
 }
 
 // leastFolded returns the least of the runes that differ from r only in case.
@@ -277,20 +291,31 @@ func leastFolded(r rune) rune {
 
 // of is the function that m is of, applied to r.
 func (m *runeMap) of(r *term.Term) *term.Term {
+	var isZero [runeBits]*term.Term // each bit of r
+	for i := range isZero {
+		isZero[i] = term.Eq(term.BvAnd(r, term.Int(32, 1<<i)), term.Int(32, 0))
+	}
 	valid := term.Ult(r, term.Int(32, 1<<runeBits))
-	return term.Add(r, term.Ite(valid, m.addedTo(r, runeBits), term.Int(32, 0)))
+	return term.Add(r, term.Ite(valid, m.added(&isZero, map[*runeMap]*term.Term{}), term.Int(32, 0)))
 }
 
-func (m *runeMap) addedTo(r *term.Term, bits int) *term.Term {
-	if m.low == nil {
-		return term.Int(32, int64(m.adds))
+// added is how much m adds to a rune with those bits. Parts already worked out
+// for it are in done, so that they are the same term.
+func (m *runeMap) added(isZero *[runeBits]*term.Term, done map[*runeMap]*term.Term) *term.Term {
+	if t := done[m]; t != nil {
+		return t
 	}
-	isZero := term.Eq(term.BvAnd(r, term.Int(32, 1<<(bits-1))), term.Int(32, 0))
+	var t *term.Term
 	switch {
-	case isZero.IsTrue():
-		return m.low.addedTo(r, bits-1)
-	case isZero.IsFalse():
-		return m.high.addedTo(r, bits-1)
+	case m.low == nil:
+		t = term.Int(32, int64(m.adds))
+	case isZero[m.bit].IsTrue():
+		t = m.low.added(isZero, done)
+	case isZero[m.bit].IsFalse():
+		t = m.high.added(isZero, done)
+	default:
+		t = term.Ite(isZero[m.bit], m.low.added(isZero, done), m.high.added(isZero, done))
 	}
-	return term.Ite(isZero, m.low.addedTo(r, bits-1), m.high.addedTo(r, bits-1))
+	done[m] = t
+	return t
 }

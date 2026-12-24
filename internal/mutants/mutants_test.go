@@ -53,6 +53,12 @@ var mutants = []mutant{
 	{"a panic's message is skipped when made before the code is sure to panic", "internal/symex/symex.go",
 		"for _, after := range instrs[slices.Index(instrs, ssa.Instruction(call))+1:] {",
 		"for _, after := range instrs[len(instrs):] {", "-run=^TestMessageWorkedOutBeforeTheCodeIsSureToPanicIsNotSkipped$ ./prove"},
+	{"a panic is remembered as it was before a deferred call", "internal/symex/symex.go",
+		"if i == len(o.whens) || o.whens[i] != s.When {",
+		"if i == len(o.whens) {", "-run=^TestWhenNoSiteHappens ./internal/symex"},
+	{"two pointers that code chooses between are swapped", "internal/symex/value.go",
+		"tg.when = term.Ite(cond, whenA, whenB)",
+		"tg.when = term.Ite(cond, whenB, whenA)", "-run=^TestSprintfWritesWhatGoWrites$ ./internal/symex"},
 
 	{"a variable is read when ssa says, whatever Go does", "internal/symex/order.go",
 		"for _, e := range early {",
@@ -163,8 +169,11 @@ var mutants = []mutant{
 
 	// Text.
 	{"only letters with the same lower case match", "internal/symex/fold.go",
-		"newRuneMap(leastFolded, 0, runeBits)",
-		"newRuneMap(unicode.ToLower, 0, runeBits)", "-run=^TestCaseOfEveryRuneIsAsInGo$ ./internal/symex"},
+		"newRuneMap(leastFolded)",
+		"newRuneMap(unicode.ToLower)", "-run=^TestCaseOfEveryRuneIsAsInGo$ ./internal/symex"},
+	{"the case of a letter depends on the wrong bit", "internal/symex/fold.go",
+		"runeMap{bit: bit, low",
+		"runeMap{bit: max(bit, 1), low", "-run=^TestCaseOfEveryRuneIsAsInGo$ ./internal/symex"},
 	{"a space of two bytes stays at the end", "internal/symex/fold.go",
 		"w <= min(3, i); w++",
 		"w <= 1; w++", "-run=^TestCaseAndSpaces ./internal/symex"},
@@ -301,11 +310,22 @@ var mutants = []mutant{
 	{"learnt clauses lose literals from earlier levels", "internal/sat/sat.go",
 		"learnt = append(learnt, q)",
 		"_ = q", "-run=^TestProofAClauseOfKnownVariablesIsKeptAsGiven$ ./internal/sat"},
+	{"a solver that ran out of time relies on what it left unfinished", "internal/sat/sat.go",
+		"if !s.late {",
+		"if true {", "-run=^TestSolverThatIsLateStaysLate$ ./internal/sat"},
 
 	// The checker of unsatisfiable answers.
 	{"every lemma follows", "internal/refute/refute.go",
 		"return conflict != none",
 		"return true", "-run=^TestALemmaThatDoesNotFollowIsAFlaw$ ./internal/refute"},
+	{"a refutation there is no time to read is accepted", "internal/refute/refute.go",
+		"if k == nil {\n\t\treturn ErrLate",
+		"if k == nil {\n\t\treturn nil", "-run=^TestRefutationThatThereIsNoTimeToCheckIsNotAccepted$ ./internal/refute"},
+
+	// The limit on memory.
+	{"garbage counts as memory in use", "internal/heap/heap.go",
+		"full := inUse() >= limit/4*3",
+		"full := true", "-run=^TestGarbageDoesNotCount$ ./internal/heap"},
 
 	// Rechecking proofs by running them.
 	{"int16 inputs aren't rechecked", "internal/verdict/recheck.go",

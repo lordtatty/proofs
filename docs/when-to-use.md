@@ -313,6 +313,12 @@ It never passes without a proof.
   then say "but it is proved up to length 5 of 8", or the test may fail with a
   short input that breaks the rule. Limit the inputs
   tightly with `prove.Given` (numbers below 32, say) or `prove.MaxLength`.
+- **Can need a lot of memory:** the same rules. A proof gives up when the tests
+  of its package use about 4 GB between them, rather than slow down your computer. If
+  yours has more to spare, set Go's own limit, as in `GOMEMLIMIT=8GiB go test`,
+  and if it has less, set a lower one. Go tests several packages at once, each
+  with a limit of its own. Proofs that run at once with `t.Parallel()` share
+  one, so one of them may give up for want of memory that another is using.
 
 ## What it will never do
 

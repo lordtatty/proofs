@@ -27,12 +27,19 @@ import (
 // ErrOutOfTime means that the deadline came before the answer.
 var ErrOutOfTime = errors.New("out of time")
 
-// TooHardError is an ErrOutOfTime that says how much of the work each term took.
-type TooHardError struct{ Effort map[*term.Term]uint64 }
+// ErrOutOfMemory means that finding the answer takes too much memory. It is an
+// ErrOutOfTime too, as whatever can be done about that can be done about this.
+var ErrOutOfMemory = fmt.Errorf("%w: too little memory", ErrOutOfTime)
 
-func (e *TooHardError) Error() string { return ErrOutOfTime.Error() }
+// TooHardError says how much of the work each term took before giving up.
+type TooHardError struct {
+	Effort map[*term.Term]uint64
+	Why    error // ErrOutOfTime or ErrOutOfMemory
+}
 
-func (e *TooHardError) Unwrap() error { return ErrOutOfTime }
+func (e *TooHardError) Error() string { return e.Why.Error() }
+
+func (e *TooHardError) Unwrap() error { return e.Why }
 
 // Check looks for values of the variables that make every assertion true.
 // Each assertion must be a boolean term.
@@ -67,7 +74,11 @@ func Simplest(deadline time.Time, prefer []*term.Term, assertions ...*term.Term)
 	case sat.Unknown:
 		return nil, false, b.tooHard()
 	case sat.Unsatisfiable:
-		if err := refute.Flaw(b.s.Steps()); err != nil {
+		given, learnt := b.s.Steps()
+		switch err := refute.FlawUnless(b.s.Late, given, learnt); {
+		case errors.Is(err, refute.ErrLate):
+			return nil, false, b.tooHard()
+		case err != nil:
 			panic(fmt.Sprintf("solve: internal error: the SAT solver's answer doesn't check: %v", err))
 		}
 		return nil, false, nil
@@ -139,14 +150,18 @@ func (b *blaster) newVar() sat.Lit {
 	return b.s.NewVar().Pos()
 }
 
-// tooHard is the error for when the deadline has passed. Making a circuit's bit
+// tooHard is the error for when the solver is late. Making a circuit's bit
 // counts as one step of work, and so does each conflict that involves it.
 func (b *blaster) tooHard() error {
 	effort := map[*term.Term]uint64{}
 	for v, t := range b.builtFor {
 		effort[t] += 1 + b.s.Effort(sat.Var(v))
 	}
-	return &TooHardError{Effort: effort}
+	why := ErrOutOfTime
+	if b.s.IsFull() {
+		why = ErrOutOfMemory
+	}
+	return &TooHardError{Effort: effort, Why: why}
 }
 
 func (b *blaster) low() sat.Lit { return b.high.Not() }
