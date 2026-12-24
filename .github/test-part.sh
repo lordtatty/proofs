@@ -9,7 +9,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 part=$1 parts=$2
-slow=(./internal/symex ./prove ./examples/bugs ./internal/float)
+slow=(./internal/symex ./prove ./examples/bugs ./internal/sat ./internal/float)
 
 if ((part < 0 || part >= parts || parts > ${#slow[@]} + 1)); then
 	echo "There is no part $part of $parts." >&2
