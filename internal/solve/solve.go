@@ -51,9 +51,26 @@ func Check(deadline time.Time, assertions ...*term.Term) (term.Env, bool, error)
 	return Simplest(deadline, nil, assertions...)
 }
 
-// maxSimplifyConflicts limits the work Simplest does after finding a first
-// answer. It is a fraction of a second.
-const maxSimplifyConflicts = 2000
+// These limit the work Simplest does after finding a first answer. It is
+// usually a fraction of a second.
+const (
+	maxSimplifyConflicts = 4096
+	maxSimplifying       = 5 * time.Second
+)
+
+// simplifyUntil returns when to settle for the answer there is, given that all
+// the work must end by deadline. It leaves half of the time that is left for
+// questions about the answer, as without them it can't be shown.
+func simplifyUntil(deadline time.Time) time.Time {
+	until := time.Now().Add(maxSimplifying)
+	if deadline.IsZero() {
+		return until
+	}
+	if soon := time.Now().Add(time.Until(deadline) / 2); soon.Before(until) {
+		return soon
+	}
+	return until
+}
 
 // Simplest is Check, but picks values that also make each of prefer in turn
 // true, if the assertions and the earlier ones allow it. It settles for any
@@ -83,11 +100,12 @@ func Simplest(deadline time.Time, prefer []*term.Term, assertions ...*term.Term)
 		}
 		return nil, false, nil
 	}
+	until := simplifyUntil(deadline)
 	var lits []sat.Lit
 	for _, p := range prefer {
 		lits = append(lits, b.blast(p)[0])
 	}
-	b.s.Simplify(lits, maxSimplifyConflicts)
+	b.s.Simplify(lits, maxSimplifyConflicts, until)
 
 	model := term.Env{}
 	for name, bits := range b.vars {

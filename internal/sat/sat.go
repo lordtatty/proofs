@@ -117,7 +117,9 @@ type Solver struct {
 	late     bool // see Late
 	full     bool // see IsFull
 
-	prefer []Lit // literals to decide on before any others, in order
+	prefer   []Lit // literals to decide on before any others, in order
+	settled  int   // how many of prefer, from the first, are known to have a value
+	settleds []int // settled at the start of each decision level
 
 	seen []bool // scratch space for analyze
 
@@ -239,21 +241,63 @@ func (s *Solver) Solve() Result {
 	}
 }
 
+// simplifySteps is how many parts Simplify takes its preferences in.
+const simplifySteps = 32
+
 // Simplify swaps the assignment found by the last Solve for one where each
 // of prefer in turn is true, if that is possible given the earlier ones. It
-// keeps the assignment it has if this takes more than maxConflicts.
-func (s *Solver) Simplify(prefer []Lit, maxConflicts int) {
+// takes them a part at a time. It leaves a part as it is if that takes more than
+// half of what is left of maxConflicts, and all the rest once until has passed.
+func (s *Solver) Simplify(prefer []Lit, maxConflicts int, until time.Time) {
 	if s.model == nil {
 		panic("sat: Simplify called without a satisfying assignment")
 	}
-	// Deciding on the preferences first, in order, means one is only ever
-	// false because the clauses and the earlier ones force it to be.
-	s.prefer = prefer
-	if s.search(maxConflicts) == Satisfiable {
+	s.backtrack(0)
+	if !s.completeModel() {
+		return
+	}
+	wanted := slices.Clone(prefer)
+	size := max(1, (len(prefer)+simplifySteps-1)/simplifySteps)
+	for start := 0; start < len(prefer) && !Passed(until); start += size {
+		end := min(start+size, len(prefer))
+		// Deciding on the preferences first, in order, means one is only ever
+		// false because the clauses and the earlier ones force it to be.
+		s.prefer, s.settled = wanted[:end], 0
+		learnt := len(s.learnt)
+		if s.search(maxConflicts/2) == Satisfiable {
+			s.keepModel()
+		}
+		maxConflicts -= len(s.learnt) - learnt // one for each conflict
+		s.backtrack(0)
+		for i, l := range wanted[start:end] { // so that later parts don't undo this one
+			if s.model[l.Var()] == l.IsNeg() {
+				wanted[start+i] = l.Not()
+			}
+		}
+	}
+	s.prefer, s.settled = nil, 0
+}
+
+// completeModel gives a value to the variables made since the last Solve, if the
+// clauses added since then allow it without changing any of the others.
+func (s *Solver) completeModel() bool {
+	if len(s.model) == len(s.assign) {
+		return true
+	}
+	for v := range Var(len(s.assign)) { // in order, as the output of a gate is made after its inputs
+		if s.Value(v) {
+			s.prefer = append(s.prefer, v.Pos())
+		} else {
+			s.prefer = append(s.prefer, v.Neg())
+		}
+	}
+	found := s.search(1) == Satisfiable
+	if found {
 		s.keepModel()
 	}
-	s.prefer = nil
 	s.backtrack(0)
+	s.prefer, s.settled = nil, 0
+	return found
 }
 
 func (s *Solver) keepModel() {
@@ -313,6 +357,7 @@ func (s *Solver) search(maxConflicts int) Result {
 			return Satisfiable
 		}
 		s.trailLim = append(s.trailLim, len(s.trail))
+		s.settleds = append(s.settleds, s.settled)
 		s.enqueue(lit, noReason)
 	}
 }
@@ -495,14 +540,15 @@ func (s *Solver) backtrack(level int) {
 	}
 	s.trail = s.trail[:lim]
 	s.trailLim = s.trailLim[:level]
+	s.settled, s.settleds = s.settleds[level], s.settleds[:level]
 	s.qhead = lim
 }
 
 // nextDecision returns a literal to try making true, or false if every
 // variable has a value.
 func (s *Solver) nextDecision() (Lit, bool) {
-	for _, l := range s.prefer {
-		if s.value(l) == lUndef {
+	for ; s.settled < len(s.prefer); s.settled++ { // not from the first each time, as there can be many thousands
+		if l := s.prefer[s.settled]; s.value(l) == lUndef {
 			return l, true
 		}
 	}

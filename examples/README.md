@@ -122,9 +122,9 @@ $ go test -tags demo ./examples/...
     names_demo_test.go:17: fails when s = "aaá"
             names_demo_test.go:20: prove.Check(names.Readable(names.Shorten(s, 3)))
 --- FAIL: TestTotalIsPositiveForAnyPositiveOrder
-    pricing_demo_test.go:17: fails when qty = 3458764513820540928, unitPrice = 3
+    pricing_demo_test.go:17: fails when qty = 15032385536, unitPrice = 8589934592
             pricing_demo_test.go:21: prove.Check(pricing.Total(qty, unitPrice) > 0)
-                pricing.Total(qty, unitPrice) is -8070450532247928832
+                pricing.Total(qty, unitPrice) is 0
 --- FAIL: TestBestIsOneOfTheScoresEvenWithNone
     scores_demo_test.go:16: panics with all = []: index out of range at scores.go:6:16
 --- FAIL: TestBestIsOneOfTheScoresHoweverMany

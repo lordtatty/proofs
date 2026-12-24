@@ -289,7 +289,7 @@ func TestSimplifyMakesEachPreferenceTrueIfEarlierOnesAllow(t *testing.T) {
 		}
 
 		// when simplifying the answer
-		s.Simplify(prefer, 1000)
+		s.Simplify(prefer, 32000, time.Time{})
 
 		// then no other answer suits the preferences better
 		for _, c := range clauses {
@@ -338,7 +338,7 @@ func TestSimplifyThatTakesTooLongKeepsTheAnswer(t *testing.T) {
 	require.Equal(t, sat.Satisfiable, s.Solve())
 
 	// when there is no time to work around it
-	s.Simplify([]sat.Lit{x.Pos()}, 0)
+	s.Simplify([]sat.Lit{x.Pos()}, 0, time.Time{})
 
 	// then the answer still holds
 	for _, c := range clauses {
@@ -355,4 +355,57 @@ func TestSolverThatIsLateStaysLate(t *testing.T) {
 	s.Deadline = time.Time{}
 	assert.True(t, s.Late())
 	assert.False(t, s.IsFull())
+}
+
+func TestSimplifySettlesForTheAnswerOnceTimeIsUp(t *testing.T) {
+	s := sat.New()
+	x := s.NewVar()
+	require.Equal(t, sat.Satisfiable, s.Solve())
+	require.False(t, s.Value(x))
+	s.Simplify([]sat.Lit{x.Pos()}, 1000, time.Now().Add(-time.Second))
+	assert.False(t, s.Value(x))
+}
+
+func TestSimplifyMakesLaterPreferencesTrueWhenAnEarlierOneTakesTooLong(t *testing.T) {
+	// given pigeons that would only fit their holes if hard were false, which
+	// takes long to find out, and an answer
+	const holes = 8
+	s := sat.New()
+	hard, last := s.NewVar(), s.NewVar()
+	var in [holes + 1][]sat.Var
+	for pigeon := range in {
+		in[pigeon] = newVars(s, holes)
+		somewhere := []sat.Lit{hard.Neg()}
+		for hole, v := range in[pigeon] {
+			somewhere = append(somewhere, v.Pos())
+			for _, other := range in[:pigeon] {
+				s.AddClause(v.Neg(), other[hole].Neg())
+			}
+		}
+		s.AddClause(somewhere...)
+	}
+	require.Equal(t, sat.Satisfiable, s.Solve())
+	require.False(t, s.Value(last))
+
+	// when there isn't time to find that out
+	s.Simplify([]sat.Lit{hard.Pos(), last.Pos()}, 200, time.Time{})
+
+	// then the preference after it is still met
+	assert.False(t, s.Value(hard))
+	assert.True(t, s.Value(last))
+}
+
+func TestSimplifyTakesPreferencesAboutWhatWasAddedAfterTheAnswer(t *testing.T) {
+	// given an answer, and then a gate that is true when a and b are
+	s := sat.New()
+	a := s.NewVar()
+	require.Equal(t, sat.Satisfiable, s.Solve())
+	b, both := s.NewVar(), s.NewVar()
+	s.AddClause(both.Neg(), a.Pos())
+	s.AddClause(both.Neg(), b.Pos())
+	s.AddClause(both.Pos(), a.Neg(), b.Neg())
+
+	s.Simplify([]sat.Lit{both.Pos()}, 1000, time.Time{})
+
+	assert.True(t, s.Value(both) && s.Value(a) && s.Value(b))
 }
