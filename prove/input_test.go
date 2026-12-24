@@ -24,6 +24,7 @@ type (
 )
 
 func TestPointersCanBeInputs(t *testing.T) {
+	t.Parallel()
 	provesAll(t, map[string]func(testing.TB){
 		"what it points at": func(t testing.TB) {
 			prove.ForAll(t, func(p *purse) bool {
@@ -151,6 +152,7 @@ type vault struct {
 }
 
 func TestStructsWithUnexportedFieldsCanBeInputs(t *testing.T) {
+	t.Parallel()
 	provesAll(t, map[string]func(testing.TB){
 		"every value of the fields": func(t testing.TB) {
 			prove.ForAll(t, func(l lock) bool {
@@ -210,6 +212,7 @@ func status(err error) int {
 }
 
 func TestErrorsCanBeInputs(t *testing.T) {
+	t.Parallel()
 	provesAll(t, map[string]func(testing.TB){
 		"nil or not": func(t testing.TB) {
 			prove.ForAll(t, func(err error) bool { return (status(err) == 200) == (err == nil) })
@@ -321,6 +324,7 @@ func TestWhatKindOfErrorAnInputIsCannotBeProved(t *testing.T) {
 }
 
 func TestAPointerMayPointAtNil(t *testing.T) {
+	t.Parallel()
 	findsAll(t, map[string]func(testing.TB){
 		"counterexample: p = &nil": func(t testing.TB) {
 			prove.ForAll(t, func(p **int8) bool { return p == nil || *p != nil })

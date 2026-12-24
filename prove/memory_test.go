@@ -23,7 +23,8 @@ func TestProofThatUsesTooMuchMemoryGivesUp(t *testing.T) {
 
 	gaveUp := fmt.Sprintf("gave up as the tests were using %.3g GB of memory", float64(limit+limit/3)/(1<<30))
 	const remedy = "; limit the inputs with prove.Given, or allow more memory by setting GOMEMLIMIT"
-	findsAll(t, map[string]func(testing.TB){
+	// Not with findsAll, as the limit must not go back before they are done.
+	for message, proof := range map[string]func(testing.TB){
 		gaveUp + ", and the hardest part was the call to ": func(t testing.TB) { // to work through its code
 			prove.ForAll(t, func(names []string) {
 				prove.Given(areDistinct(names))
@@ -38,7 +39,9 @@ func TestProofThatUsesTooMuchMemoryGivesUp(t *testing.T) {
 				return a != 7
 			}, prove.MaxIterations(101))
 		},
-	})
+	} {
+		t.Run(message, func(t *testing.T) { finds(t, message, proof) })
+	}
 }
 
 func areDistinct(names []string) bool {
@@ -77,6 +80,7 @@ func allDone(stages []stage, tasks []task) bool {
 // The code can leave the loops in hundreds of places, each with a pointer to any
 // of many strings. That once took more time and memory than most computers have.
 func TestLoopsInLoopsOverListsInLists(t *testing.T) {
+	t.Parallel()
 	r := newRecorder(t)
 	prove.ForAll(r, func(stages []stage, tasks []task) {
 		prove.Given(len(stages) <= 2 && len(tasks) <= 2)

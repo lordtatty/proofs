@@ -103,6 +103,7 @@ func TestMaxTextLengthLimitsTextAndNotLists(t *testing.T) {
 }
 
 func TestMaxTextLengthStillFindsAndRefusesInputs(t *testing.T) {
+	t.Parallel()
 	findsAll(t, map[string]func(testing.TB){
 		`counterexample: statuses = ["approved"]`: func(t testing.TB) {
 			prove.ForAll(t, func(statuses []string) bool { return countOf(statuses, "approved") == 0 }, prove.MaxLength(1), prove.MaxTextLength(8))

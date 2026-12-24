@@ -40,6 +40,7 @@ func copied(c chapter) chapter {
 }
 
 func TestDeepEqualIsProved(t *testing.T) {
+	t.Parallel()
 	prove.ForAll(t, func(c chapter) {
 		prove.Check(reflect.DeepEqual(copied(c), c))
 	}, prove.MaxLength(2))

@@ -14,6 +14,7 @@ func provesAll(t *testing.T, proofs map[string]func(testing.TB)) {
 	t.Helper()
 	for name, proof := range proofs {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			r := newRecorder(t)
 			proof(r)
 			assert.Empty(t, r.errors)
@@ -27,13 +28,20 @@ func findsAll(t *testing.T, proofs map[string]func(testing.TB)) {
 	t.Helper()
 	for message, proof := range proofs {
 		t.Run(message, func(t *testing.T) {
-			r := newRecorder(t)
-			proof(r)
-			assert.Empty(t, r.logs)
-			if assert.Len(t, r.errors, 1) {
-				assert.Contains(t, r.errors[0], message)
-			}
+			t.Parallel()
+			finds(t, message, proof)
 		})
+	}
+}
+
+// finds expects proof to fail with message.
+func finds(t *testing.T, message string, proof func(testing.TB)) {
+	t.Helper()
+	r := newRecorder(t)
+	proof(r)
+	assert.Empty(t, r.logs)
+	if assert.Len(t, r.errors, 1) {
+		assert.Contains(t, r.errors[0], message)
 	}
 }
 
@@ -43,6 +51,7 @@ type reading struct {
 }
 
 func TestFloatsCompareAsInGo(t *testing.T) {
+	t.Parallel()
 	provesAll(t, map[string]func(testing.TB){
 		"one of four": func(t testing.TB) {
 			prove.ForAll(t, func(x, y float64) bool {
@@ -101,6 +110,7 @@ func TestFloatsCompareAsInGo(t *testing.T) {
 }
 
 func TestFloatArithmeticIsAsInGo(t *testing.T) {
+	t.Parallel()
 	provesAll(t, map[string]func(testing.TB){
 		"adding positive numbers": func(t testing.TB) {
 			prove.ForAll(t, func(x, y float64) bool { return !(x > 0 && y > 0) || x+y >= x })
@@ -138,6 +148,7 @@ func TestFloatArithmeticIsAsInGo(t *testing.T) {
 }
 
 func TestFloatConversionsAreAsInGo(t *testing.T) {
+	t.Parallel()
 	provesAll(t, map[string]func(testing.TB){
 		"int32 and back": func(t testing.TB) {
 			prove.ForAll(t, func(n int32) bool { return int32(float64(n)) == n })
@@ -166,6 +177,7 @@ func TestFloatConversionsAreAsInGo(t *testing.T) {
 }
 
 func TestMathFunctionsAreAsInGo(t *testing.T) {
+	t.Parallel()
 	provesAll(t, map[string]func(testing.TB){
 		"floor and ceil": func(t testing.TB) {
 			prove.ForAll(t, func(x float64) bool {

@@ -83,6 +83,7 @@ func has(b *branch, key int8) bool {
 }
 
 func TestRulesAboutChainsAreProved(t *testing.T) {
+	t.Parallel()
 	provesAll(t, map[string]func(testing.TB){
 		"reversing a list keeps its length": func(t testing.TB) {
 			prove.ForAll(t, func(s *step) {
@@ -112,6 +113,7 @@ func TestRulesAboutChainsAreProved(t *testing.T) {
 }
 
 func TestRulesThatSomeChainBreaks(t *testing.T) {
+	t.Parallel()
 	findsAll(t, map[string]func(testing.TB){
 		"counterexample: s = &{Next:s}": func(t testing.TB) {
 			prove.ForAll(t, func(s *step) bool { return s == nil || s.Next != s }, prove.MaxLength(2))
@@ -148,6 +150,7 @@ func TestRulesThatSomeChainBreaks(t *testing.T) {
 }
 
 func TestChainsLongerThanAreCovered(t *testing.T) {
+	t.Parallel()
 	const tooLong = "an input may have more than 8 of prove_test.step in a row, each leading to the next; say how long to cover with prove.MaxLength, or limit the length with prove.Given"
 	findsAll(t, map[string]func(testing.TB){
 		tooLong: func(t testing.TB) {

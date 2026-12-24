@@ -81,6 +81,7 @@ func TestGivingUpSaysHowLongAnInputIsProved(t *testing.T) {
 }
 
 func TestShortInputThatBreaksThePropertyIsShownAfterGivingUp(t *testing.T) {
+	t.Parallel()
 	findsAll(t, map[string]func(testing.TB){
 		"counterexample: xs = [0 0]": func(t testing.TB) {
 			prove.ForAll(t, func(xs []int) bool { return len(xs) != 2 }, outOfTime(4))

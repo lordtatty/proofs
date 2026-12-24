@@ -62,6 +62,7 @@ func TestLowerCaseHasNoLowerCase(t *testing.T) {
 }
 
 func TestRulesThatSomeTextBreaks(t *testing.T) {
+	t.Parallel()
 	findsAll(t, map[string]func(testing.TB){
 		`fails when a = "s", b = "ſ"`: func(t testing.TB) {
 			prove.ForAll(t, func(a, b string) {

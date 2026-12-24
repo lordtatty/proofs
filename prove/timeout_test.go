@@ -100,7 +100,7 @@ func distributes(a, b, c int) bool { return a*(b+c) == a*b+a*c }
 func TestGivingUpNamesTheHardestCall(t *testing.T) {
 	const half = time.Second / 2
 	const hardest = ": gave up after 0.5 s, and the hardest part was the call to "
-	findsAll(t, map[string]func(testing.TB){
+	for message, proof := range map[string]func(testing.TB){
 		"timeout_test.go:92:55" + hardest + "strings.ToLower": func(t testing.TB) {
 			prove.ForAll(t, func(a, b string) {
 				if lowered(a) != lowered(b) {
@@ -119,7 +119,9 @@ func TestGivingUpNamesTheHardestCall(t *testing.T) {
 				return greatestCommonDivisor(a, b) > 0
 			}, prove.Timeout(half))
 		},
-	})
+	} {
+		t.Run(message, func(t *testing.T) { finds(t, message, proof) })
+	}
 }
 
 func TestSourceThatIsSlowToLoadDoesNotUseUpTheTimeout(t *testing.T) {

@@ -145,6 +145,7 @@ func TestRulesAboutTreesAreProved(t *testing.T) {
 }
 
 func TestRulesThatSomeTreeBreaks(t *testing.T) {
+	t.Parallel()
 	findsAll(t, map[string]func(testing.TB){
 		"counterexample: root = {Below:[{Below:[{Below:[{Size:7}]}]}]}": func(t testing.TB) {
 			prove.ForAll(t, func(root tree) bool {
@@ -176,6 +177,7 @@ func TestRulesThatSomeTreeBreaks(t *testing.T) {
 }
 
 func TestTreesBiggerThanAreCovered(t *testing.T) {
+	t.Parallel()
 	findsAll(t, map[string]func(testing.TB){
 		"; say how long to cover with prove.MaxLength, or limit the length with prove.Given": func(t testing.TB) {
 			prove.ForAll(t, func(root tree) bool { return countTrees(root) > 0 })
@@ -217,6 +219,7 @@ func titled(c chapterOf, title string) bool {
 }
 
 func TestTreesHaveALimitForTextOfItsOwn(t *testing.T) {
+	t.Parallel()
 	r := newRecorder(t)
 	prove.ForAll(r, func(c chapterOf) {
 		if titled(c, "approved") {
@@ -253,6 +256,7 @@ func duplicate(t tree) tree {
 }
 
 func TestTreesCanBeComparedWithDeepEqual(t *testing.T) {
+	t.Parallel()
 	r := newRecorder(t)
 	prove.ForAll(r, func(root tree) { prove.Check(reflect.DeepEqual(root, duplicate(root))) }, prove.MaxLength(3))
 	prove.ForAll(r, func(a, b tree) {

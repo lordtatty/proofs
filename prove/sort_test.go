@@ -182,6 +182,7 @@ func TestLessWrittenDifferentlyForSomeIndexesIsProved(t *testing.T) {
 }
 
 func TestSortingSlicesOfTheDefaultLengthIsProved(t *testing.T) {
+	t.Parallel()
 	cases := map[string]func(testing.TB){
 		"of ints, smallest first": func(r testing.TB) {
 			prove.ForAll(r, func(items []int8) bool {
@@ -221,6 +222,7 @@ func TestSortingSlicesOfTheDefaultLengthIsProved(t *testing.T) {
 	}
 	for name, run := range cases {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			r := newRecorder(t)
 			run(r)
 			assert.Equal(t, []string{"proved for all inputs up to length 8"}, r.logs)

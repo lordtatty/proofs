@@ -42,6 +42,7 @@ func isSame(a, b time.Time) bool { return a == b } //nolint:staticcheck // Equal
 var opening = time.Unix(1_000_000, 0)
 
 func TestRulesAboutTimesAreProved(t *testing.T) {
+	t.Parallel()
 	provesAll(t, map[string]func(testing.TB){
 		"code that reads the clock": func(t testing.TB) {
 			prove.ForAll(t, func(paid bool, before *time.Time) {
@@ -87,6 +88,7 @@ func TestRulesAboutTimesAreProved(t *testing.T) {
 }
 
 func TestRulesThatSomeTimeBreaks(t *testing.T) {
+	t.Parallel()
 	findsAll(t, map[string]func(testing.TB){
 		"fails when v = {Left:&0001-01-01 00:00:00 +0000 UTC}": func(t testing.TB) {
 			prove.ForAll(t, func(v visit) {
@@ -219,6 +221,7 @@ func TestLessThatReadsTheClockIsUnsupported(t *testing.T) {
 }
 
 func TestCodeThatLooksInsideATimeZoneIsUnsupported(t *testing.T) {
+	t.Parallel()
 	findsAll(t, map[string]func(testing.TB){
 		"looking up a time zone, as for the date or hour of a time": func(t testing.TB) {
 			prove.ForAll(t, func(a time.Time) bool { return a.Year() > 0 })
