@@ -3,6 +3,7 @@ package prove_test
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -28,6 +29,36 @@ func holdsForText(t *testing.T, rule func(string) bool, prove func(testing.TB)) 
 	assert.Empty(t, r.errors)
 	for _, text := range texts {
 		assert.True(t, rule(text), "%q", text)
+	}
+}
+
+func compares(a, b string) bool {
+	want := 0
+	if a < b {
+		want = -1
+	} else if a > b {
+		want = 1
+	}
+	return strings.Compare(a, b) == want && bytes.Compare([]byte(a), []byte(b)) == want
+}
+
+func TestComparingText(t *testing.T) {
+	r := newRecorder(t)
+	prove.ForAll(r, compares, prove.MaxLength(3))
+	prove.ForAll(r, func(a, b string) { prove.Check(strings.Compare(a, b) != 1) }, prove.MaxLength(2))
+	prove.ForAll(r, func(names []string) {
+		slices.SortFunc(names, strings.Compare)
+		prove.Check(slices.IsSorted(names))
+	}, prove.MaxLength(2))
+	prove.ForAll(r, func(b []byte) { prove.Check(bytes.Compare(b, nil) >= 0) }, prove.MaxLength(2))
+	assert.Equal(t, []string{"proved for all inputs up to length 3", "proved for all inputs up to length 2", "proved for all inputs up to length 2"}, r.logs)
+	if assert.Len(t, r.errors, 1) {
+		assert.Contains(t, r.errors[0], "strings.Compare(a, b) is 1")
+	}
+	for _, a := range texts {
+		for _, b := range texts {
+			assert.True(t, compares(a, b), "%q and %q", a, b)
+		}
 	}
 }
 

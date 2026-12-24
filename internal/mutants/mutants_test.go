@@ -408,6 +408,8 @@ var mutants = []mutant{
 		"case \"crypto/internal/constanttime.boolToUint8\":", "case \"boolToUint8\":", "-run=^TestFunctionsThatTheCompilerReplaces$ ./prove"},
 	{"a function is read before its package is in SSA form", "internal/symex/reach.go",
 		"if !hasSource(fn) { // asked first", "if false { // asked first", "-run=^TestCallsAreReadOnceTheirPackageIsInSSAForm$ ./internal/symex"},
+	{"strings.Compare takes text that is the same to be in order", "internal/symex/string.go",
+		"term.Int(64, 0), term.Int(64, 1))\n\treturn", "term.Int(64, 1), term.Int(64, 1))\n\treturn", "-run=^TestComparingText$ ./prove"},
 	{"panic(nil) always holds an error", "internal/symex/symex.go",
 		"!v.isNil.IsFalse() && !nilPanicHoldsError()", "false && !nilPanicHoldsError()", "-run=^TestPanicWithNil ./internal/symex"},
 }

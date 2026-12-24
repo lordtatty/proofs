@@ -126,6 +126,12 @@ func (ex *exec) sortsBefore(n *node, x, y *sliceVal, pos token.Pos) *term.Term {
 	return before
 }
 
+// order is -1 if x sorts before y, 0 if they are the same and 1 otherwise.
+func (ex *exec) order(n *node, x, y *sliceVal, pos token.Pos) *term.Term {
+	unlessBefore := term.Ite(ex.sameBytes(n, x, y, pos), term.Int(64, 0), term.Int(64, 1))
+	return term.Ite(ex.sortsBefore(n, x, y, pos), term.Int(64, -1), unlessBefore)
+}
+
 // joined is x + y.
 func (ex *exec) joined(n *node, x, y *sliceVal, pos token.Pos) *sliceVal {
 	xs, ys := ex.elements(n, x, byteType, pos), ex.elements(n, y, byteType, pos)

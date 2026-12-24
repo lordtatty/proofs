@@ -52,6 +52,8 @@ func (ex *exec) textCall(c modelledCall) (value, bool) {
 		return ex.indexOf(n, args[0].(*sliceVal), oneByte(args[1]), c.pos()), true
 	case "internal/stringslite.Index", "bytes.Index": // behind strings.Index and more
 		return ex.indexOf(n, args[0].(*sliceVal), args[1].(*sliceVal), c.pos()), true
+	case "internal/bytealg.CompareString", "internal/bytealg.Compare": // behind strings.Compare and bytes.Compare
+		return ex.order(n, args[0].(*sliceVal), args[1].(*sliceVal), c.pos()), true
 	case "internal/bytealg.CountString", "internal/bytealg.Count":
 		return ex.countOf(n, args[0].(*sliceVal), args[1].(*term.Term), c.pos()), true
 	case "internal/stringslite.Clone": // behind strings.Clone
