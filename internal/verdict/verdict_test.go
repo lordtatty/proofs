@@ -41,6 +41,7 @@ func of(prop any, tr *symex.Translation) verdict.Verdict {
 	if err != nil {
 		panic(err)
 	}
+	v.Reached = nil // any will do
 	return v
 }
 

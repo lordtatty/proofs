@@ -44,6 +44,8 @@ are the checks against each.
 | **Every "no input breaks it" answer is checked.** The SAT solver writes down each step of its reasoning, and a separate, much smaller checker (`internal/refute`) confirms each step follows from the clauses. | A bug in the SAT solver claiming there is no answer when there is one. |
 | **Every counterexample is checked twice.** The values the solver finds are put back into the formulas and worked out directly (`term.Eval`). Then the property is run with them in real Go, which must return false, or panic where the formulas say. If either disagrees, the test fails without reporting the counterexample. | A wrong circuit, or a wrong translation, reporting a bug that isn't there. |
 | **Proofs over small inputs are rechecked.** When every input is a bool or an 8- or 16-bit integer, with at most 16 bits in all, the proved property is also run in real Go on every input, within a time budget (see `prove.Recheck`). This project's CI rechecks every input, with no time budget. | A wrong translation, circuit or solver claiming a false property is proved, for small inputs. |
+| **Other proofs are rechecked on some inputs.** When there are too many inputs to try, the proved property is run in real Go on up to 1,000 small ones. If there are more small ones than that, half of the 1,000 start from inputs that `prove.Given` allows and that get to each `prove.Check`, and some use numbers from the formulas. | A wrong translation claiming a false property is proved, when a small input breaks it. |
+| **Random tests with false claims must fail.** Whole tests are written at random, with tables, subtests, variables outside the property, trees, times, errors, `reflect.DeepEqual`, and pointers into other inputs. Each property is first run in real Go to see which numbers it works out, and then `prove` is asked to prove that it never gives one of them. That shares no code with the prover. In the same runs, whether or not a property is proved, the formulas must allow whatever Go does on up to 1,000 small inputs. Every `go test` writes 60 tests, and GitHub writes 8,000 new ones each night. | A false property that is proved, wherever the mistake is, for the features that the random tests use. |
 | **Proofs are run while measuring coverage.** Under `go test -cover`, each proved property is also run in real Go on a few inputs, of any type, that between them reach all the code the proof does. If one fails a check, returns false or panics, the test fails. | A wrong translation, for those few inputs only. |
 | **The translation is tested against real Go.** Hand-written functions are compiled by Go and compared with their formulas, worked out by `term.Eval`, on pairs of 8-bit inputs. `term.Eval` itself is checked against Go's own operators on every pair of 8-bit values. Floats are checked against Go's rounding. | Mistakes in how Go's operators, conversions, slices, structs and other features are turned into formulas. |
 | **The translation is fuzzed against real Go.** Random functions over integers of every width, with arithmetic, shifts, conversions and branches, are translated and compared with Go. So are random formats for `fmt.Sprintf`, with random flags, widths, verbs and arguments, where the formulas must allow exactly the text Go prints. Properties that use `prove.Check` are compared with the same ones returning a bool. Their seeds run in every `go test`, and GitHub fuzzes each for five or ten minutes each night. | Mistakes in integer code and formatted text that nobody thought to write a test for. |
@@ -51,7 +53,7 @@ are the checks against each.
 | **The solver is tested against brute force.** Small random problems are solved and the answers compared with trying every value. Each logic gate is tried on every choice of inputs. | Mistakes in the SAT solver and the circuits. |
 | **The function proved is the one being run.** The source found for a proof must be where the running program says the property's code is. If not, the test fails with "cannot prove". | A proof of some other property, when the call isn't written plainly, as with `defer prove.ForAll(...)`. |
 | **The source read is what the test was built from.** The version of Go, the versions of modules and the build tags must be the same, and no file may have changed since. Flags that swap source or change what code means, such as `-overlay` and `-gcflags=-lang=go1.21`, fail with "cannot prove". | A proof about other code than the test runs. |
-| **Planted bugs must be caught.** `go test -tags mutants ./internal/mutants` puts 115 known bugs into the translation, pointers inside other inputs, text, formatted text, sorting, times, types that contain themselves, variables from outside the property, `reflect.DeepEqual`, `prove.Check`, circuits, SAT solver, checker, recheck, giving up, the limit on memory, coverage and the check of how the test was built, one at a time, and fails if the tests miss any. CI runs it on every push. | Tests that have quietly stopped checking what they should. |
+| **Planted bugs must be caught.** `go test -tags mutants ./internal/mutants` puts 122 known bugs into the translation, pointers inside other inputs, text, formatted text, sorting, times, types that contain themselves, variables from outside the property, `reflect.DeepEqual`, `prove.Check`, circuits, SAT solver, checker, recheck, giving up, the limit on memory, coverage and the check of how the test was built, one at a time, and fails if the tests miss any. CI runs it on every push. | Tests that have quietly stopped checking what they should. |
 | **The prover proves parts of itself.** Some of its own functions (literals, signed values, bit masks and division in the formulas, adding, subtracting, shifting and resizing constants of every width, what `term.Eval` gives for 64-bit sums, shifts and comparisons, simplifying conditions, the span of numbers that sums, conversions and comparisons can be in, the restart sequence of the SAT solver, its queue of variables and the clauses it is given, and the checker, for small sets of unit clauses) are proved with `prove.ForAll`, each beside a broken twin that must fail. | Bugs in that code, checked a second way. |
 
 ## What is still trusted
@@ -62,9 +64,9 @@ These have tests but no independent check on every answer:
   `golang.org/x/tools/go/ssa` see it. If they are wrong, the proof is about
   the wrong code.
 - **The translation to formulas** (`internal/symex`), for anything a
-  recheck doesn't cover: wide inputs such as `int`, strings, slices and maps.
-  Random programs are compared with Go, but they don't call the standard
-  library, which only hand-written tests check.
+  recheck doesn't try: most values of wide inputs such as `int`, strings,
+  slices and maps. Random programs are compared with Go, but they call only a
+  few functions of the standard library. Hand-written tests check the others.
 - **The circuits** (`internal/solve`). The checker confirms the solver's
   reasoning from the clauses it was given. It can't tell whether those
   clauses mean what the formulas mean. Tests compare the circuits with
@@ -100,10 +102,12 @@ These have tests but no independent check on every answer:
   package-level variable that the property uses.
 - A file saved while `go test` is compiling may be proved as it is after the
   save, though the test was built from what it was before.
-- Only inputs with at most 16 bits in all are rechecked. A property over an
-  `int` gets no recheck, only the few runs of `go test -cover`.
-- A recheck that runs out of time stops part way. The test still passes, and
-  `go test -v` says how many inputs it covered.
+- Only inputs with at most 16 bits in all are rechecked in full. A property over
+  an `int` is run on at most 1,000 small inputs. A recheck may miss a mistake
+  that shows only for others. It never makes a pointer point at a package-level
+  variable, or a slice share memory.
+- A recheck that runs out of time stops part way. The test still passes. If it
+  was to run every input, `go test -v` says how many it covered.
 - The digits of a number printed with `%d` are unknowns that the formulas
   tie to the number, rather than worked out from it. A mistake there could
   rule some numbers out, and a proof would then say nothing about them. A

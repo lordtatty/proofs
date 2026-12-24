@@ -89,6 +89,7 @@ func TestEvalMatchesGo(t *testing.T) {
 	}
 	for _, op := range ops {
 		t.Run(op.name, func(t *testing.T) {
+			steps := term.StepsOf(op.t, y)
 			for a := math.MinInt8; a <= math.MaxInt8; a++ {
 				for b := math.MinInt8; b <= math.MaxInt8; b++ {
 					env := term.Env{"x": uint64(uint8(a)), "y": uint64(uint8(b))}
@@ -96,6 +97,9 @@ func TestEvalMatchesGo(t *testing.T) {
 						continue // Go panics; see TestDivisionByZero
 					}
 					got := term.Eval(op.t, env)
+					if inSteps := steps.EvalAll(env); inSteps[0] != got || inSteps[1] != env["y"] {
+						t.Fatalf("%s(%d, %d) = %d, and %d in steps", op.name, a, b, got, inSteps[0])
+					}
 					if got != op.want(int8(a), int8(b)) {
 						t.Fatalf("%s(%d, %d) = %d, want %d", op.name, a, b, got, op.want(int8(a), int8(b)))
 					}

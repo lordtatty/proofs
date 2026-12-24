@@ -49,6 +49,8 @@ type Verdict struct {
 	Pos      token.Position // where in the code, if it is about one place
 	Reason   string
 	Remedy   string // what the user can do about it, if anything
+
+	Reached []term.Env // for Proved, inputs that Given allows, one of them for each check
 }
 
 func (v Verdict) String() string {
@@ -115,6 +117,11 @@ func (v Verdict) lengths() string {
 func Of(prop reflect.Value, tr *symex.Translation, deadline time.Time) (Verdict, error) {
 	prefer := preferences(prop, tr)
 	q := question{tr: tr, deadline: deadline}
+	if CompareWithGo {
+		if v, wrong := q.comparedWithGo(prop); wrong {
+			return v, nil
+		}
+	}
 
 	// First: within the limits, is there an input that panics or makes the
 	// property false?
@@ -215,16 +222,19 @@ func (q question) provedWithText() (Verdict, error) {
 // covering returns proved, unless Given rules out every input, or every
 // input with some row of a table. A proof that covers none proves nothing.
 func (q question) covering(proved Verdict, tooLong *term.Term) (Verdict, error) {
-	_, covered, err := q.solution(nil)
+	model, covered, err := q.solution(nil, term.Not(tooLong))
 	if err != nil {
 		return Verdict{}, err
 	}
 	if !covered {
 		return Verdict{Outcome: CannotProve, Reason: "the Given conditions can never all be true, so no input is covered"}, nil
 	}
-	if v, ok, err := q.reachingChecks(tooLong); err != nil || !ok {
+	v, known, err := q.reachingChecks(tooLong)
+	if err != nil || v.Outcome == CannotProve {
 		return v, err
 	}
+	known = append(known, model)
+	proved.Reached = known
 	for _, r := range q.tr.Rows {
 		for _, i := range r.Of {
 			row := term.Eq(r.Index, term.Int(64, int64(i)))

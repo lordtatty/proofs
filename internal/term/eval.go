@@ -168,3 +168,56 @@ func boolBit(b bool) uint64 {
 	}
 	return 0
 }
+
+// Steps works out a few terms for many Envs, much faster than Eval does. It must
+// not be used by two goroutines at once.
+type Steps struct {
+	order   []*Term // each after its operands
+	args    [][]int // where in order the operands of each are
+	results []int   // where in order the terms to work out are
+	values  []uint64
+	buffer  []uint64
+}
+
+// StepsOf returns the steps that work out each of ts.
+func StepsOf(ts ...*Term) *Steps {
+	s, places := &Steps{}, map[*Term]int{}
+	for _, t := range ts {
+		s.results = append(s.results, s.add(t, places))
+	}
+	s.values = make([]uint64, len(s.order))
+	return s
+}
+
+func (s *Steps) add(t *Term, places map[*Term]int) int {
+	if at, ok := places[t]; ok {
+		return at
+	}
+	var args []int
+	for _, a := range t.args {
+		args = append(args, s.add(a, places))
+	}
+	places[t] = len(s.order)
+	s.order, s.args = append(s.order, t), append(s.args, args)
+	return places[t]
+}
+
+// EvalAll is Eval of each of the terms that s is for.
+func (s *Steps) EvalAll(env Env) []uint64 {
+	for i, t := range s.order {
+		if len(s.args[i]) == 0 {
+			s.values[i] = evalUncached(t, env, nil)
+			continue
+		}
+		s.buffer = s.buffer[:0]
+		for _, at := range s.args[i] {
+			s.buffer = append(s.buffer, s.values[at])
+		}
+		s.values[i] = operations[t.kind](t, s.buffer)
+	}
+	results := make([]uint64, len(s.results))
+	for i, at := range s.results {
+		results[i] = s.values[at]
+	}
+	return results
+}

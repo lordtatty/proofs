@@ -70,6 +70,16 @@ func TestNeitherFunctionSeesWhatTheOtherChanges(t *testing.T) {
 	assert.Equal(t, []string{"counterexample: xs = [-1]"}, r.errors)
 }
 
+func TestSameRunsBothFunctionsOnAListThatLeadsBackToItself(t *testing.T) {
+	r := newRecorder(t)
+	isCircle := func(s *step) bool { return s != nil && s.Next == s }
+	prove.Same(r, isCircle, func(*step) bool { return false }, prove.MaxLength(2))
+	assert.Empty(t, r.logs)
+	if assert.Len(t, r.errors, 1) {
+		assert.Contains(t, r.errors[0], "counterexample: s = &{Next:s}")
+	}
+}
+
 func TestSameNeedsTwoFunctionsItCanCompare(t *testing.T) {
 	cases := map[string]struct {
 		f, g any

@@ -29,8 +29,15 @@ type recorder struct {
 	fatal  bool
 }
 
+// Errorf fails the real test if the prover was wrong. A recheck may have caught
+// that, which must not pass for a failure that the test expects.
 func (r *recorder) Errorf(format string, args ...any) {
-	r.errors = append(r.errors, fmt.Sprintf(format, args...))
+	r.Helper()
+	text := fmt.Sprintf(format, args...)
+	if strings.Contains(text, "internal error") {
+		r.TB.Errorf("%s", text)
+	}
+	r.errors = append(r.errors, text)
 }
 
 func (r *recorder) Fatalf(format string, args ...any) {

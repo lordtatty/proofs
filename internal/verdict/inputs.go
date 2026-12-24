@@ -18,6 +18,14 @@ import (
 // goArgs builds the arguments for prop that the solver chose. inside is for
 // described.
 func goArgs(tr *symex.Translation, prop reflect.Value, model term.Env) (args []reflect.Value, inside map[variable]string) {
+	args, inside, _ = builtArgs(tr, prop, model)
+	return args, inside
+}
+
+// builtArgs is goArgs, and also says whether every map has as many entries as
+// model says. One may not if model gives it the same key twice, which only a model
+// from the solver never does.
+func builtArgs(tr *symex.Translation, prop reflect.Value, model term.Env) (args []reflect.Value, inside map[variable]string, isWhole bool) {
 	args = make([]reflect.Value, len(tr.Params))
 	b := newBuilder(model)
 	for i, p := range tr.Params {
@@ -26,7 +34,7 @@ func goArgs(tr *symex.Translation, prop reflect.Value, model term.Env) (args []r
 	for i, p := range tr.Params {
 		args[i] = b.value(prop.Type().In(i), p)
 	}
-	return args, b.inside
+	return args, b.inside, !*b.isMissing
 }
 
 // described lists each parameter's name and value. inside says how to
@@ -168,6 +176,8 @@ type builder struct {
 	// others may point inside them.
 	room   map[string]reflect.Value
 	inside map[variable]string // see described
+
+	isMissing *bool // whether some map has fewer entries than model says
 }
 
 // variable is a variable in memory. A struct and its first field have the same
@@ -187,6 +197,8 @@ func newBuilder(model term.Env) builder {
 		zones:    map[string]*time.Location{symex.UTCZone: time.UTC, symex.LocalZone: time.Local},
 		room:     map[string]reflect.Value{},
 		inside:   map[variable]string{},
+
+		isMissing: new(bool),
 	}
 }
 
@@ -311,6 +323,9 @@ func (b builder) setComposite(v reflect.Value, in symex.Input) bool {
 			v.Set(reflect.MakeMap(typ))
 			for i := range int(term.Eval(in.Len, model)) {
 				v.SetMapIndex(b.value(typ.Key(), in.Keys[i]), b.value(typ.Elem(), in.Parts[i]))
+			}
+			if uint64(v.Len()) != term.Eval(in.Len, model) {
+				*b.isMissing = true
 			}
 		}
 	default:

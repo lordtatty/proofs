@@ -14,10 +14,15 @@ import (
 // value of.
 const maxRecheckBits = 16
 
+// maxSmall is the most small inputs that a proof about more bits is rechecked on.
+const maxSmall = 1000
+
 // Rechecked returns proved, the verdict on prop translated as tr, unless running
 // prop shows it false for some input. It tries every input until the deadline,
 // and says how many it tried of how many there are: none of none if too many.
 func Rechecked(prop reflect.Value, tr *symex.Translation, deadline time.Time, proved Verdict) (v Verdict, tried, of uint64) {
+	known := proved.Reached
+	proved.Reached = nil
 	q := question{tr: tr, deadline: deadline}
 	typ := prop.Type()
 	widths := make([]int, typ.NumIn())
@@ -25,13 +30,13 @@ func Rechecked(prop reflect.Value, tr *symex.Translation, deadline time.Time, pr
 	for i := range widths {
 		w, ok := narrowWidth(typ.In(i))
 		if !ok {
-			return proved, 0, 0
+			return recheckedOnSmall(prop, tr, deadline, proved, known), 0, 0
 		}
 		widths[i] = w
 		bits += w
 	}
 	if bits > maxRecheckBits {
-		return proved, 0, 0
+		return recheckedOnSmall(prop, tr, deadline, proved, known), 0, 0
 	}
 	of = 1 << bits
 	args := make([]reflect.Value, len(widths))

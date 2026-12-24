@@ -1,0 +1,193 @@
+package claims
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"math/rand/v2"
+	"os"
+	"reflect"
+	"testing"
+	"time"
+)
+
+// What runs the properties to see what they really give.
+
+// run is what a property gives when the test gets to it once.
+type run struct {
+	Test     string      // the name of the test
+	Gave     map[int]int // each number that reached the check, and the first try that gave it
+	Panicked int         // the first try that panics, or -1
+	Shown    []string    // the inputs of each try
+}
+
+var (
+	runs    []*run
+	current *run
+	try     int
+	out     = os.Getenv("CLAIMS_OUT")  // where to write runs
+	only    = os.Getenv("CLAIMS_ONLY") // the one try to run, as "test/count of the test's runs before/try", or empty for all
+)
+
+const tries = 300
+
+type leftOut struct{}
+
+// given stands in for prove.Given.
+func given(cond bool) {
+	if !cond {
+		panic(leftOut{})
+	}
+}
+
+// check stands in for the prove.Check of a claim about n.
+func check(n int) {
+	if _, ok := current.Gave[n]; !ok {
+		current.Gave[n] = try
+	}
+}
+
+// probe stands in for prove.ForAll. It runs prop on random small inputs.
+func probe(t *testing.T, seed uint64, prop any) {
+	before := 0
+	for _, r := range runs {
+		if r.Test == t.Name() {
+			before++
+		}
+	}
+	current = &run{Test: t.Name(), Gave: map[int]int{}, Panicked: -1}
+	runs = append(runs, current)
+	fv := reflect.ValueOf(prop)
+	for try = range tries {
+		args := newMaker(seed, try).args(fv.Type())
+		current.Shown = append(current.Shown, fmt.Sprintf("%+v", args))
+		if only != "" && only != fmt.Sprintf("%s/%d/%d", t.Name(), before, try) {
+			continue
+		}
+		func() {
+			defer func() {
+				if p := recover(); p != nil && p != (leftOut{}) && current.Panicked < 0 {
+					current.Panicked = try
+				}
+			}()
+			fv.Call(args)
+		}()
+	}
+}
+
+// maker makes the inputs of one try.
+type maker struct {
+	*rand.Rand
+	made map[reflect.Type][]reflect.Value // pointers that another input may be equal to, by type
+}
+
+func newMaker(seed uint64, try int) maker {
+	return maker{rand.New(rand.NewPCG(seed, uint64(try))), map[reflect.Type][]reflect.Value{
+		reflect.TypeFor[*int](): {reflect.ValueOf(&base), reflect.ValueOf(&fixed), reflect.ValueOf(&packaged[1])},
+	}}
+}
+
+func (m maker) args(prop reflect.Type) []reflect.Value {
+	var args []reflect.Value
+	for in := range prop.Ins() {
+		v := reflect.New(in).Elem()
+		m.fill(v, 2, false)
+		args = append(args, v)
+	}
+	return args
+}
+
+// fill sets v to a random small value. No text, list or map is longer than 2, the
+// least that a program's proof covers. It leads to at most deep more of its own type
+// in a row. isShared says that a pointer or slice leads to v itself, not a copy.
+func (m maker) fill(v reflect.Value, deep int, isShared bool) {
+	typ := v.Type()
+	if typ == reflect.TypeFor[time.Time]() {
+		times := []time.Time{{}, noon, noon.Add(time.Second), noon.Local(), time.Now(), noon.In(time.FixedZone("x", 60))}
+		v.Set(reflect.ValueOf(times[m.IntN(len(times))]))
+		return
+	}
+	if isShared {
+		m.made[reflect.PointerTo(typ)] = append(m.made[reflect.PointerTo(typ)], v.Addr())
+	}
+	switch typ.Kind() {
+	case reflect.Bool:
+		v.SetBool(m.IntN(2) == 0)
+	case reflect.Int:
+		v.SetInt([]int64{0, 1, 2, 3, -1, 5, 7, 10, 99, math.MaxInt64, math.MinInt64}[m.IntN(11)])
+	case reflect.Int8:
+		v.SetInt([]int64{0, 1, 2, 3, -1, 10, 100, 127, -128}[m.IntN(9)])
+	case reflect.Uint8:
+		v.SetUint([]uint64{0, 1, 2, 3, 200, 255}[m.IntN(6)])
+	case reflect.Float64:
+		v.SetFloat([]float64{0, 1, -1, 2.5, 100, math.NaN(), math.Inf(1), math.Copysign(0, -1)}[m.IntN(8)])
+	case reflect.String:
+		v.SetString([]string{"", "a", "b", "ab", "A", " a", "7", "-3", "k", "K", "\xff", "é"}[m.IntN(12)])
+	case reflect.Struct:
+		for i := range v.NumField() {
+			m.fill(v.Field(i), deep, isShared)
+		}
+	case reflect.Array:
+		for i := range v.Len() {
+			m.fill(v.Index(i), deep, isShared)
+		}
+	case reflect.Slice:
+		if n := m.IntN(4) - 1; n >= 0 {
+			if typ.Elem() == reflect.TypeFor[tree]() {
+				if deep == 0 {
+					n = 0
+				}
+				deep--
+			}
+			v.Set(reflect.MakeSlice(typ, n, n))
+			for i := range n {
+				m.fill(v.Index(i), deep, true)
+			}
+		}
+	case reflect.Map:
+		if n := m.IntN(4) - 1; n >= 0 {
+			v.Set(reflect.MakeMap(typ))
+			for range n {
+				key, elem := reflect.New(typ.Key()).Elem(), reflect.New(typ.Elem()).Elem()
+				m.fill(key, deep, false)
+				m.fill(elem, deep, false)
+				v.SetMapIndex(key, elem)
+			}
+		}
+	case reflect.Pointer:
+		m.fillPointer(v, deep)
+	case reflect.Interface:
+		if m.IntN(3) > 0 {
+			v.Set(reflect.ValueOf(errors.New([]string{"", "a", "no"}[m.IntN(3)])))
+		}
+	default:
+		panic("no values of type " + typ.String())
+	}
+}
+
+func (m maker) fillPointer(v reflect.Value, deep int) {
+	made := m.made[v.Type()]
+	switch choice := m.IntN(4); {
+	case choice == 0:
+	case choice == 1 && len(made) > 0:
+		v.Set(made[m.IntN(len(made))])
+	case deep > 0:
+		v.Set(reflect.New(v.Type().Elem()))
+		m.fill(v.Elem(), deep-1, true)
+	}
+}
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if out != "" {
+		text, err := json.Marshal(runs)
+		if err == nil {
+			err = os.WriteFile(out, text, 0o600)
+		}
+		if err != nil {
+			panic(err)
+		}
+	}
+	os.Exit(code)
+}

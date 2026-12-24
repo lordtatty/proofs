@@ -1,0 +1,13 @@
+package claims
+
+import (
+	"os"
+	"testing"
+
+	"github.com/lordtatty/proofs/internal/verdict"
+)
+
+func TestMain(m *testing.M) {
+	verdict.CompareWithGo = true
+	os.Exit(m.Run())
+}

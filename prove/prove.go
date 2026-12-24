@@ -294,7 +294,7 @@ func (c config) recheckDeadline(took time.Duration, limit time.Time) time.Time {
 }
 
 // rechecked is proved, the verdict on prop translated as tr, after running
-// prop on every input it has time for before deadline.
+// prop on every input, or some small ones, as it has time for before deadline.
 func rechecked(prop reflect.Value, tr *symex.Translation, deadline time.Time, proved verdict.Verdict) verdict.Verdict {
 	v, tried, of := verdict.Rechecked(prop, tr, deadline, proved)
 	if v.Outcome == verdict.Proved && tried < of {
@@ -439,14 +439,15 @@ func Timeout(d time.Duration) Option {
 }
 
 // Recheck sets whether ForAll and Same, once they have proved a property,
-// also run it on every input, when its inputs are bools and 8- or 16-bit
-// integers with at most 16 bits in all. It is on by default. If running the
+// also run it. When its inputs are bools and 8- or 16-bit integers with at
+// most 16 bits in all, they run it on every input. Otherwise they run it on up
+// to 1,000 small ones, the same each time. It is on by default. If running the
 // property disagrees with the proof, the test fails with an internal error.
 //
 // A recheck may take as long as the proof did, but at least a second and at
 // most two, or however long it needs if the environment variable
-// PROOFS_RECHECK is "all". If it runs out of time, the proof stands, and
-// go test -v says how many inputs it tried.
+// PROOFS_RECHECK is "all". If it runs out of time, the proof stands. If it was
+// to run every input, go test -v says how many it tried.
 func Recheck(on bool) Option {
 	return func(c *config) { c.skipRecheck = !on }
 }

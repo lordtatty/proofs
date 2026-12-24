@@ -18,28 +18,29 @@ type CheckError struct{}
 
 func (CheckError) Error() string { return "prove.Check failed" }
 
-// reachingChecks returns ok unless some prove.Check is one that no input gets
-// to. Such a check says nothing.
-func (q question) reachingChecks(tooLong *term.Term) (v Verdict, ok bool, err error) {
-	reached := map[token.Position]*term.Term{} // a loop or helper can get to one in several ways
+// reachingChecks returns an input that gets to each prove.Check. If none gets to
+// one of them, v is CannotProve, as such a check says nothing.
+func (q question) reachingChecks(tooLong *term.Term) (v Verdict, reached []term.Env, err error) {
+	whens := map[token.Position]*term.Term{} // a loop or helper can get to one in several ways
 	var order []token.Position
 	for _, c := range q.tr.Checks {
-		if reached[c.Pos] == nil {
-			reached[c.Pos] = term.False()
+		if whens[c.Pos] == nil {
+			whens[c.Pos] = term.False()
 			order = append(order, c.Pos)
 		}
-		reached[c.Pos] = term.Or(reached[c.Pos], c.When)
+		whens[c.Pos] = term.Or(whens[c.Pos], c.When)
 	}
 	for _, pos := range order {
-		_, found, err := q.solution(nil, term.Not(tooLong), reached[pos])
+		model, found, err := q.solution(nil, term.Not(tooLong), whens[pos])
 		if err != nil {
-			return Verdict{}, false, err
+			return Verdict{}, nil, err
 		}
 		if !found {
-			return Verdict{Outcome: CannotProve, Pos: pos, Reason: "no input gets to this check, so it says nothing", Remedy: longerText(q.tr.PastText)}, false, nil
+			return Verdict{Outcome: CannotProve, Pos: pos, Reason: "no input gets to this check, so it says nothing", Remedy: longerText(q.tr.PastText)}, nil, nil
 		}
+		reached = append(reached, model)
 	}
-	return Verdict{}, true, nil
+	return Verdict{Outcome: Proved}, reached, nil
 }
 
 // longestQuoted is how much text is worth quoting in a message.

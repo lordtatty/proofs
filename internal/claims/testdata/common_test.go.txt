@@ -1,0 +1,239 @@
+package claims
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"sort"
+	"time"
+)
+
+// What the random tests may use.
+
+type item struct {
+	ID    int
+	Name  string
+	Sizes []int
+}
+
+type tree struct {
+	Size  int
+	Below []tree
+}
+
+type holder struct {
+	N int
+	P *int
+}
+
+type box struct {
+	Held  holder
+	Pair  [2]int
+	Count int
+}
+
+type chain struct {
+	Cost int
+	Next *chain
+}
+
+type row struct {
+	name   string
+	limit  int
+	text   string
+	sizes  []int
+	at     *int
+	pick   func(int) int
+	labels map[string]int
+}
+
+func (r row) over(n int) bool { return n > r.limit }
+
+func counter(from int) func() int { return func() int { from++; return from } }
+
+func double(n int) int { return n * 2 }
+func minus(n int) int  { return -n }
+
+func flag(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func sum(xs []int) int {
+	total := 0
+	for i, x := range xs {
+		total += x * (i + 1)
+	}
+	return total
+}
+
+func total(m map[string]int) int {
+	n := len(m)
+	for _, v := range m {
+		n += v
+	}
+	return n
+}
+
+func ofText(s string) int {
+	n := len(s)
+	if n > 0 {
+		n = n*1000 + int(s[0]) + int(s[n-1])*3
+	}
+	return n
+}
+
+func sizeOf(t tree) int {
+	n := t.Size + 1
+	for _, b := range t.Below {
+		n += sizeOf(b)
+	}
+	return n
+}
+
+func grown(t tree, by int) tree {
+	below := make([]tree, 0, len(t.Below))
+	for _, b := range t.Below {
+		below = append(below, grown(b, by))
+	}
+	return tree{Size: t.Size + by, Below: below}
+}
+
+func costs(c *chain) int {
+	n := 0
+	for range 3 {
+		if c == nil {
+			return n
+		}
+		n += c.Cost + 1
+		c = c.Next
+	}
+	return n
+}
+
+func held(h *holder) int {
+	if h == nil {
+		return 0
+	}
+	return h.N*3 + follow(h.P)
+}
+
+func heldFirst(hs []holder) int {
+	if len(hs) == 0 {
+		return -1
+	}
+	return held(&hs[0])
+}
+
+func ofPair(p *[2]int) int {
+	if p == nil {
+		return -1
+	}
+	return p[0]*3 + p[1]
+}
+
+func boxed(b *box) int {
+	if b == nil {
+		return -1
+	}
+	return held(&b.Held)*5 + ofPair(&b.Pair)*7 + b.Count
+}
+
+// put changes what h leads to, one part after the other.
+func put(h *holder, first, second int) {
+	if h != nil {
+		h.N = first
+		if h.P != nil {
+			*h.P = second
+		}
+	}
+}
+
+func follow(p *int) int {
+	if p == nil {
+		return -5
+	}
+	return *p
+}
+
+func textOf(err error) string {
+	if err == nil {
+		return "nil"
+	}
+	return err.Error()
+}
+
+func withLimit(limit, n int) (int, error) {
+	if n > limit {
+		return 0, fmt.Errorf("over %d", limit)
+	}
+	return n, nil
+}
+
+func sorted(xs []int) []int {
+	xs = slices.Clone(xs)
+	sort.Slice(xs, func(i, j int) bool { return xs[i] < xs[j] })
+	return xs
+}
+
+func stable(xs []int) []int {
+	xs = slices.Clone(xs)
+	sort.SliceStable(xs, func(i, j int) bool { return xs[i]&3 < xs[j]&3 })
+	return xs
+}
+
+// order returns a number that depends on where each ID ends up.
+func order(items []item) int {
+	items = slices.Clone(items)
+	sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })
+	n := 0
+	for i, x := range items {
+		n += (i + 1) * x.ID
+	}
+	return n
+}
+
+func recovered(f func()) (n int) {
+	defer func() {
+		if recover() != nil {
+			n = 7
+		}
+	}()
+	f()
+	return 1
+}
+
+func called(f func()) int {
+	f()
+	return 2
+}
+
+func half(f float64) int {
+	switch {
+	case f != f:
+		return 1
+	case f/2 > 1:
+		return 2
+	case f == 0 && 1/f < 0:
+		return 3
+	}
+	return 4
+}
+
+func or[T any](cond bool, a, b T) T {
+	if cond {
+		return a
+	}
+	return b
+}
+
+var (
+	base      = 5 // some tests take its address, so none may read it
+	fixed     = 6
+	errKnown  = errors.New("no")
+	noon      = time.Unix(1577880000, 0).UTC()
+	packaged  = []int{4, 5}
+	packagedM = map[string]int{"a": 3}
+)

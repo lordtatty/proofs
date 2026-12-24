@@ -172,18 +172,26 @@ It covers every input, including ones the old function got wrong.
 
 ## Rechecking a proof
 
-When every input of a proved property is a bool or an 8- or 16-bit integer,
-with at most 16 bits in all, `ForAll` and `Same` also run it on every input,
-leaving out those that a `prove.Given` leaves out. If running it disagrees with
-the proof, the test fails with `prove: internal error`. That's a bug in
-`prove`, not in your code, so please report it.
+Once a property is proved, `ForAll` and `Same` also run it in real Go. If running
+it disagrees with the proof, the test fails with `prove: internal error`. That's
+a bug in `prove`, not in your code, so please report it.
+
+- When every input is a bool or an 8- or 16-bit integer, with at most 16 bits in
+  all, they run it on every input.
+- Otherwise they run it on up to 1,000 small inputs, such as numbers close to
+  zero, the largest and smallest ones, short text and lists, nil pointers and
+  equal ones. They also use numbers that your code compares with. The inputs are
+  the same each time.
+
+Inputs that a `prove.Given` leaves out don't count.
 
 A recheck usually takes milliseconds. It may take as long as the proof did,
 but at least one second and at most two. If it runs out of time, the proof
-still stands, and `go test -v` says how many inputs it got through. A property
-that is slow to run, or whose `Given` leaves out most inputs, can do that.
+still stands. If it was to run every input, `go test -v` says how many it got
+through. A property that is slow to run, or whose `Given` leaves out most inputs,
+can do that.
 
-To recheck every input however long it takes, as in CI, run
+To give a recheck as long as it needs, as in CI, run
 `PROOFS_RECHECK=all go test ./...`. To turn it off for one proof, use
 `prove.Recheck(false)`.
 
