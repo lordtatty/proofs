@@ -36,29 +36,29 @@ func TestGivingUpSaysHowLongAnInputIsProved(t *testing.T) {
 	}{
 		"slice": {func(t testing.TB) {
 			prove.ForAll(t, func(xs []int) bool { return sumOf(xs) == sumOf(xs[:len(xs)/2])+sumOf(xs[len(xs)/2:]) }, outOfTime(3))
-		}, gaveUp + ", but it is proved up to length 2 of 3; prove only that with prove.MaxLength(2), " + remedy},
+		}, gaveUp + ", but it is proved up to length 2 of 3; longer inputs may still break it: " + remedy + ", or leave them unproved with prove.MaxLength(2)"},
 		"eight is the longest by default": {func(t testing.TB) {
 			prove.ForAll(t, func(s string) bool { return len(s) >= 0 }, outOfTime(0))
-		}, gaveUp + ", but it is proved up to length 7 of 8; prove only that with prove.MaxLength(7), " + remedy},
+		}, gaveUp + ", but it is proved up to length 7 of 8; longer inputs may still break it: " + remedy + ", or leave them unproved with prove.MaxLength(7)"},
 		"two functions": {func(t testing.TB) {
 			prove.Same(t, func(m map[int8]bool) int { return len(m) }, func(m map[int8]bool) int { return len(m) + 0 }, outOfTime(3))
-		}, gaveUp + ", but it is proved up to length 2 of 3; prove only that with prove.MaxLength(2), " + remedy},
+		}, gaveUp + ", but it is proved up to length 2 of 3; longer inputs may still break it: " + remedy + ", or leave them unproved with prove.MaxLength(2)"},
 		"list": {func(t testing.TB) {
 			prove.ForAll(t, func(b *branch) bool { return b == nil || b != nil }, outOfTime(2))
-		}, gaveUp + ", but it is proved up to length 1 of 2; prove only that with prove.MaxLength(1), " + remedy},
+		}, gaveUp + ", but it is proved up to length 1 of 2; longer inputs may still break it: " + remedy + ", or leave them unproved with prove.MaxLength(1)"},
 		"tree": {func(t testing.TB) {
 			prove.ForAll(t, func(root tree) bool { return countTrees(root) > 0 }, outOfTime(3))
-		}, gaveUp + ", but it is proved up to length 2 of 3; prove only that with prove.MaxLength(2), " + remedy},
+		}, gaveUp + ", but it is proved up to length 2 of 3; longer inputs may still break it: " + remedy + ", or leave them unproved with prove.MaxLength(2)"},
 		"three is the longest for a tree by default": {func(t testing.TB) {
 			prove.ForAll(t, func(root tree) bool { return countTrees(root) > 0 }, outOfTime(0))
-		}, gaveUp + ", but it is proved up to length 3; prove only that with prove.MaxLength(3), " + remedy},
+		}, gaveUp + ", but it is proved up to length 3; longer inputs may still break it: " + remedy + ", or leave them unproved with prove.MaxLength(3)"},
 		"no check is reached until length 2": {func(t testing.TB) {
 			prove.ForAll(t, func(xs []int) {
 				if len(xs) > 1 {
 					prove.Check(xs[1]*2 == xs[1]+xs[1])
 				}
 			}, outOfTime(4))
-		}, gaveUp + ", but it is proved up to length 3 of 4; prove only that with prove.MaxLength(3), " + remedy},
+		}, gaveUp + ", but it is proved up to length 3 of 4; longer inputs may still break it: " + remedy + ", or leave them unproved with prove.MaxLength(3)"},
 		"no length is proved": {func(t testing.TB) {
 			prove.ForAll(t, func(xs []int, n int) bool {
 				for i := 0; i < n; i++ {

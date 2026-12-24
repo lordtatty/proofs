@@ -249,7 +249,7 @@ func (c config) shorter(prop reflect.Value, translate translator, gaveUp verdict
 	}
 	if proved > 0 {
 		gaveUp.Reason += fmt.Sprintf(", but it is proved up to length %d%s", proved, of)
-		gaveUp.Remedy = fmt.Sprintf("prove only that with prove.%s(%d), %s", option, proved, gaveUp.Remedy)
+		gaveUp.Remedy = fmt.Sprintf("longer inputs may still break it: %s, or leave them unproved with prove.%s(%d)", gaveUp.Remedy, option, proved)
 	}
 	return gaveUp, nil
 }

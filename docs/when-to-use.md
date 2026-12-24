@@ -320,7 +320,9 @@ It never passes without a proof.
   was on one function, the message names it and a call to it. If the inputs have a
   length, it then tries shorter ones for up to 15 seconds more. The message may
   then say "but it is proved up to length 5 of 8", or the test may fail with a
-  short input that breaks the rule. Limit the inputs
+  short input that breaks the rule. A rule proved only up to a length may still be
+  broken by a longer input: code that looks for two different IDs needs two of them
+  to go wrong. Limit the inputs
   tightly with `prove.Given` (numbers below 32, say) or `prove.MaxLength`.
 - **Can need a lot of memory:** the same rules. A proof gives up when the tests
   of its package use about 4 GB between them, rather than slow down your computer. If

@@ -191,14 +191,14 @@ func TestGivingUpOnTextSaysHowLongATextIsProved(t *testing.T) {
 	}{
 		"only text": {func(t testing.TB) {
 			prove.ForAll(t, func(s string) bool { return len(s) >= 0 }, outOfTime(9), prove.MaxTextLength(3))
-		}, "proved up to length 2 of 3; prove only that with prove.MaxTextLength(2), " + remedy},
+		}, "proved up to length 2 of 3; longer inputs may still break it: " + remedy + ", or leave them unproved with prove.MaxTextLength(2)"},
 		"lists are made shorter, and text isn't": {func(t testing.TB) {
 			prove.ForAll(t, func(statuses []string) {
 				if countOf(statuses, "approved") > 0 {
 					prove.Check(len(statuses) > 0)
 				}
 			}, outOfTime(3), prove.MaxTextLength(8))
-		}, "proved up to length 2 of 3; prove only that with prove.MaxLength(2), " + remedy},
+		}, "proved up to length 2 of 3; longer inputs may still break it: " + remedy + ", or leave them unproved with prove.MaxLength(2)"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRecorder(t)
