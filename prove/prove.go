@@ -58,15 +58,12 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/lordtatty/proofs/internal/heap"
 	"github.com/lordtatty/proofs/internal/locate"
-	"github.com/lordtatty/proofs/internal/solve"
 	"github.com/lordtatty/proofs/internal/symex"
 	"github.com/lordtatty/proofs/internal/verdict"
 )
@@ -126,7 +123,7 @@ func ForAll(t testing.TB, prop any, opts ...Option) {
 		t.Fatalf("prove.ForAll: %v", err)
 		return
 	}
-	report(t, file, verdictOn(fv, configured(t, opts), func(f *locate.Finder) (translator, error) {
+	report(t, file, verdictOn(fv, configured(t, opts), func(f *locate.Finder) (verdict.Translator, error) {
 		fn, err := f.Property(file, line)
 		if err == nil {
 			err = locate.Confirm(fn, fv)
@@ -143,12 +140,9 @@ var (
 	everywhere = locate.Finder{AllSource: true}
 )
 
-// translator turns a property whose source has been found into formulas.
-type translator func(symex.Options) (*symex.Translation, error)
-
 // verdictOn returns what is known about the property prop. find finds its
 // source, which doesn't count towards the timeout.
-func verdictOn(prop reflect.Value, cfg config, find func(*locate.Finder) (translator, error)) verdict.Verdict {
+func verdictOn(prop reflect.Value, cfg config, find func(*locate.Finder) (verdict.Translator, error)) verdict.Verdict {
 	if strconv.IntSize != 64 {
 		return verdict.Verdict{
 			Outcome: verdict.CannotProve,
@@ -171,153 +165,12 @@ func verdictOn(prop reflect.Value, cfg config, find func(*locate.Finder) (transl
 }
 
 // verdictUsing is verdictOn with just one finder.
-func verdictUsing(prop reflect.Value, cfg config, finder *locate.Finder, find func(*locate.Finder) (translator, error)) (verdict.Verdict, error) {
+func verdictUsing(prop reflect.Value, cfg config, finder *locate.Finder, find func(*locate.Finder) (verdict.Translator, error)) (verdict.Verdict, error) {
 	translate, err := find(finder)
 	if err != nil {
 		return verdict.Verdict{}, err
 	}
-	v, gaveUp, err := cfg.attempt(prop, translate)
-	if gaveUp && takesLength(prop.Type(), true) {
-		return cfg.shorter(prop, translate, v)
-	}
-	return v, err
-}
-
-// attempt returns the verdict on prop within c's limits, and whether it is
-// that time or memory ran out.
-func (c config) attempt(prop reflect.Value, translate translator) (v verdict.Verdict, gaveUp bool, err error) {
-	start := time.Now()
-	limits := c.limits()
-	tr, err := translate(limits)
-	if errors.Is(err, solve.ErrOutOfTime) {
-		return c.gaveUp(nil, err), true, nil
-	}
-	if err != nil {
-		return verdict.Verdict{}, false, err
-	}
-	v, err = verdict.Of(prop, tr, limits.Deadline)
-	if errors.Is(err, solve.ErrOutOfTime) {
-		return c.gaveUp(tr, err), true, nil
-	}
-	if err == nil && v.Outcome == verdict.Proved && !c.skipRecheck {
-		v = rechecked(prop, tr, c.recheckDeadline(time.Since(start), limits.Deadline), v)
-	}
-	if err == nil && v.Outcome == verdict.Proved && isMeasuringCoverage() {
-		v, err = shownToCoverage(prop, tr, limits.Deadline, v)
-	}
-	return v, false, err
-}
-
-// shorter returns gaveUp, the verdict on prop when time or memory ran out, after adding
-// the longest length it can prove in a little more time. If a short input breaks
-// prop, or no input is any longer, the verdict is that instead.
-func (c config) shorter(prop reflect.Value, translate translator, gaveUp verdict.Verdict) (verdict.Verdict, error) {
-	limit, option := &c.maxLength, "MaxLength"
-	if c.maxTextLength > 0 && !takesLength(prop.Type(), false) {
-		limit, option = &c.maxTextLength, "MaxTextLength"
-	}
-	longest, proved := *limit, 0
-	if longest <= 0 {
-		longest = symex.DefaultMaxLength
-	}
-	last, of := longest-1, fmt.Sprintf(" of %d", longest)
-	if c.maxLength <= 0 && limit == &c.maxLength && takesNested(prop.Type()) {
-		last, of = symex.DefaultMaxNested, "" // more would make those types bigger than they were
-	}
-	c.isRetry = true
-	end := time.Now().Add(c.shorterFor)
-	for n := 1; n <= last; n++ {
-		*limit, c.timeout = n, time.Until(end)
-		v, late, err := c.attempt(prop, translate)
-		if err != nil {
-			return verdict.Verdict{}, err
-		}
-		if late {
-			break
-		}
-		if v.Outcome == verdict.CannotProve {
-			continue // it may be just that no input this short gets to a check
-		}
-		upTo := v.UpTo
-		if limit == &c.maxTextLength {
-			upTo = v.TextUpTo
-		}
-		if v.Outcome != verdict.Proved || upTo == 0 {
-			return v, nil
-		}
-		proved = n
-	}
-	if proved > 0 {
-		gaveUp.Reason += fmt.Sprintf(", but it is proved up to length %d%s", proved, of)
-		gaveUp.Remedy = fmt.Sprintf("longer inputs may still break it: %s, or leave them unproved with prove.%s(%d)", gaveUp.Remedy, option, proved)
-	}
-	return gaveUp, nil
-}
-
-// maxBlaming limits how long gaveUp takes, on top of the timeout, to find out
-// what the hardest part was.
-const maxBlaming = 5 * time.Second
-
-// gaveUp is the verdict when time or memory runs out with err. tr is the
-// property's translation, if it got that far.
-func (c config) gaveUp(tr *symex.Translation, err error) verdict.Verdict {
-	v := verdict.Verdict{
-		Outcome: verdict.CannotProve,
-		Reason:  fmt.Sprintf("gave up after %v s", c.timeout.Seconds()),
-		Remedy:  "limit the inputs with prove.Given, or allow more time with prove.Timeout",
-	}
-	if errors.Is(err, solve.ErrOutOfMemory) {
-		v.Reason = fmt.Sprintf("gave up as the tests were using %.3g GB of memory", float64(heap.Limit())/(1<<30))
-		v.Remedy = "limit the inputs with prove.Given, or allow more memory by setting GOMEMLIMIT"
-	}
-	if c.isRetry {
-		return v // nobody will see it
-	}
-	if hardest := verdict.Hardest(tr, err, time.Now().Add(maxBlaming)); hardest != nil {
-		v.Pos = hardest.Pos
-		v.Reason += ", and the hardest part was the call to " + hardest.Name
-	}
-	return v
-}
-
-// recheckDeadline returns when a recheck that starts now must stop, after a
-// proof that took took and had to end by limit.
-func (c config) recheckDeadline(took time.Duration, limit time.Time) time.Time {
-	if os.Getenv("PROOFS_RECHECK") == "all" {
-		return limit
-	}
-	budget := time.Now().Add(min(max(took, c.recheckAtLeast), c.recheckAtMost))
-	if budget.Before(limit) {
-		return budget
-	}
-	return limit
-}
-
-// rechecked is proved, the verdict on prop translated as tr, after running
-// prop on every input, or some small ones, as it has time for before deadline.
-func rechecked(prop reflect.Value, tr *symex.Translation, deadline time.Time, proved verdict.Verdict) verdict.Verdict {
-	v, tried, of := verdict.Rechecked(prop, tr, deadline, proved)
-	if v.Outcome == verdict.Proved && tried < of {
-		v.Remedy = fmt.Sprintf("rechecked %d of %d inputs before its time ran out; PROOFS_RECHECK=all gives it longer, and prove.Recheck(false) turns it off", tried, of)
-	}
-	return v
-}
-
-func isMeasuringCoverage() bool { return testing.CoverMode() != "" }
-
-// shownToCoverage is proved, the verdict on prop translated as tr, after running
-// prop on inputs that reach all the code that the proof does, if there is time
-// before deadline.
-func shownToCoverage(prop reflect.Value, tr *symex.Translation, deadline time.Time, proved verdict.Verdict) (verdict.Verdict, error) {
-	v, finished, err := verdict.ShownToCoverage(prop, tr, deadline, proved)
-	if err == nil && !finished {
-		note := "coverage may leave out some code it reaches, as time ran out; allow more with prove.Timeout"
-		if v.Remedy != "" {
-			note = v.Remedy + "; " + note
-		}
-		v.Remedy = note
-	}
-	return v, err
+	return verdict.Within(cfg.limits(), prop, translate)
 }
 
 func configured(t testing.TB, opts []Option) config {
@@ -343,9 +196,23 @@ func configured(t testing.TB, opts []Option) config {
 	return cfg
 }
 
-// limits returns the limits on a proof that starts now.
-func (c config) limits() symex.Options {
-	return symex.Options{MaxIterations: c.maxIterations, MaxLength: c.maxLength, MaxTextLength: c.maxTextLength, Deadline: time.Now().Add(c.timeout), Test: c.test, MayFuse: mayFuse, Arrivals: isMeasuringCoverage()}
+func (c config) limits() verdict.Limits {
+	return verdict.Limits{
+		Translation: symex.Options{
+			MaxIterations: c.maxIterations,
+			MaxLength:     c.maxLength,
+			MaxTextLength: c.maxTextLength,
+			Test:          c.test,
+			MayFuse:       mayFuse,
+			Arrivals:      testing.CoverMode() != "",
+		},
+		Timeout:        c.timeout,
+		ShorterFor:     c.shorterFor,
+		RecheckAtLeast: c.recheckAtLeast,
+		RecheckAtMost:  c.recheckAtMost,
+		RecheckAll:     os.Getenv("PROOFS_RECHECK") == "all",
+		SkipRecheck:    c.skipRecheck,
+	}
 }
 
 // shortPath returns path relative to dir if that is shorter, as the go
@@ -381,7 +248,6 @@ type config struct {
 	recheckAtMost  time.Duration
 	skipRecheck    bool
 	test           string // the name of the test, if t is Go's own
-	isRetry        bool   // with a shorter length, after giving up
 }
 
 const defaultTimeout = time.Minute
@@ -497,72 +363,4 @@ func packageOf(pc uintptr) string {
 		return ""
 	}
 	return path
-}
-
-// takesLength reports whether MaxLength limits any parameter of a function of
-// type ft, and if text is false, whether it does when MaxTextLength is set too.
-func takesLength(ft reflect.Type, text bool) bool {
-	for in := range ft.Ins() {
-		if hasLength(in, text) {
-			return true
-		}
-	}
-	return false
-}
-
-// hasLength is takesLength for inputs of type typ, which unsupportedInput
-// allows. within has the types that typ is a part of.
-func hasLength(typ reflect.Type, text bool, within ...reflect.Type) bool {
-	switch {
-	case typ == reflect.TypeFor[time.Time]():
-		return false
-	case slices.Contains(within, typ):
-		return true
-	}
-	switch typ.Kind() {
-	case reflect.String:
-		return text
-	case reflect.Slice, reflect.Map:
-		return true
-	case reflect.Pointer, reflect.Array:
-		return hasLength(typ.Elem(), text, append(slices.Clone(within), typ)...)
-	case reflect.Struct:
-		for field := range typ.Fields() {
-			if hasLength(field.Type, text, append(slices.Clone(within), typ)...) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// takesNested reports whether a function of type ft has a parameter of a type
-// that contains itself by way of a slice or map.
-func takesNested(ft reflect.Type) bool {
-	for in := range ft.Ins() {
-		if holdsNested(in) {
-			return true
-		}
-	}
-	return false
-}
-
-// holdsNested reports whether typ is or leads to a type that contains itself by
-// way of a slice or map. within has the types that typ is a part of.
-func holdsNested(typ reflect.Type, within ...reflect.Type) bool {
-	if i := slices.Index(within, typ); i >= 0 {
-		return slices.ContainsFunc(within[i:], func(t reflect.Type) bool { return t.Kind() == reflect.Slice || t.Kind() == reflect.Map })
-	}
-	within = append(slices.Clone(within), typ)
-	switch typ.Kind() {
-	case reflect.Slice, reflect.Map, reflect.Pointer, reflect.Array:
-		return holdsNested(typ.Elem(), within...)
-	case reflect.Struct:
-		for field := range typ.Fields() {
-			if holdsNested(field.Type, within...) {
-				return true
-			}
-		}
-	}
-	return false
 }

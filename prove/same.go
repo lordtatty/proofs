@@ -42,7 +42,7 @@ func Same(t testing.TB, f, g any, opts ...Option) {
 		t.Fatalf("prove.Same: %v", err)
 		return
 	}
-	report(t, file, verdictOn(agreement(fv, gv), configured(t, opts), func(finder *locate.Finder) (translator, error) {
+	report(t, file, verdictOn(agreement(fv, gv), configured(t, opts), func(finder *locate.Finder) (verdict.Translator, error) {
 		first, second, err := finder.Pair(file, line)
 		if err == nil {
 			err = errors.Join(locate.Confirm(first, fv), locate.Confirm(second, gv))
