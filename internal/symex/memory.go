@@ -22,9 +22,11 @@ type object struct {
 	// grows marks an array whose real length isn't known, so that append
 	// may find room past the elements tracked so far.
 	grows bool
-	// fixed, if set, is what the object always holds, as nothing can write
-	// to it. It isn't in memory.
+	// fixed, if set, is what the object holds when it isn't in memory. Only an
+	// input that points at it can change it, which puts it there.
 	fixed value
+	// touched, if set, notes what the code does with it. See links.
+	touched *touched
 }
 
 // memory is what each object holds at one point in the code.
@@ -32,12 +34,13 @@ type memory map[*object]value
 
 // load returns what p points at.
 func (m memory) load(p *pointerVal) value {
-	if p.table != nil {
+	if _, changed := m[p.tableObject()]; p.table != nil && !changed {
 		return lookedUp(p.table.parts, p.index)
 	}
 	var conds []*term.Term
 	var vals []value
 	for _, tg := range p.targets {
+		tg.obj.touched.reads(tg)
 		conds = append(conds, tg.when)
 		vals = append(vals, m.at(tg))
 	}
@@ -60,14 +63,12 @@ func lookedUp(table []value, index *term.Term) value {
 // store makes what p points at hold v.
 func (m memory) store(p *pointerVal, v value) {
 	for _, tg := range p.targets {
-		if tg.obj.fixed != nil {
-			panic("symex: storing to " + tg.obj.name + ", which never changes")
-		}
+		tg.obj.touched.writes(tg)
 		stored := v
 		if !tg.when.IsTrue() {
 			stored = ite(tg.when, v, m.at(tg))
 		}
-		m[tg.obj] = replaced(m[tg.obj], tg.path, stored)
+		m[tg.obj] = replaced(m.at(target{obj: tg.obj}), tg.path, stored)
 	}
 }
 
@@ -100,9 +101,9 @@ func (m memory) makeRoom(p *pointerVal, more *compositeVal) {
 
 // at returns what tg holds.
 func (m memory) at(tg target) value {
-	v := tg.obj.fixed
-	if v == nil {
-		v = m[tg.obj]
+	v, ok := m[tg.obj]
+	if !ok {
+		v = tg.obj.fixed
 	}
 	for _, i := range tg.path {
 		v = v.(*compositeVal).parts[i]
@@ -122,7 +123,8 @@ func replaced(whole value, path []int, v value) value {
 
 // mergedMemory combines the memories of several paths, given when each path
 // is taken. A variable created on only some of them keeps its value from
-// those; nothing points at it on the others.
+// those; nothing points at it on the others. One that is only changed on some
+// holds what it always did on the others.
 func mergedMemory(conds []*term.Term, mems []memory) memory {
 	merged := memory{}
 	for _, mem := range mems {
@@ -133,7 +135,11 @@ func mergedMemory(conds []*term.Term, mems []memory) memory {
 			var knownConds []*term.Term
 			var vals []value
 			for i, m := range mems {
-				if v, known := m[obj]; known {
+				v, known := m[obj]
+				if !known && obj.fixed != nil {
+					v, known = obj.fixed, true
+				}
+				if known {
 					knownConds = append(knownConds, conds[i])
 					vals = append(vals, v)
 				}

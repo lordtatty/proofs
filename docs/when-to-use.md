@@ -236,6 +236,12 @@ It never passes without a proof.
   says they end. A slice or map never leads back to itself.
   A type can't have unexported fields from another package, such as `sync.Mutex`.
   `time.Time` is the exception to that.
+- **Pointers in the inputs** may be nil, equal, or point inside something else,
+  as `h.P = &h.N` or `x = &xs[0]` do, or at a package-level variable that the
+  code uses. A proof covers all of these. If callers never do that, say so with
+  a `prove.Given` such as `h.P != &h.N` or `cfg != &DefaultConfig`. A proof
+  doesn't cover two slices that share memory, or a slice of an array that is
+  also in the inputs.
 - **Times:** `time.Now`, `time.Since` and `time.Until` work. The clock may read
   any time from 1885 on, and needn't move forwards, so a rule that depends on
   what it reads can't be proved. Take the time as a parameter for that.

@@ -64,6 +64,14 @@ func pointerTo(obj *object) *pointerVal {
 	return &pointerVal{targets: []target{{when: term.True(), obj: obj}}, isNil: term.False()}
 }
 
+// tableObject returns the array that never changes, if table is set.
+func (p *pointerVal) tableObject() *object {
+	if p.table == nil {
+		return nil
+	}
+	return p.targets[0].obj
+}
+
 // field returns a pointer to field i of the struct p points at. It is never
 // nil: when p is, taking the field's address already panics.
 func (p *pointerVal) field(i int) *pointerVal {
@@ -182,8 +190,12 @@ type inputs struct {
 	spans  *spans       // where to say how long each slice, string or map can be
 
 	pointers []inputPointer // every pointer made so far
-	errors   []*errorVal    // every error made so far
-	leading  []types.Type   // what each pointer, slice or map that leads to the value being made is of
+	regions  []region       // what they and the slices made so far lead to
+	links    *links         // which of the pointers may point inside something else
+
+	elsewhere []Site       // when a pointer points at something that isn't in the inputs
+	errors    []*errorVal  // every error made so far
+	leading   []types.Type // what each pointer, slice or map that leads to the value being made is of
 
 	branching map[types.Type]bool // see branches
 	branch    types.Type          // the first type leading to the value being made that branches, if any
@@ -216,6 +228,11 @@ type inputPointer struct {
 	typ    types.Type
 	val    *pointerVal
 	exists *term.Term // when it is part of the input
+	isNil  *term.Term
+	own    *object // what it points at if nothing else does
+	sameAs []SameAs
+	others []inputPointer // those in sameAs
+	inside *Insides       // nil if links says it never points inside anything else
 }
 
 // params returns a value for each of fn's parameters, and its description
@@ -281,11 +298,12 @@ func (in *inputs) value(name string, typ types.Type, pos token.Pos) (value, Inpu
 
 // pointer returns an unknown pointer of type typ. It is nil, equal to an
 // earlier one that may point at the same variable, or the only one to a
-// variable of its own.
+// variable of its own. If the code could tell, it may also point inside
+// something else, which linkInputs sees to once everything is made.
 func (in *inputs) pointer(name string, typ, elem types.Type, pos token.Pos) (*pointerVal, Input) {
 	desc := Input{Name: name, IsNil: in.variable(name+" is nil", term.Bool)}
 	exists, same := in.exists, term.False()
-	var others []inputPointer
+	p := inputPointer{name: name, typ: typ, exists: exists, isNil: desc.IsNil}
 	for _, other := range in.pointers {
 		if mayAlias(other.typ, typ) {
 			equal := in.variable(name+"=="+other.name, term.Bool)
@@ -293,30 +311,36 @@ func (in *inputs) pointer(name string, typ, elem types.Type, pos token.Pos) (*po
 			in.assume = term.And(in.assume, term.Implies(equal, possible))
 			in.assume = term.And(in.assume, term.Not(term.And(equal, same))) // equal to one at most
 			desc.SameAs, same = append(desc.SameAs, SameAs{When: equal, Name: other.name}), term.Or(same, equal)
-			others = append(others, other)
+			p.others = append(p.others, other)
 		}
 	}
 
 	in.exists = term.And(exists, term.Not(term.Or(desc.IsNil, same)))
-	obj := &object{name: name}
-	var inner string
-	switch elem.Underlying().(type) {
-	case *types.Struct:
-		inner = name
-	case *types.Array, *types.Slice, *types.Map:
-		inner = "(*" + name + ")" // as *name[0] is what name[0] points at
-	default:
-		inner = "*" + name // whether it is nil is another question
+	if in.links.spots[name] > 0 {
+		p.inside = &Insides{Spot: term.Var("where "+name+" points", term.BV(spotBits))}
+		in.vars = append(in.vars, p.inside.Spot)
+		in.assume = term.And(in.assume, term.Implies(term.Not(p.inside.is(0)), in.exists))
+		in.exists = term.And(in.exists, p.inside.is(0))
 	}
-	val := nilWhen(desc.IsNil, obj)
-	for i, other := range others {
-		val = itePointer(desc.SameAs[i].When, other.val, val)
-	}
+	obj := &object{name: name, touched: newTouched()}
+	inner := pointeeName(name, elem)
+	p.own, p.sameAs, desc.Inside = obj, desc.SameAs, p.inside
+	p.val = p.pointsAt(nilWhen(desc.IsNil, obj))
 	// This comes before what it points at, which may lead back to it.
-	in.pointers = append(in.pointers, inputPointer{name: name, typ: typ, val: val, exists: exists})
+	in.pointers = append(in.pointers, p)
+	in.regions = append(in.regions, region{at: target{when: in.exists, obj: obj}, typ: elem, name: inner, isPointee: true})
 	in.mem[obj], desc.Parts = in.pointee(obj, inner, elem, pos)
 	in.exists = exists
-	return val, desc
+	return p.val, desc
+}
+
+// pointsAt returns what p points at, given where that is when it isn't equal to
+// an earlier pointer.
+func (p inputPointer) pointsAt(val *pointerVal) *pointerVal {
+	for i, other := range p.others {
+		val = itePointer(p.sameAs[i].When, other.val, val)
+	}
+	return val
 }
 
 // pointee returns what obj, a variable of type elem that a pointer leads to,
@@ -342,15 +366,25 @@ func (in *inputs) pointee(obj *object, name string, elem types.Type, pos token.P
 // mayAlias reports whether pointers of types a and b can point at the same
 // variable. Go converts between pointers to types with the same underlying type.
 func mayAlias(a, b types.Type) bool {
-	elemA, elemB := a.Underlying().(*types.Pointer).Elem(), b.Underlying().(*types.Pointer).Elem()
-	return types.IdenticalIgnoreTags(elemA.Underlying(), elemB.Underlying())
+	return sameVariables(a.Underlying().(*types.Pointer).Elem(), b.Underlying().(*types.Pointer).Elem())
+}
+
+// sameVariables is mayAlias for pointers to a and to b.
+func sameVariables(a, b types.Type) bool {
+	return types.IdenticalIgnoreTags(a.Underlying(), b.Underlying())
 }
 
 // slice returns an unknown slice.
 func (in *inputs) slice(name string, elem types.Type, pos token.Pos) (*sliceVal, Input) {
-	array := &object{name: name, grows: true}
+	array := &object{name: name, grows: true, touched: newTouched()}
 	elems, desc := in.sequence(array, in.upTo("slice", "elements", elem), elem, pos)
 	in.mem[array] = elems
+	for i := range elems.parts {
+		isElement := term.And(in.exists, term.Slt(term.Int(64, int64(i)), desc.Len))
+		in.regions = append(in.regions, region{
+			at: target{when: isElement, obj: array, path: []int{i}}, typ: elem, name: fmt.Sprintf("%s[%d]", name, i),
+		})
+	}
 
 	desc.IsNil = in.variable(name+" is nil", term.Bool)
 	in.assume = term.And(in.assume, term.Implies(desc.IsNil, term.Eq(desc.Len, term.Int(64, 0))))
@@ -631,6 +665,10 @@ func (ex *exec) equal(n *node, pos token.Pos, typ types.Type, a, b value) *term.
 // samePointer is when both are nil or both point at the same variable.
 func samePointer(a, b *pointerVal) *term.Term {
 	same := term.And(a.isNil, b.isNil)
+	if len(a.targets) > 0 && len(b.targets) > 0 { // otherwise one of them is just nil
+		a.compared()
+		b.compared()
+	}
 	for _, tg := range a.targets {
 		same = term.Or(same, term.And(tg.when, b.whenAt(tg)))
 	}

@@ -122,6 +122,9 @@ type Translation struct {
 	// such as an append finding spare capacity. The formulas cover every
 	// way, so what they say may not be what running the code does.
 	Guesses []Site
+	// Elsewhere lists when each pointer in Params points at something that isn't
+	// in the inputs, such as a package-level variable.
+	Elsewhere []Site
 
 	// Arrivals says when each piece of code is reached, if Options.Arrivals is set.
 	Arrivals []*Arrival
@@ -150,6 +153,29 @@ type Input struct {
 	// SameAs is for a pointer. The last that holds says which other pointer it
 	// is equal to, if any does.
 	SameAs []SameAs
+	// Inside is for a pointer that may point inside something else, rather than
+	// at a variable of its own that Parts describes. It is nil if none of the
+	// code could tell.
+	Inside *Insides
+}
+
+// Insides are the parts of other things that a pointer may point at.
+type Insides struct {
+	Spot  *term.Term // which of Parts it points at, counting from 1, or 0 for none
+	Parts []Inside
+}
+
+func (in *Insides) is(spot int) *term.Term {
+	return term.Eq(in.Spot, term.Const(in.Spot.Sort(), uint64(spot)))
+}
+
+// Inside is a part of something that another pointer or a slice leads to.
+type Inside struct {
+	Text string // how to write a pointer to it, such as "&h.Items[1]"
+	// Of is the pointer or slice in the inputs that leads to it, and Path the
+	// fields and elements from there. Of is empty if it isn't in the inputs.
+	Of   string
+	Path []int
 }
 
 // SameAs is when a pointer is equal to the one called Name, which comes before
@@ -214,15 +240,20 @@ func Translate(fn *ssa.Function, opts Options) (tr *Translation, err error) {
 	if !hasSource(fn) {
 		return nil, noSource(fn, fn, fn.Pos())
 	}
+	return linked(opts, func(t *translator) (*Translation, []*inputs) { return t.property(fn, opts) }), nil
+}
 
-	t := newTranslator(opts)
+// property is Translate, with only the links between inputs that t has.
+func (t *translator) property(fn *ssa.Function, opts Options) (*Translation, []*inputs) {
 	in := t.inputs(fn)
 	params, args := in.params(paramNames(fn))
 	t.covered = in.covered()
 	if fn.Signature.Results().Len() > 1 {
 		unsupported(fn, fn.Pos(), "function must return at most one value: "+fn.Name())
 	}
-	out := t.call(t.captured(fn, in.mem), args, in.mem, nil)
+	prop := t.captured(fn, in.mem)
+	t.link(in, prop)
+	out := t.call(prop, args, in.mem, nil)
 	result, ok := out.result.(*term.Term)
 	if fn.Signature.Results().Len() == 0 { // it says what is right with prove.Check
 		result, ok = term.True(), true
@@ -231,9 +262,9 @@ func Translate(fn *ssa.Function, opts Options) (tr *Translation, err error) {
 		unsupported(fn, fn.Pos(), "function must return an integer or bool: "+fn.Name())
 	}
 	out.checks = append(out.checks, checksWritten(fn)...)
-	tr = t.translation(params, in, out, result, opts)
+	tr := t.translation(params, in, out, result, opts)
 	tr.ReturnsNothing = fn.Signature.Results().Len() == 0
-	return tr, nil
+	return tr, []*inputs{in}
 }
 
 // returnGivingUp, when deferred, returns a panic with an *UnsupportedError or
@@ -262,6 +293,7 @@ func newTranslator(opts Options) *translator {
 	t := &translator{
 		opts: opts, deepest: deepest, began: time.Now(), zones: newZones(), shared: map[*ssa.Global]*object{}, spans: newSpans(), products: map[*term.Term]bool{}, tables: map[place]*table{},
 		outside: &node{reach: term.True(), env: env{}, mem: memory{}}, outsideDone: map[ssa.Instruction]bool{},
+		seen: map[*ssa.Alloc]*object{}, seenMem: memory{}, links: newLinks(),
 		readings: map[ast.Node]readings{}, beforeCalls: map[*ssa.Function]map[token.Pos]bool{}, earlyReads: map[*ssa.Call][]earlyRead{},
 	}
 	if opts.Arrivals {
@@ -276,7 +308,7 @@ func (t *translator) inputs(fn *ssa.Function) *inputs {
 	if t.opts.MaxTextLength > 0 {
 		text.most, text.remedy = t.opts.MaxTextLength, longTextRemedy
 	}
-	return &inputs{fn: fn, maxLength: t.opts.MaxLength, maxNested: t.deepest, texts: text, mem: memory{}, exists: term.True(), assume: term.True(), spans: t.spans, zones: t.zones, branching: map[types.Type]bool{}, giveUpIfLate: t.giveUpIfLate}
+	return &inputs{fn: fn, maxLength: t.opts.MaxLength, maxNested: t.deepest, texts: text, mem: memory{}, exists: term.True(), assume: term.True(), spans: t.spans, zones: t.zones, links: t.links, branching: map[types.Type]bool{}, giveUpIfLate: t.giveUpIfLate}
 }
 
 // translation describes result, which out led to when called with in.
@@ -310,6 +342,7 @@ func (t *translator) translation(params []Input, in *inputs, out outcome, result
 		MaxTextLength: max(opts.MaxTextLength, 0),
 		PastText:      t.pastText,
 		Guesses:       out.guesses,
+		Elsewhere:     in.elsewhere,
 		Arrivals:      t.arrivals.all(),
 		Calls:         t.calls,
 		made:          t.made,
@@ -318,32 +351,37 @@ func (t *translator) translation(params []Input, in *inputs, out outcome, result
 
 // translator holds state shared across one Translate, including inlined calls.
 type translator struct {
-	opts     Options
-	deepest  int                     // see inputs.maxNested
-	stack    []*ssa.Function         // functions being translated, to spot recursion
-	callers  []frame                 // where each function in stack but the last is waiting
-	vars     []*term.Term            // unknowns that aren't part of the input
-	shared   map[*ssa.Global]*object // see sharedVar
-	setting  *ssa.Global             // the package-level variable whose first value this works out, if any
-	spans    *spans                  // which numbers each term can be
-	zones    *zones                  // the time zones that times may be in
-	defers   int                     // how many functions in stack use defer
-	covered  *term.Term              // which inputs a proof has to cover, before any prove.Given
-	tables   map[place]*table        // those that the property uses a row of
-	rows     []Row                   // the same, in the order they were found
-	outside  *node                   // what those tables led to, in the functions around the property
-	products map[*term.Term]bool     // which floats may be a product, see mayBeProduct
-	readings map[ast.Node]readings   // see readingsAround
-	arrivals *arrivals               // nil unless Options.Arrivals is set
-	began    time.Time               // when this started
-	calls    []*Call                 // those followed so far, in the order they started
-	calling  *Call                   // the last of them that hasn't ended, if any
-	made     []made                  // the values worked out so far, in order
-	pastText string                  // see Translation.PastText
-	guessing string                  // what calls code that Go may never run, which mustn't narrow the inputs or check anything; see applied
+	opts      Options
+	deepest   int                     // see inputs.maxNested
+	stack     []*ssa.Function         // functions being translated, to spot recursion
+	callers   []frame                 // where each function in stack but the last is waiting
+	vars      []*term.Term            // unknowns that aren't part of the input
+	shared    map[*ssa.Global]*object // see sharedVar
+	setting   *ssa.Global             // the package-level variable whose first value this works out, if any
+	spans     *spans                  // which numbers each term can be
+	zones     *zones                  // the time zones that times may be in
+	defers    int                     // how many functions in stack use defer
+	covered   *term.Term              // which inputs a proof has to cover, before any prove.Given
+	tables    map[place]*table        // those that the property uses a row of
+	rows      []Row                   // the same, in the order they were found
+	outside   *node                   // what those tables led to, in the functions around the property
+	products  map[*term.Term]bool     // which floats may be a product, see mayBeProduct
+	readings  map[ast.Node]readings   // see readingsAround
+	arrivals  *arrivals               // nil unless Options.Arrivals is set
+	began     time.Time               // when this started
+	props     []closure               // what is being proved
+	outsiders []region                // what a pointer in the inputs may point at that isn't in them
+	links     *links                  // which pointers in the inputs may point inside something else
+	calls     []*Call                 // those followed so far, in the order they started
+	calling   *Call                   // the last of them that hasn't ended, if any
+	made      []made                  // the values worked out so far, in order
+	pastText  string                  // see Translation.PastText
+	guessing  string                  // what calls code that Go may never run, which mustn't narrow the inputs or check anything; see applied
 
 	rowsLeft    map[ssa.Value][]int                  // which rows each of these may pick, where the test's name rules some out
 	outsideDone map[ssa.Instruction]bool             // what has been carried out in outside
+	seen        map[*ssa.Alloc]*object               // the variables around the property that it uses
+	seenMem     memory                               // what they hold
 	earlyReads  map[*ssa.Call][]earlyRead            // those worked out so far
 	beforeCalls map[*ssa.Function]map[token.Pos]bool // where what is done comes before a call; see beforeACall
 }

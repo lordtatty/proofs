@@ -30,15 +30,15 @@ func ShownToCoverage(prop reflect.Value, tr *symex.Translation, deadline time.Ti
 		for _, when := range left {
 			next = term.Or(next, when)
 		}
-		model, found, err := q.solution(nil, term.Not(anyOf(tr.LongInputs)), next)
+		model, found, err := q.solution(nil, term.Not(anyOf(tr.LongInputs)), term.Not(anyOf(tr.Elsewhere)), next)
 		if errors.Is(err, solve.ErrOutOfTime) {
 			return proved, false, nil
 		}
 		if err != nil || !found {
 			return proved, true, err
 		}
-		args := goArgs(tr, prop, model)
-		inputs := described(tr.Params, args) // before prop can change them
+		args, inside := goArgs(tr, prop, model)
+		inputs := described(tr.Params, args, inside) // before prop can change them
 		if why := disagreement(prop, args); why != "" {
 			return Verdict{Outcome: InternalError, Inputs: inputs, Reason: why}, true, nil
 		}

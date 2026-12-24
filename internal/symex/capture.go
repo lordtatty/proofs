@@ -3,6 +3,7 @@ package symex
 import (
 	"go/token"
 	"go/types"
+	"maps"
 	"slices"
 
 	"golang.org/x/tools/go/ssa"
@@ -25,10 +26,11 @@ type captures struct {
 func (t *translator) captured(fn *ssa.Function, mem memory) closure {
 	c := captures{
 		ex:   &exec{t: t, fn: fn},
-		mem:  mem,
-		seen: map[*ssa.Alloc]*object{},
+		mem:  t.seenMem,
+		seen: t.seen,
 		made: map[*ssa.Function]*ssa.MakeClosure{},
 	}
+	defer func() { maps.Copy(mem, t.seenMem) }()
 	for inner := fn; inner.Parent() != nil; inner = inner.Parent() {
 		c.made[inner.Parent()] = makerOf(inner)
 	}
@@ -70,7 +72,7 @@ func (c *captures) variable(fn *ssa.Function, i int) value {
 	if _, ok := source(addr, user); !ok && isBuiltInPlace(addr) {
 		return c.literal(addr, user, name).val
 	}
-	obj := &object{name: name}
+	obj := &object{name: name, touched: newTouched()}
 	c.seen[addr] = obj // first, as a function may use the variable it is in
 	c.mem[obj] = c.held(addr, user, name)
 	return pointerTo(obj)

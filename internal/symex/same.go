@@ -2,6 +2,7 @@ package symex
 
 import (
 	"go/types"
+	"maps"
 	"slices"
 
 	"golang.org/x/tools/go/ssa"
@@ -20,7 +21,11 @@ func TranslateSame(f, g *ssa.Function, opts Options) (tr *Translation, err error
 		}
 	}
 
-	t := newTranslator(opts)
+	return linked(opts, func(t *translator) (*Translation, []*inputs) { return t.same(f, g, opts) }), nil
+}
+
+// same is TranslateSame, with only the links between inputs that t has.
+func (t *translator) same(f, g *ssa.Function, opts Options) (*Translation, []*inputs) {
 	names := paramNames(f)
 	in, copied := t.inputs(f), t.inputs(g)
 	params, args := in.params(names)
@@ -29,9 +34,13 @@ func TranslateSame(f, g *ssa.Function, opts Options) (tr *Translation, err error
 
 	ex := &exec{t: t, fn: g, out: outcome{assume: term.True()}}
 	n := &node{reach: term.True()}
-	first := t.call(t.captured(f, in.mem), args, in.mem, nil)
+	one, other := t.captured(f, in.mem), t.captured(g, copied.mem)
+	maps.Copy(in.mem, t.seenMem)
+	t.link(in, one, other)
+	t.link(copied, one, other)
+	first := t.call(one, args, in.mem, nil)
 	ex.include(n, first)
-	second := t.call(t.captured(g, copied.mem), copiedArgs, copied.mem, nil)
+	second := t.call(other, copiedArgs, copied.mem, nil)
 	ex.include(n, second)
 
 	ex.out.checks = append(ex.out.checks, slices.Concat(checksWritten(f), checksWritten(g))...)
@@ -49,7 +58,7 @@ func TranslateSame(f, g *ssa.Function, opts Options) (tr *Translation, err error
 		}
 		same = term.And(same, ex.agree(n, results.At(i).Type(), a, b))
 	}
-	return t.translation(params, in, ex.out, same, opts), nil
+	return t.translation(params, in, ex.out, same, opts), []*inputs{in, copied}
 }
 
 // agree is a == b for two results of type typ, except that a NaN agrees with

@@ -14,6 +14,7 @@ type simplicity struct {
 	sizes   []*term.Term // to keep small: how far each number is from a plain one
 	digits  []*term.Term // to be mostly 0 at the end: the fractions of floats
 	flags   []*term.Term // to be false: bools, nils and minus signs
+	spots   []*term.Term // to be 0: which part of something else a pointer points at
 }
 
 // preferences lists what would make prop's inputs simple to read, most
@@ -27,14 +28,18 @@ func preferences(prop reflect.Value, tr *symex.Translation) []*term.Term {
 	for _, r := range tr.Rows {
 		s.sizes = append(s.sizes, r.Index)
 	}
-	prefer := append(clearBits(s.lengths), clearBits(s.sizes)...)
+	var prefer []*term.Term
+	if len(tr.Elsewhere) > 0 {
+		prefer = append(prefer, term.Not(anyOf(tr.Elsewhere))) // inputs that a test can make
+	}
+	prefer = append(append(prefer, clearBits(s.lengths)...), clearBits(s.sizes)...)
 	lastFirst := clearBits(s.digits)
 	slices.Reverse(lastFirst)
 	prefer = append(prefer, lastFirst...)
 	for _, f := range s.flags {
 		prefer = append(prefer, term.Not(f))
 	}
-	return prefer
+	return append(prefer, clearBits(s.spots)...)
 }
 
 // add adds a value of type typ, which may be a field of a struct.
@@ -57,6 +62,9 @@ func (s *simplicity) add(typ reflect.Type, in symex.Input, isField bool) {
 	case reflect.Pointer:
 		for _, same := range in.SameAs {
 			s.flags = append(s.flags, same.When)
+		}
+		if in.Inside != nil {
+			s.spots = append(s.spots, in.Inside.Spot)
 		}
 		for _, p := range in.Parts { // none if it is too far to cover
 			s.add(typ.Elem(), p, false)

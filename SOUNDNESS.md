@@ -24,8 +24,8 @@ every input that:
 
 It is about `int` being 64 bits, so where it has 32 the test fails with "cannot
 prove". It assumes that package-level variables the property reads don't change
-once the program has started. If the proof takes longer
-than its timeout (a minute, or `prove.Timeout`), or the tests use more than about 4 GB
+once the program has started, other than through a pointer the property is given.
+If the proof takes longer than its timeout (a minute, or `prove.Timeout`), or the tests use more than about 4 GB
 of memory (or `GOMEMLIMIT`), the test fails with "cannot
 prove", even if the message says that shorter inputs are proved. Code that isn't supported also fails with "cannot prove", never
 passes.
@@ -47,11 +47,11 @@ are the checks against each.
 | **Proofs are run while measuring coverage.** Under `go test -cover`, each proved property is also run in real Go on a few inputs, of any type, that between them reach all the code the proof does. If one fails a check, returns false or panics, the test fails. | A wrong translation, for those few inputs only. |
 | **The translation is tested against real Go.** Hand-written functions are compiled by Go and compared with their formulas, worked out by `term.Eval`, on pairs of 8-bit inputs. `term.Eval` itself is checked against Go's own operators on every pair of 8-bit values. Floats are checked against Go's rounding. | Mistakes in how Go's operators, conversions, slices, structs and other features are turned into formulas. |
 | **The translation is fuzzed against real Go.** Random functions over integers of every width, with arithmetic, shifts, conversions and branches, are translated and compared with Go. So are random formats for `fmt.Sprintf`, with random flags, widths, verbs and arguments, where the formulas must allow exactly the text Go prints. Properties that use `prove.Check` are compared with the same ones returning a bool. Their seeds run in every `go test`, and GitHub fuzzes each for five or ten minutes each night. | Mistakes in integer code and formatted text that nobody thought to write a test for. |
-| **Random programs are compared with compiled Go.** Programs that share memory through slices, `append`, maps, pointers, structs, arrays and closures, in loops, branches and `defer`, and that use strings, interfaces, generic code or floats, are compiled by Go with and without optimisation and run. The formulas must allow what each did. Every `go test` tries 150 programs, and GitHub tries 20,000 new ones each night. Random trees, and other types that contain themselves, are compared too, some of them just past the limits. | Mistakes in how memory, loops, panics and the order of a statement are turned into formulas. |
+| **Random programs are compared with compiled Go.** Programs that share memory through slices, `append`, maps, pointers, structs, arrays and closures, in loops, branches and `defer`, and that use strings, interfaces, generic code or floats, are compiled by Go with and without optimisation and run. The formulas must allow what each did. Every `go test` tries 150 programs, and GitHub tries 20,000 new ones each night. Random trees, and other types that contain themselves, are compared too, some of them just past the limits. So are programs given pointers that point at and inside each other. | Mistakes in how memory, loops, panics and the order of a statement are turned into formulas. |
 | **The solver is tested against brute force.** Small random problems are solved and the answers compared with trying every value. Each logic gate is tried on every choice of inputs. | Mistakes in the SAT solver and the circuits. |
 | **The function proved is the one being run.** The source found for a proof must be where the running program says the property's code is. If not, the test fails with "cannot prove". | A proof of some other property, when the call isn't written plainly, as with `defer prove.ForAll(...)`. |
 | **The source read is what the test was built from.** The version of Go, the versions of modules and the build tags must be the same, and no file may have changed since. Flags that swap source or change what code means, such as `-overlay` and `-gcflags=-lang=go1.21`, fail with "cannot prove". | A proof about other code than the test runs. |
-| **Planted bugs must be caught.** `go test -tags mutants ./internal/mutants` puts 102 known bugs into the translation, text, formatted text, sorting, times, types that contain themselves, variables from outside the property, `reflect.DeepEqual`, `prove.Check`, circuits, SAT solver, checker, recheck, giving up, the limit on memory, coverage and the check of how the test was built, one at a time, and fails if the tests miss any. CI runs it on every push. | Tests that have quietly stopped checking what they should. |
+| **Planted bugs must be caught.** `go test -tags mutants ./internal/mutants` puts 109 known bugs into the translation, pointers inside other inputs, text, formatted text, sorting, times, types that contain themselves, variables from outside the property, `reflect.DeepEqual`, `prove.Check`, circuits, SAT solver, checker, recheck, giving up, the limit on memory, coverage and the check of how the test was built, one at a time, and fails if the tests miss any. CI runs it on every push. | Tests that have quietly stopped checking what they should. |
 | **The prover proves parts of itself.** Some of its own functions (literals, signed values, bit masks and division in the formulas, adding, subtracting, shifting and resizing constants of every width, what `term.Eval` gives for 64-bit sums, shifts and comparisons, simplifying conditions, the span of numbers that sums, conversions and comparisons can be in, the restart sequence of the SAT solver, its queue of variables and the clauses it is given, and the checker, for small sets of unit clauses) are proved with `prove.ForAll`, each beside a broken twin that must fail. | Bugs in that code, checked a second way. |
 
 ## What is still trusted
@@ -89,7 +89,11 @@ These have tests but no independent check on every answer:
 - Two slices or maps in the inputs never share memory, and neither leads back to
   itself. Go can make a `Node` whose `Children []Node` holds that same slice, and
   a proof says nothing about one. A tree read from JSON is never like that.
-  Pointers that are equal, or that go round in a circle, are covered.
+  Nor does a slice share memory with an array in the inputs, or a pointer point
+  into the spare room past the end of a slice, where `append` may write.
+  Pointers are covered when they are equal, go round in a circle, or point at a
+  field, an array element or a slice element of another input, or at a
+  package-level variable that the property uses.
 - A file saved while `go test` is compiling may be proved as it is after the
   save, though the test was built from what it was before.
 - Only inputs with at most 16 bits in all are rechecked. A property over an

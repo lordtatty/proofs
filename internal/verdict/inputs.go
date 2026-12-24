@@ -9,27 +9,31 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unsafe"
 
 	"github.com/lordtatty/proofs/internal/symex"
 	"github.com/lordtatty/proofs/internal/term"
 )
 
-// goArgs builds the arguments for prop that the solver chose.
-func goArgs(tr *symex.Translation, prop reflect.Value, model term.Env) []reflect.Value {
-	args := make([]reflect.Value, len(tr.Params))
-	b := builder{model: model, pointers: map[string]reflect.Value{}, zones: map[string]*time.Location{
-		symex.UTCZone: time.UTC, symex.LocalZone: time.Local,
-	}}
+// goArgs builds the arguments for prop that the solver chose. inside is for
+// described.
+func goArgs(tr *symex.Translation, prop reflect.Value, model term.Env) (args []reflect.Value, inside map[variable]string) {
+	args = make([]reflect.Value, len(tr.Params))
+	b := newBuilder(model)
+	for i, p := range tr.Params {
+		b.makeRoom(prop.Type().In(i), p)
+	}
 	for i, p := range tr.Params {
 		args[i] = b.value(prop.Type().In(i), p)
 	}
-	return args
+	return args, b.inside
 }
 
-// described lists each parameter's name and value.
-func described(params []symex.Input, args []reflect.Value) string {
+// described lists each parameter's name and value. inside says how to
+// write those pointers that point inside something else.
+func described(params []symex.Input, args []reflect.Value, inside map[variable]string) string {
 	parts := make([]string, len(args))
-	s := shower{names: map[any]string{}}
+	s := shower{names: map[place]string{}, inside: inside}
 	for i, p := range params {
 		parts[i] = p.Name + " = " + s.shown(p.Name, args[i])
 	}
@@ -38,7 +42,17 @@ func described(params []symex.Input, args []reflect.Value) string {
 
 // shower shows values. It shows a pointer it has met before by its name, to
 // make clear that the two are equal.
-type shower struct{ names map[any]string }
+type shower struct {
+	names  map[place]string
+	inside map[variable]string // see described
+}
+
+// place is where a variable is. Pointers of different types may be equal, but
+// not to a pointer to just the first field.
+type place struct {
+	at   unsafe.Pointer
+	size uintptr
+}
 
 // shown formats v like %+v, but tells strings apart from other text, and nil
 // slices and maps from empty ones. It leaves out fields that are zero, as Go
@@ -111,11 +125,14 @@ func (s shower) shownPointer(name string, v reflect.Value) string {
 	if v.IsNil() {
 		return "nil"
 	}
-	if v.Elem().Type().Size() > 0 { // others may be equal by chance
-		if known, ok := s.names[v.UnsafePointer()]; ok {
+	if text, ok := s.inside[variableAt(v)]; ok {
+		return text
+	}
+	if at := (place{v.UnsafePointer(), v.Elem().Type().Size()}); at.size > 0 { // others may be equal by chance
+		if known, ok := s.names[at]; ok {
 			return known
 		}
-		s.names[v.UnsafePointer()] = name
+		s.names[at] = name
 	}
 	switch v.Elem().Kind() {
 	case reflect.Struct:
@@ -146,6 +163,107 @@ type builder struct {
 	model    term.Env
 	pointers map[string]reflect.Value  // those built so far, by name
 	zones    map[string]*time.Location // likewise, and those Go has
+	// room has what each pointer that isn't nil or equal to another points at,
+	// and each slice, by name. Its variables are there before they are set, as
+	// others may point inside them.
+	room   map[string]reflect.Value
+	inside map[variable]string // see described
+}
+
+// variable is a variable in memory. A struct and its first field have the same
+// address.
+type variable struct {
+	at  unsafe.Pointer
+	typ reflect.Type
+}
+
+// variableAt returns the variable that p, a pointer that isn't nil, points at.
+func variableAt(p reflect.Value) variable { return variable{p.UnsafePointer(), p.Type().Elem()} }
+
+func newBuilder(model term.Env) builder {
+	return builder{
+		model:    model,
+		pointers: map[string]reflect.Value{},
+		zones:    map[string]*time.Location{symex.UTCZone: time.UTC, symex.LocalZone: time.Local},
+		room:     map[string]reflect.Value{},
+		inside:   map[variable]string{},
+	}
+}
+
+func (b builder) is(cond *term.Term) bool { return cond != nil && term.Eval(cond, b.model) == 1 }
+
+// makeRoom makes every variable that the value of type typ that in describes
+// leads to, for b.room.
+func (b builder) makeRoom(typ reflect.Type, in symex.Input) {
+	if typ == timeType || b.is(in.IsNil) {
+		return
+	}
+	switch typ.Kind() {
+	case reflect.Struct:
+		for i, p := range in.Parts {
+			b.makeRoom(typ.Field(i).Type, p)
+		}
+	case reflect.Pointer:
+		if b.isEqual(in) || b.spot(in) > 0 {
+			return
+		}
+		b.room[in.Name] = reflect.New(typ.Elem())
+		for _, p := range in.Parts {
+			b.makeRoom(typ.Elem(), p)
+		}
+	case reflect.Array:
+		for _, p := range in.Parts {
+			b.makeRoom(typ.Elem(), p)
+		}
+	case reflect.Slice:
+		length := int(term.Eval(in.Len, b.model))
+		b.room[in.Name] = reflect.MakeSlice(typ, length, length)
+		for _, p := range in.Parts[:min(length, len(in.Parts))] {
+			b.makeRoom(typ.Elem(), p)
+		}
+	case reflect.Map:
+		for i := range min(int(term.Eval(in.Len, b.model)), len(in.Parts)) {
+			b.makeRoom(typ.Key(), in.Keys[i])
+			b.makeRoom(typ.Elem(), in.Parts[i])
+		}
+	}
+}
+
+// isEqual reports whether in is a pointer equal to an earlier one.
+func (b builder) isEqual(in symex.Input) bool {
+	return slices.ContainsFunc(in.SameAs, func(same symex.SameAs) bool { return b.is(same.When) })
+}
+
+// spot returns which of in.Inside.Parts the pointer in points at, counting from
+// 1, or 0 if it isn't any of them.
+func (b builder) spot(in symex.Input) uint64 {
+	if in.Inside == nil {
+		return 0
+	}
+	return term.Eval(in.Inside.Spot, b.model)
+}
+
+// pointInside returns a pointer to part, a variable of type elem.
+func (b builder) pointInside(elem reflect.Type, part symex.Inside) reflect.Value {
+	at, path := b.room[part.Of], part.Path
+	switch {
+	case part.Of == "": // this has no way to get at it, so any other variable will have to do
+		at = reflect.New(elem).Elem()
+	case at.Kind() == reflect.Slice:
+		at, path = at.Index(path[0]), path[1:]
+	default:
+		at = at.Elem()
+	}
+	for _, i := range path {
+		if at.Kind() == reflect.Struct {
+			at = Settable(at.Field(i))
+		} else {
+			at = at.Index(i)
+		}
+	}
+	p := at.Addr().Convert(reflect.PointerTo(elem))
+	b.inside[variableAt(p)] = part.Text
+	return p
 }
 
 // value builds the Go value of type typ that in describes.
@@ -165,7 +283,7 @@ func (b builder) value(typ reflect.Type, in symex.Input) reflect.Value {
 // slice or map, and reports whether it was.
 func (b builder) setComposite(v reflect.Value, in symex.Input) bool {
 	model, typ := b.model, v.Type()
-	isNil := in.IsNil != nil && term.Eval(in.IsNil, model) == 1
+	isNil := b.is(in.IsNil)
 	switch typ.Kind() {
 	case reflect.Struct:
 		for i := range v.NumField() {
@@ -183,8 +301,7 @@ func (b builder) setComposite(v reflect.Value, in symex.Input) bool {
 		}
 	case reflect.Array, reflect.Slice:
 		if typ.Kind() == reflect.Slice && !isNil {
-			length := int(term.Eval(in.Len, model))
-			v.Set(reflect.MakeSlice(typ, length, length))
+			v.Set(b.room[in.Name])
 		}
 		for i := range v.Len() {
 			v.Index(i).Set(b.value(typ.Elem(), in.Parts[i]))
@@ -239,7 +356,10 @@ func (b builder) pointee(elem reflect.Type, in symex.Input) reflect.Value {
 			return b.pointers[same.Name].Convert(reflect.PointerTo(elem))
 		}
 	}
-	made := reflect.New(elem)
+	if spot := b.spot(in); spot > 0 {
+		return b.pointInside(elem, in.Inside.Parts[spot-1])
+	}
+	made := b.room[in.Name]
 	b.pointers[in.Name] = made // what it points at may lead back to it
 	made.Elem().Set(b.value(elem, in.Parts[0]))
 	return made

@@ -137,7 +137,7 @@ func Of(prop reflect.Value, tr *symex.Translation, deadline time.Time) (Verdict,
 	}
 	if found {
 		v := cannotProve(firing(tr.Limits, model))
-		v.Inputs = q.inputs(goArgs(tr, prop, model), model)
+		v.Inputs = q.inputsIn(prop, model)
 		return v, nil
 	}
 
@@ -241,11 +241,11 @@ func (q question) covering(proved Verdict, tooLong *term.Term) (Verdict, error) 
 	return proved, nil
 }
 
-// inputs describes args, and any rows of tables that model has.
-func (q question) inputs(args []reflect.Value, model term.Env) string {
+// inputsIn describes the inputs in model, and any rows of tables that it has.
+func (q question) inputsIn(prop reflect.Value, model term.Env) string {
 	var parts []string
-	if len(args) > 0 {
-		parts = append(parts, described(q.tr.Params, args))
+	if args, inside := goArgs(q.tr, prop, model); len(args) > 0 {
+		parts = append(parts, described(q.tr.Params, args, inside))
 	}
 	for _, r := range q.tr.Rows {
 		parts = append(parts, rowText(r, term.Eval(r.Index, model)))
@@ -272,7 +272,7 @@ func (q question) brokenOnSomeRow(prop reflect.Value, model term.Env, prefer, br
 	elsewhere := Verdict{
 		Outcome: CannotProve,
 		Reason:  q.tr.Rows[0].Name + " may be any row of its table, and one breaks this",
-		Inputs:  q.inputs(goArgs(q.tr, prop, model), model),
+		Inputs:  q.inputsIn(prop, model),
 		Remedy:  "to prove one row at a time, run each with t.Run, under a name from the row that no other has",
 	}
 	combinations := 1
@@ -308,11 +308,23 @@ func (q question) brokenOnSomeRow(prop reflect.Value, model term.Env, prefer, br
 }
 
 // broken returns the verdict for a model that breaks the property, after
-// running the real property on it, and whether that confirmed it.
+// running the real property on it, and whether that confirmed it. If this can't
+// make the inputs, as one points at something else, there is nothing to run and
+// no other row will do better.
 func (q question) broken(prop reflect.Value, model term.Env) (Verdict, bool, error) {
+	if site := firing(q.tr.Elsewhere, model); site != nil {
+		v := cannotProve(site)
+		v.Inputs = q.inputsIn(prop, model)
+		return v, true, nil
+	}
+	return q.confirmed(prop, model)
+}
+
+// confirmed is broken for inputs that this can make.
+func (q question) confirmed(prop reflect.Value, model term.Env) (Verdict, bool, error) {
 	tr := q.tr
-	args := goArgs(tr, prop, model)
-	inputs := described(tr.Params, args)
+	args, inside := goArgs(tr, prop, model)
+	inputs := described(tr.Params, args, inside)
 	returned, panicked := call(prop, args)
 
 	site := firing(tr.Panics, model)

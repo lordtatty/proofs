@@ -30,6 +30,9 @@ func (ex *exec) appended(n *node, in *ssa.Call, s, t *sliceVal, elem types.Type)
 	n.mem[array] = &compositeVal{parts: slices.Concat(old, room.parts)}
 	copied := &sliceVal{array: pointerTo(array), off: term.Int(64, 0), len: length, cap: length, capIsMin: term.True()}
 
+	for _, tg := range s.array.targets {
+		tg.obj.touched.writes(tg) // so that an input that may point into it counts as sharing it
+	}
 	if !ex.shared(n, in, s) {
 		// Appending nothing to a nil slice leaves it nil.
 		copied.array = nilWhen(term.And(s.array.isNil, term.Eq(length, term.Int(64, 0))), array)

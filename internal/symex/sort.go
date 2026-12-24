@@ -106,10 +106,15 @@ func (st *sorter) lessOf(n *node) [][]*term.Term {
 }
 
 // changed reports whether after holds anything different from before, for
-// what before holds.
+// what before holds and for what never changed until then.
 func changed(before, after memory) bool {
 	for obj, v := range before {
 		if w, ok := after[obj]; !ok || w != v {
+			return true
+		}
+	}
+	for obj := range after {
+		if _, ok := before[obj]; !ok && obj.fixed != nil {
 			return true
 		}
 	}

@@ -6,7 +6,9 @@ import (
 	"math"
 	"reflect"
 	"runtime"
+	"slices"
 	"testing"
+	"unsafe"
 
 	"github.com/lordtatty/proofs/internal/locate"
 	"github.com/lordtatty/proofs/internal/symex"
@@ -107,7 +109,10 @@ func agreement(f, g reflect.Value) reflect.Value {
 	typ := reflect.FuncOf(in, []reflect.Type{reflect.TypeFor[bool]()}, false)
 	return reflect.MakeFunc(typ, func(args []reflect.Value) []reflect.Value {
 		var copied []reflect.Value
-		copies := copier{}
+		var copies copier
+		for _, arg := range args {
+			copies.find(arg)
+		}
 		for _, arg := range args {
 			copied = append(copied, copies.of(arg))
 		}
@@ -144,45 +149,114 @@ func agree(a, b reflect.Value) bool {
 	return a.Equal(b)
 }
 
-// copier copies inputs. It has the copy of each variable that a pointer has led
-// to so far, so that equal pointers stay equal.
-type copier map[any]reflect.Value
+// copier copies inputs. Pointers that are equal, or that point inside something
+// else in the inputs, do so in the copy too.
+type copier struct{ blocks []block }
+
+// block is memory that a pointer or slice in the inputs leads to: count
+// variables in a row.
+type block struct {
+	from  unsafe.Pointer
+	size  uintptr
+	typ   reflect.Type // of each variable
+	count int
+	to    reflect.Value // a slice of the copies, once there are any
+}
+
+// find adds every block that v leads to, except those inside others.
+func (c *copier) find(v reflect.Value) {
+	switch v.Kind() {
+	case reflect.Struct:
+		for _, field := range v.Fields() {
+			c.find(field)
+		}
+	case reflect.Array:
+		for i := range v.Len() {
+			c.find(v.Index(i))
+		}
+	case reflect.Slice:
+		if v.Len() > 0 && c.add(v.Index(0), v.Len()) {
+			for i := range v.Len() {
+				c.find(v.Index(i))
+			}
+		}
+	case reflect.Pointer:
+		if !v.IsNil() && c.add(v.Elem(), 1) {
+			c.find(v.Elem())
+		}
+	case reflect.Map:
+		for _, val := range v.Seq2() {
+			c.find(val)
+		}
+	}
+}
+
+// add adds the count variables that start with first, and reports whether they
+// weren't all in some block already.
+func (c *copier) add(first reflect.Value, count int) bool {
+	b := block{from: first.Addr().UnsafePointer(), size: first.Type().Size() * uintptr(count), typ: first.Type(), count: count}
+	if slices.ContainsFunc(c.blocks, func(known block) bool { return known.holds(b.from, b.size) }) {
+		return false
+	}
+	c.blocks = slices.DeleteFunc(c.blocks, func(known block) bool { return b.holds(known.from, known.size) })
+	c.blocks = append(c.blocks, b)
+	return true
+}
+
+// holds reports whether b has all of the size bytes at from.
+func (b block) holds(from unsafe.Pointer, size uintptr) bool {
+	return uintptr(from) >= uintptr(b.from) && uintptr(from)+size <= uintptr(b.from)+b.size
+}
+
+// at returns the copy of the variable of type typ at from, which is in a block.
+func (c *copier) at(from unsafe.Pointer, typ reflect.Type) reflect.Value {
+	i := slices.IndexFunc(c.blocks, func(b block) bool { return b.holds(from, typ.Size()) })
+	b := &c.blocks[i]
+	if !b.to.IsValid() {
+		b.to = reflect.MakeSlice(reflect.SliceOf(b.typ), b.count, b.count)
+		of := reflect.SliceAt(b.typ, b.from, b.count)
+		for i := range b.count {
+			b.to.Index(i).Set(c.of(of.Index(i)))
+		}
+	}
+	offset := uintptr(from) - uintptr(b.from)
+	return reflect.NewAt(typ, unsafe.Add(b.to.UnsafePointer(), offset))
+}
 
 // of returns a copy of v that shares no memory with it.
-func (made copier) of(v reflect.Value) reflect.Value {
-	c := reflect.New(v.Type()).Elem()
-	c.Set(v)
+func (c *copier) of(v reflect.Value) reflect.Value {
+	copied := reflect.New(v.Type()).Elem()
+	copied.Set(v)
 	switch v.Kind() {
 	case reflect.Struct:
 		for i := range v.NumField() {
-			field := verdict.Settable(c.Field(i))
-			field.Set(made.of(field))
+			field := verdict.Settable(copied.Field(i))
+			field.Set(c.of(field))
 		}
-	case reflect.Array, reflect.Slice:
-		if v.Kind() == reflect.Slice && !v.IsNil() {
-			c.Set(reflect.MakeSlice(v.Type(), v.Len(), v.Len()))
-		}
+	case reflect.Array:
 		for i := range v.Len() {
-			c.Index(i).Set(made.of(v.Index(i)))
+			copied.Index(i).Set(c.of(v.Index(i)))
+		}
+	case reflect.Slice:
+		switch {
+		case v.IsNil():
+		case v.Len() == 0:
+			copied.Set(reflect.MakeSlice(v.Type(), 0, 0))
+		default:
+			first := c.at(v.UnsafePointer(), v.Type().Elem())
+			copied.Set(reflect.SliceAt(v.Type().Elem(), first.UnsafePointer(), v.Len()).Convert(v.Type()))
 		}
 	case reflect.Pointer:
-		if v.IsNil() {
-			break
+		if !v.IsNil() {
+			copied.Set(c.at(v.UnsafePointer(), v.Type().Elem()).Convert(v.Type()))
 		}
-		to, ok := made[v.UnsafePointer()]
-		if !ok {
-			to = reflect.New(v.Type().Elem())
-			to.Elem().Set(made.of(v.Elem()))
-			made[v.UnsafePointer()] = to
-		}
-		c.Set(to.Convert(v.Type())) // another pointer type with the same base type may have led to it
 	case reflect.Map:
 		if !v.IsNil() {
-			c.Set(reflect.MakeMap(v.Type()))
+			copied.Set(reflect.MakeMap(v.Type()))
 			for key, val := range v.Seq2() {
-				c.SetMapIndex(key, made.of(val))
+				copied.SetMapIndex(key, c.of(val))
 			}
 		}
 	}
-	return c
+	return copied
 }

@@ -49,9 +49,9 @@ func Rechecked(prop reflect.Value, tr *symex.Translation, deadline time.Time, pr
 		case panicked == LeftOut:
 			continue
 		case panicked != nil:
-			return Verdict{Outcome: InternalError, Inputs: described(q.tr.Params, args), Reason: fmt.Sprint("panics: ", panicked)}, n + 1, of
+			return Verdict{Outcome: InternalError, Inputs: described(q.tr.Params, args, nil), Reason: fmt.Sprint("panics: ", panicked)}, n + 1, of
 		case !returned:
-			return Verdict{Outcome: InternalError, Inputs: described(q.tr.Params, args), Reason: "returns false"}, n + 1, of
+			return Verdict{Outcome: InternalError, Inputs: described(q.tr.Params, args, nil), Reason: "returns false"}, n + 1, of
 		}
 	}
 	return proved, of, of
