@@ -6,8 +6,12 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"io"
 	"math"
+	"os"
+	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,11 +32,35 @@ func build(t *testing.T, src string) *ssa.Package {
 	f, err := parser.ParseFile(fset, "p.go", src, parser.SkipObjectResolution)
 	require.NoError(t, err)
 	pkg, _, err := ssautil.BuildPackage(
-		&types.Config{Importer: importer.Default()},
+		&types.Config{Importer: imports(t, fset, src)},
 		fset, types.NewPackage("p", "p"), []*ast.File{f}, ssa.SanityCheckFunctions|ssa.InstantiateGenerics)
 	require.NoError(t, err)
 	return pkg
 }
+
+// imports returns what finds the packages that src imports.
+func imports(t *testing.T, fset *token.FileSet, src string) types.Importer {
+	t.Helper()
+	if !strings.Contains(src, `"golang.org/x/`) {
+		return importer.Default() // which only knows the standard library
+	}
+	files, err := exported()
+	require.NoError(t, err)
+	return importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) {
+		return os.Open(files[path])
+	})
+}
+
+// exported finds the compiled types of errgroup and all that it imports.
+var exported = sync.OnceValues(func() (map[string]string, error) {
+	out, err := exec.Command("go", "list", "-export", "-deps", "-f", "{{.ImportPath}} {{.Export}}", "golang.org/x/sync/errgroup", "errors").Output()
+	files := map[string]string{}
+	for line := range strings.Lines(string(out)) {
+		path, file, _ := strings.Cut(strings.TrimSpace(line), " ")
+		files[path] = file
+	}
+	return files, err //nolint:wrapcheck // the test only prints it
+})
 
 func translate(t *testing.T, pkg *ssa.Package, name string) *symex.Translation {
 	t.Helper()
@@ -1086,8 +1114,8 @@ func Channels(x int) bool {
 	return true
 }
 
-func Goroutine(x int) bool {
-	go Two(x)
+func Goroutine(m map[int]int) bool {
+	go delete(m, 1)
 	return true
 }
 
@@ -1689,7 +1717,7 @@ func TestUnsupported(t *testing.T) {
 		{"Two", "function must return at most one value: Two", "Two(x int)"},
 		{"Elsewhere", "calling math/bits.OnesCount, as its Go source isn't available", "bits.OnesCount(x)"},
 		{"Channels", "channels", "make(chan int"},
-		{"Goroutine", "goroutines", "go Two(x)"},
+		{"Goroutine", "go with the built-in function delete", "go delete(m, 1)"},
 		{"Global", "package-level variable limit, which other code may change", "return x < limit"},
 		{"Sorted", "calling slices.Sort, as its Go source isn't available", "slices.Sort(xs)"},
 		{"NoSource", "calling NoSource, as its Go source isn't available", "NoSource(x int)"},

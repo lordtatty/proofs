@@ -35,6 +35,7 @@ type memory map[*object]value
 // load returns what p points at.
 func (m memory) load(p *pointerVal) value {
 	if _, changed := m[p.tableObject()]; p.table != nil && !changed {
+		m.used(target{when: term.True(), obj: p.tableObject()}, reads)
 		return lookedUp(p.table.parts, p.index)
 	}
 	var conds []*term.Term
@@ -65,10 +66,11 @@ func (m memory) store(p *pointerVal, v value) {
 	for _, tg := range p.targets {
 		tg.obj.touched.writes(tg)
 		stored := v
+		m.used(tg, writes)
 		if !tg.when.IsTrue() {
-			stored = ite(tg.when, v, m.at(tg))
+			stored = ite(tg.when, v, m.peek(tg))
 		}
-		m[tg.obj] = replaced(m.at(target{obj: tg.obj}), tg.path, stored)
+		m[tg.obj] = replaced(m.peek(target{obj: tg.obj}), tg.path, stored)
 	}
 }
 
@@ -77,7 +79,7 @@ func (m memory) slot(s *sliceVal, i *term.Term) *pointerVal {
 	p := &pointerVal{isNil: term.False()}
 	for _, tg := range s.array.targets {
 		array := &pointerVal{targets: []target{tg}}
-		size := len(m.at(tg).(*compositeVal).parts)
+		size := len(m.peek(tg).(*compositeVal).parts)
 		element := array.element(term.Add(s.off, i), size)
 		if len(s.array.targets) == 1 {
 			return element
@@ -101,6 +103,13 @@ func (m memory) makeRoom(p *pointerVal, more *compositeVal) {
 
 // at returns what tg holds.
 func (m memory) at(tg target) value {
+	m.used(tg, reads)
+	return m.peek(tg)
+}
+
+// peek is at for symex itself to use, where the code being followed doesn't read
+// what tg holds.
+func (m memory) peek(tg target) value {
 	v, ok := m[tg.obj]
 	if !ok {
 		v = tg.obj.fixed

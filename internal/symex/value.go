@@ -23,6 +23,7 @@ import (
 //   - *deferVal, the calls that a function has deferred
 //   - *errorVal, which only a modelledError or inputError points at
 //   - zoneVal, which only a time.Location holds
+//   - *threadsVal, which only threadsAt holds
 //   - *iterator, for a range loop over a string
 //   - *mapIterator, for a range loop over a map
 //
@@ -531,7 +532,7 @@ func zeroValue(fn *ssa.Function, typ types.Type, pos token.Pos) value {
 		return &pointerVal{isNil: term.True()}
 	}
 	switch u := typ.Underlying().(type) {
-	case *types.Pointer, *types.Map:
+	case *types.Pointer, *types.Map, *types.Chan:
 		return &pointerVal{isNil: term.True()}
 	case *types.Slice:
 		return nilSlice()
@@ -604,6 +605,8 @@ func ite(cond *term.Term, a, b value) value {
 		return iteMap(cond, a, b.(*mapVal))
 	case *deferVal:
 		return iteDefers(cond, a, b.(*deferVal))
+	case *threadsVal:
+		return iteThreads(cond, a, b.(*threadsVal))
 	case *iterator, *mapIterator:
 		return a // left over from a loop that has ended, so nothing uses it
 	}
@@ -632,7 +635,7 @@ func (ex *exec) equal(n *node, pos token.Pos, typ types.Type, a, b value) *term.
 		return ex.sameHeld(n, pos, a.(*interfaceVal), b.(*interfaceVal))
 	case *types.Signature: // Go only compares functions with nil
 		return term.And(a.(*funcVal).isNil, b.(*funcVal).isNil)
-	case *types.Map: // Go only compares maps with nil
+	case *types.Map, *types.Chan: // Go only compares maps with nil, and only errgroup has channels here
 		return samePointer(a.(*pointerVal), b.(*pointerVal))
 	case *types.Slice: // Go only compares slices with nil
 		return samePointer(a.(*sliceVal).array, b.(*sliceVal).array)

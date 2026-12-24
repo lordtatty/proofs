@@ -39,12 +39,12 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: compare random programs with compiled Go
+      - name: compare random programs with compiled Go, and those with goroutines with every order
         env:
           RUN: ${{ github.run_id }}
         run: |
           for i in $(seq 20); do
-            go test ./internal/symex -run '^TestTranslatedProgramsDoWhatCompiledGoDoes$' -programs.seed "$RUN$i" -programs.count 1000
+            go test ./internal/symex -run '^(TestTranslatedProgramsDoWhatCompiledGoDoes|TestGoroutinesAreCoveredInEveryOrder)$' -programs.seed "$RUN$i" -programs.count 1000
           done
 
   claims:

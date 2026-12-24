@@ -272,7 +272,22 @@ It never passes without a proof.
   `t.Context()` or `context.WithCancel`, which use channels. A proof covers every
   row of a table, or just its own row inside `t.Run(tt.name, ...)`, if no other
   row has that name.
-- **Not supported:** complex numbers, channels and goroutines, and `defer` or `recover`
+- **Goroutines** work if the code waits for them with a `sync.WaitGroup` or an
+  `errgroup.Group`, `SetLimit` and `WithContext` included. A proof covers every
+  order they could run in, not just the ones that a test run happens to see. No
+  goroutine may use a variable that another may be changing, so give each a
+  variable or an element of its own, as in `out[i] = v`. Two goroutines can't
+  write to one map, as Go doesn't allow that either. If the
+  proof can't rule out a data race, it fails with "cannot prove" and says which
+  goroutine is in the way. The same goes for one that panics, that may never end,
+  or that is still running when the property ends. `errgroup`'s `Wait` returns the
+  error of whichever goroutine fails first, so a rule may say that there is an
+  error, but not which of several it is. Inside a goroutine, use `ctx.Err()`, as
+  `ctx.Done()` is a channel, and check results with `prove.Check` after waiting.
+  For a group with `SetLimit`, call `Go` only in the goroutine that set the
+  limit, as others could wait for each other for ever.
+  Mutexes, `sync.Once`, `sync/atomic` and `TryGo` aren't supported.
+- **Not supported:** complex numbers, channels, and `defer` or `recover`
   inside a range over a function.
 - **Calls to other packages** are followed, including into the standard
   library and other modules, but only work if everything they use is

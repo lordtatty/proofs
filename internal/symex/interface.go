@@ -184,5 +184,9 @@ func (ex *exec) methodOf(n *node, in ssa.CallInstruction, h held, method *types.
 		return ex.textOf(h.val.(*pointerVal), in.Pos())
 	}
 	sel := ex.fn.Prog.MethodSets.MethodSet(h.typ).Lookup(method.Pkg(), method.Name())
-	return ex.result(n, in, closure{fn: ex.fn.Prog.MethodValue(sel)}, slices.Concat([]value{h.val}, args))
+	fn := ex.fn.Prog.MethodValue(sel)
+	if v, ok := ex.threadCall(modelledCall{n: n, in: in, callee: fn, name: fn.String(), args: slices.Concat([]value{h.val}, args)}); ok {
+		return v
+	}
+	return ex.result(n, in, closure{fn: fn}, slices.Concat([]value{h.val}, args))
 }

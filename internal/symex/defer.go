@@ -100,6 +100,8 @@ func (ex *exec) runDeferred(n *node) {
 func (ex *exec) callDeferred(n *node, d deferredCall, panicking *term.Term, with *interfaceVal) (goesOn func(memory) *term.Term) {
 	n.stoppable = &object{name: "panic"}
 	n.mem[n.stoppable] = &compositeVal{parts: []value{panicking, with}}
+	defer n.mem.setAside()()
+	defer func() { ex.placeUses(n, d.in.Pos()) }()
 	goesOn = func(mem memory) *term.Term { return mem[n.stoppable].(*compositeVal).parts[0].(*term.Term) }
 
 	b, ok := d.in.Call.Value.(*ssa.Builtin)
@@ -170,6 +172,7 @@ func (ex *exec) afterPanics(entry *node) {
 	n.block, n.env = ex.fn.Recover, maps.Clone(entry.env)
 	for _, instr := range n.block.Instrs {
 		ex.instruction(n, instr)
+		ex.placeUses(n, instrPos(instr))
 	}
 	// It comes first, as what the other returns say isn't so after a panic.
 	last := len(ex.returns) - 1

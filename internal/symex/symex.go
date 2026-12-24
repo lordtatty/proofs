@@ -253,6 +253,7 @@ func (t *translator) property(fn *ssa.Function, opts Options) (*Translation, []*
 	}
 	prop := t.captured(fn, in.mem)
 	t.link(in, prop)
+	in.mem.allowThreads()
 	out := t.call(prop, args, in.mem, nil)
 	result, ok := out.result.(*term.Term)
 	if fn.Signature.Results().Len() == 0 { // it says what is right with prove.Check
@@ -262,6 +263,7 @@ func (t *translator) property(fn *ssa.Function, opts Options) (*Translation, []*
 		unsupported(fn, fn.Pos(), "function must return an integer or bool: "+fn.Name())
 	}
 	out.checks = append(out.checks, checksWritten(fn)...)
+	out.limits = append(out.limits, out.leftRunning(fn)...)
 	tr := t.translation(params, in, out, result, opts)
 	tr.ReturnsNothing = fn.Signature.Results().Len() == 0
 	return tr, []*inputs{in}
@@ -555,6 +557,7 @@ func (ex *exec) run(n *node, entryEnv env, entryMem memory) {
 		}
 		ex.t.giveUpIfLate()
 		ex.instruction(n, instr)
+		ex.placeUses(n, instrPos(instr))
 		if n.reach.IsFalse() {
 			return
 		}
@@ -673,6 +676,8 @@ func (ex *exec) acted(n *node, instr ssa.Instruction) bool {
 		// Control flow is handled by the unfolded graph's edges.
 	case *ssa.Defer:
 		ex.postpone(n, in)
+	case *ssa.Go:
+		ex.started(n, in)
 	case *ssa.RunDefers:
 		ex.runDeferred(n)
 	case *ssa.Return:
@@ -782,8 +787,6 @@ func feature(instr ssa.Instruction) string {
 	switch instr.(type) {
 	case *ssa.MakeChan, *ssa.Send, *ssa.Select:
 		return "channels"
-	case *ssa.Go:
-		return "goroutines"
 	}
 	return fmt.Sprintf("instruction %q", instr)
 }
@@ -1078,6 +1081,9 @@ func (ex *exec) unOp(n *node, in *ssa.UnOp) value {
 	if in.Op == token.MUL {
 		return ex.loaded(n, ex.dereferenced(n, in.X, sourcePos(in)), in.Type(), in.Pos())
 	}
+	if in.Op == token.ARROW {
+		unsupported(ex.fn, in.Pos(), "channels")
+	}
 	x := ex.scalar(n, in.X)
 	switch in.Op {
 	case token.SUB:
@@ -1187,6 +1193,7 @@ func (ex *exec) result(n *node, in ssa.CallInstruction, c closure, args []value)
 		panic(noSource(callee, ex.fn, in.Pos()))
 	}
 
+	defer n.mem.setAside()()
 	ex.t.callers = append(ex.t.callers, frame{ex, n, in})
 	stoppable := n.stoppable
 	if stoppable == nil && isWrapper(ex.fn) {

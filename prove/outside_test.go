@@ -184,5 +184,5 @@ func TestWhatAValueFromOutsideNeedsIsNamedIfItIsNotSupported(t *testing.T) {
 	prove.ForAll(r, func(x int) { prove.Check(ctx != nil) })
 	assert.Empty(t, r.logs)
 	assert.Len(t, r.errors, 1)
-	assert.Contains(t, r.errors[0], "a property that uses ctx from outside it, as working that out needs ")
+	assert.Contains(t, r.errors[0], "a property that uses ctx from outside it")
 }

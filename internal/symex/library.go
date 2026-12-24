@@ -18,8 +18,8 @@ func (ex *exec) modelled(n *node, in ssa.CallInstruction, callee *ssa.Function, 
 	if generic := callee.Origin(); generic != nil {
 		callee = generic
 	}
-	c := modelledCall{n: n, in: in, name: callee.String(), args: args}
-	for _, model := range []func(modelledCall) (value, bool){ex.textCall, ex.foldCall, ex.builderCall, ex.mathCall, ex.timeCall, ex.errorCall, ex.formatCall, ex.sortCall, ex.reflectCall} {
+	c := modelledCall{n: n, in: in, callee: callee, name: callee.String(), args: args}
+	for _, model := range []func(modelledCall) (value, bool){ex.textCall, ex.foldCall, ex.builderCall, ex.mathCall, ex.timeCall, ex.errorCall, ex.formatCall, ex.sortCall, ex.reflectCall, ex.threadCall} {
 		if v, ok := model(c); ok {
 			return v, true
 		}
@@ -30,10 +30,11 @@ func (ex *exec) modelled(n *node, in ssa.CallInstruction, callee *ssa.Function, 
 // modelledCall is a call that modelled may translate. name is the callee's,
 // as ssa writes it.
 type modelledCall struct {
-	n    *node
-	in   ssa.CallInstruction
-	name string
-	args []value
+	n      *node
+	in     ssa.CallInstruction
+	callee *ssa.Function
+	name   string
+	args   []value
 }
 
 func (c modelledCall) pos() token.Pos { return c.in.Pos() }

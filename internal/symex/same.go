@@ -38,11 +38,14 @@ func (t *translator) same(f, g *ssa.Function, opts Options) (*Translation, []*in
 	maps.Copy(in.mem, t.seenMem)
 	t.link(in, one, other)
 	t.link(copied, one, other)
+	in.mem.allowThreads()
+	copied.mem.allowThreads()
 	first := t.call(one, args, in.mem, nil)
 	ex.include(n, first)
 	second := t.call(other, copiedArgs, copied.mem, nil)
 	ex.include(n, second)
 
+	ex.out.limits = slices.Concat(ex.out.limits, first.leftRunning(f), second.leftRunning(g))
 	ex.out.checks = append(ex.out.checks, slices.Concat(checksWritten(f), checksWritten(g))...)
 
 	for i, e := range copied.errors {

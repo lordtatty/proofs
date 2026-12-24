@@ -66,7 +66,9 @@ func (ex *exec) appended(n *node, in *ssa.Call, s, t *sliceVal, elem types.Type)
 // array behind s.
 func (ex *exec) shared(n *node, in *ssa.Call, s *sliceVal) bool {
 	used := inUse(append(slices.Clone(ex.t.callers), frame{ex, n, in}), n.mem)
-	return slices.ContainsFunc(s.array.targets, func(tg target) bool { return used[tg.obj] })
+	return slices.ContainsFunc(s.array.targets, func(tg target) bool {
+		return used[tg.obj] || n.mem.threads() != nil && n.mem.threads().mayBeInUse(tg.obj)
+	})
 }
 
 // copyInto handles copy(dst, src), and returns how many elements it copies.
@@ -88,7 +90,7 @@ func (ex *exec) elementsWhere(n *node, cond *term.Term, s *sliceVal, elem types.
 	ex.reachesInto(n, s, cond, s.len, pos)
 	most := 0
 	for _, tg := range s.array.targets {
-		most = max(most, len(n.mem.at(tg).(*compositeVal).parts))
+		most = max(most, len(n.mem.peek(tg).(*compositeVal).parts))
 	}
 	if s.len.Kind() == term.KindConst {
 		most = max(min(most, int(s.len.Value())), 0) // it is negative only where the code has panicked

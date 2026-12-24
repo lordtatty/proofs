@@ -87,6 +87,10 @@ func translated(t *testing.T, src string) (*formulas, error) {
 	if err != nil {
 		return nil, err
 	}
+	return formulasOf(tr, deadline), nil
+}
+
+func formulasOf(tr *symex.Translation, deadline time.Time) *formulas {
 	f := &formulas{Translation: tr, panics: fires(tr.Panics), unclear: fires(tr.Limits), misplaced: term.False(), deadline: deadline}
 	for _, v := range tr.Vars {
 		if v != tr.Params[0].Var && v != tr.Params[1].Var {
@@ -98,7 +102,7 @@ func translated(t *testing.T, src string) (*formulas, error) {
 			f.misplaced = term.Or(f.misplaced, p.When)
 		}
 	}
-	return f, nil
+	return f
 }
 
 // compare checks the formulas for the program src against what it did, with
