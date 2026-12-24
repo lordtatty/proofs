@@ -76,16 +76,21 @@ func (u *uses) reads(instr ssa.Instruction, v ssa.Value) bool {
 		return u.readOnly(in.(ssa.Value))
 	case *ssa.Field, *ssa.Index, *ssa.Lookup, *ssa.Extract, *ssa.ChangeType, *ssa.ChangeInterface, *ssa.MakeInterface, *ssa.TypeAssert:
 		return !holdsReference(in.(ssa.Value).Type()) || u.readOnly(in.(ssa.Value))
-	case *ssa.Store:
-		return in.Addr != v && u.storedReadOnly(in)
-	case *ssa.MapUpdate:
-		return in.Map != v && u.storedReadOnly(in)
+	case *ssa.Store, *ssa.MapUpdate:
+		return !changes(in, v) && u.storedReadOnly(in)
 	case *ssa.Return:
 		return u.resultReadOnly(in.Parent())
+	case *ssa.MakeClosure:
+		return u.capturedReadOnly(in, v)
 	case ssa.CallInstruction:
 		return u.readsArg(in.Common(), v)
 	}
 	return false
+}
+
+// changes reports whether instr, a Store or MapUpdate, writes straight to v.
+func changes(instr ssa.Instruction, v ssa.Value) bool {
+	return *instr.Operands(nil)[0] == v
 }
 
 // storedReadOnly reports whether what instr stores somewhere is only read
@@ -137,6 +142,21 @@ func (u *uses) copyReadOnly(at ssa.Value) bool {
 	})
 }
 
+// capturedReadOnly reports whether the closure made only reads what v, which it
+// captures, leads to.
+func (u *uses) capturedReadOnly(made *ssa.MakeClosure, v ssa.Value) bool {
+	fn := made.Fn.(*ssa.Function)
+	if len(fn.Blocks) == 0 {
+		return false
+	}
+	for i, bound := range made.Bindings {
+		if bound == v && !u.readOnly(fn.FreeVars[i]) {
+			return false
+		}
+	}
+	return true
+}
+
 // resultReadOnly reports whether every caller of fn only reads what its results
 // lead to. It gives up on methods, closures and generic functions, as their
 // callers are harder to find.
@@ -168,6 +188,9 @@ func (u *uses) readsArg(call *ssa.CallCommon, v ssa.Value) bool {
 	callee := call.StaticCallee()
 	if callee == nil {
 		return false
+	}
+	if callee.String() == "reflect.DeepEqual" { // too hard to follow, but it only reads
+		return true
 	}
 	if !hasSource(callee) {
 		u.noSource = callee

@@ -160,7 +160,7 @@ func TestPropertyUsingVariablesThatMayChangeIsNotProved(t *testing.T) {
 	assert.Empty(t, r.logs)
 	assert.Len(t, r.errors, 8)
 	for _, e := range r.errors {
-		assert.Regexp(t, `^cannot prove: func_test\.go:\d+:\d+: unsupported: a property that uses \w+ from outside it, which isn't set just once, before it, to a constant, a function or a row of a table of them$`, e)
+		assert.Regexp(t, `^cannot prove: func_test\.go:\d+:\d+: unsupported: a property that uses \w+ from outside it, which isn't set just once, before it, to a value worked out from constants, a function or a row of a table of them$`, e)
 	}
 }
 

@@ -225,15 +225,24 @@ var mutants = []mutant{
 		"if false {", "-run=^TestLoopWithTwoWaysIn ./prove"},
 
 	// Variables from outside the property.
-	{"a row is read after its table has changed", "internal/symex/table.go",
+	{"a row is read after its table has changed", "internal/symex/literal.go",
 		"return !comesBefore(step, user)",
 		"return false", "-run=^TestARowReadBeforeItsTableChanges ./prove"},
-	{"pointers from a table differ each time it is read", "internal/symex/table.go",
+	{"pointers from a table differ each time it is read", "internal/symex/literal.go",
 		"done[step] = true",
 		"_ = step", "-run=^TestPointersFromOneTable ./prove"},
-	{"a closure called to make a row changes nothing", "internal/symex/table.go",
+	{"a closure called to make a row changes nothing", "internal/symex/literal.go",
 		"if keepsState(n, steps) {",
 		"if keepsState(n, steps) && n == nil {", "-run=^TestARowMadeByAClosure ./prove"},
+	{"what an outside value leads to never changes", "internal/symex/literal.go",
+		"if _, ok := n.mem[obj]; ok {",
+		"if _, ok := n.mem[obj]; ok && n == nil {", "-run=^TestValuesFromOutside ./prove"},
+	{"a closure never changes a struct from outside it", "internal/symex/uses.go",
+		"if bound == v && !u.readOnly(fn.FreeVars[i]) {",
+		"if bound == v && !u.readOnly(fn.FreeVars[i]) && v == nil {", "-run=^TestValuesFromOutside ./prove"},
+	{"a variable is read after changes that come later", "internal/symex/literal.go",
+		"if reads && (isCall",
+		"if reads && !reads && (isCall", "-run=^TestValuesFromOutside ./prove"},
 
 	// The span of numbers that a term can be in.
 	{"a sum that wraps round keeps its span", "internal/symex/span.go",

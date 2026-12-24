@@ -2,6 +2,7 @@ package symex
 
 import (
 	"go/token"
+	"go/types"
 	"slices"
 
 	"golang.org/x/tools/go/ssa"
@@ -62,9 +63,13 @@ func (c *captures) variable(fn *ssa.Function, i int) value {
 	if obj, ok := c.seen[addr]; ok {
 		return pointerTo(obj)
 	}
+	user := c.made[addr.Parent()]
+	if _, ok := source(addr, user); !ok && isBuiltInPlace(addr) {
+		return c.literal(addr, user, name).val
+	}
 	obj := &object{name: name}
 	c.seen[addr] = obj // first, as a function may use the variable it is in
-	c.mem[obj] = c.held(addr, c.made[addr.Parent()], name)
+	c.mem[obj] = c.held(addr, user, name)
 	return pointerTo(obj)
 }
 
@@ -82,22 +87,41 @@ func (c *captures) declared(free *ssa.FreeVar, name string) *ssa.Alloc {
 	return nil
 }
 
-// held returns what the variable at addr, which is only set once, holds when
-// user runs.
-func (c *captures) held(addr *ssa.Alloc, user ssa.Instruction, name string) value {
-	return c.value(c.source(addr, user, name), name)
+// isBuiltInPlace reports whether addr is a struct or array, whose literal sets
+// one part of the variable at a time.
+func isBuiltInPlace(addr *ssa.Alloc) bool {
+	switch addr.Type().Underlying().(*types.Pointer).Elem().Underlying().(type) {
+	case *types.Struct, *types.Array:
+		return true
+	}
+	return false
 }
 
-// source is held, but returns where the value comes from.
-func (c *captures) source(addr *ssa.Alloc, user ssa.Instruction, name string) ssa.Value {
+// held returns what the variable at addr holds when user runs.
+func (c *captures) held(addr *ssa.Alloc, user ssa.Instruction, name string) value {
+	from, ok := source(addr, user)
+	switch {
+	case ok:
+		return c.value(from, user, name)
+	case isBuiltInPlace(addr):
+		made := c.literal(addr, user, name)
+		return made.mem.load(made.val.(*pointerVal))
+	}
+	c.giveUp(name)
+	return nil
+}
+
+// source returns where the value that the variable at addr holds when user runs
+// comes from, if it is only set once.
+func source(addr *ssa.Alloc, user ssa.Instruction) (from ssa.Value, ok bool) {
 	set := onlyStore(addr)
 	if set == nil || !comesBefore(set, user) {
-		c.giveUp(name)
+		return nil, false
 	}
 	if set.Block() != addr.Block() && inLoop(set.Block()) { // it may hold what an earlier round set
-		c.giveUp(name)
+		return nil, false
 	}
-	return set.Val
+	return set.Val, true
 }
 
 // inLoop reports whether b can run more than once in a call.
@@ -137,14 +161,15 @@ func (c *captures) loaded(addr ssa.Value, load ssa.Instruction, name string) val
 	return nil
 }
 
-func (c *captures) value(v ssa.Value, name string) value {
+// value returns what v is when user, in the same function, uses it.
+func (c *captures) value(v ssa.Value, user ssa.Instruction, name string) value {
 	switch v := v.(type) {
 	case *ssa.Const:
 		return c.ex.constant(v)
 	case *ssa.Function:
 		return funcOf(v)
 	case *ssa.ChangeType:
-		return c.value(v.X, name)
+		return c.value(v.X, user, name)
 	case *ssa.MakeClosure:
 		made := c.closure(v.Fn.(*ssa.Function))
 		return funcOf(made.fn, made.free...)
@@ -164,12 +189,11 @@ func (c *captures) value(v ssa.Value, name string) value {
 			return tb.at(tb.vals)
 		}
 	}
-	c.giveUp(name)
-	return nil
+	return c.literal(v, user, name).val
 }
 
 func (c *captures) giveUp(name string) {
-	unsupported(c.ex.fn, c.ex.fn.Pos(), "a property that uses "+name+" from outside it, which isn't set just once, before it, to a constant, a function or a row of a table of them")
+	unsupported(c.ex.fn, c.ex.fn.Pos(), "a property that uses "+name+" from outside it, which isn't set just once, before it, to a value worked out from constants, a function or a row of a table of them")
 }
 
 // onlyStore returns the only instruction that may change the variable at addr,

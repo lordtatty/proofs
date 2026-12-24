@@ -247,6 +247,10 @@ It never passes without a proof.
   to, such as the elements of a slice. If any code might change one, a proof
   that reads it can't pass. Nor can it if the first value isn't certain, such
   as one that depends on map order.
+- **Variables of the test** work if they are set once, before the property, to
+  a function literal, a row of a table, or a value worked out from constants,
+  and nothing changes them. `ctx := context.Background()` does, but not
+  `t.Context()` or `context.WithCancel`, which use channels.
 - **Not supported:** complex numbers, channels and goroutines, and `defer` or `recover`
   inside a range over a function.
 - **Calls to other packages** are followed, including into the standard

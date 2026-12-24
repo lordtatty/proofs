@@ -71,8 +71,10 @@ rules.
   `After` use when both times have one. Saved times don't, so use `t.Round(0)`
   to leave the reading out.
 - It can use a variable of the test only if that is set once, before it, to a
-  constant, a function literal, such as a helper, or a row of a table. Pass
-  anything else as a parameter.
+  function literal, such as a helper, a row of a table, or a value worked out
+  from constants, such as `[]string{"a", "b"}` or `context.Background()`.
+  Nothing may change it afterwards, in the test or in the property. Pass anything
+  else as a parameter.
 - In a table-driven test, each proof covers every row of the table, as it can't
   tell which one the test has got to. If any row breaks the rule, the proof
   fails for all of them, and the message says which row it was.

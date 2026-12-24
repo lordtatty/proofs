@@ -159,7 +159,7 @@ func TestRowsThatMayChangeAreNotProved(t *testing.T) {
 	assert.Empty(t, r.logs)
 	assert.Len(t, r.errors, 18)
 	for _, e := range r.errors {
-		assert.Contains(t, e, "from outside it, which isn't set just once, before it, to a constant, a function or a row of a table of them")
+		assert.Contains(t, e, "from outside it, which isn't set just once, before it, to a value worked out from constants, a function or a row of a table of them")
 	}
 }
 

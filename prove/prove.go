@@ -87,8 +87,9 @@ import (
 // Go visits the entries of a map in any order. A proof covers every order.
 //
 // It can use a variable of the surrounding test that is set just once, before
-// it, to a constant, a function literal or a row of a table. A proof covers
-// every row of the table.
+// it, to a function literal, a row of a table, or a value worked out from
+// constants, such as []string{"a", "b"} or context.Background(). Nothing may
+// change what it leads to. A proof covers every row of the table.
 //
 // ForAll passes silently when the property is proved (go test -v shows
 // "proved for all inputs", and any MaxLength). Otherwise it marks t as failed, with one of:
