@@ -168,26 +168,69 @@ func verdictUsing(prop reflect.Value, cfg config, finder *locate.Finder, find fu
 	if err != nil {
 		return verdict.Verdict{}, err
 	}
-	start := time.Now()
-	limits := cfg.limits()
-	tr, err := translate(limits)
-	if errors.Is(err, solve.ErrOutOfTime) {
-		return cfg.gaveUp(verdict.Hardest(nil, err)), nil
-	}
-	if err != nil {
-		return verdict.Verdict{}, err
-	}
-	v, err := verdict.Of(prop, tr, limits.Deadline)
-	if errors.Is(err, solve.ErrOutOfTime) {
-		return cfg.gaveUp(verdict.Hardest(tr, err)), nil
-	}
-	if err == nil && v.Outcome == verdict.Proved && !cfg.skipRecheck {
-		v = rechecked(prop, tr, cfg.recheckDeadline(time.Since(start), limits.Deadline), v)
-	}
-	if err == nil && v.Outcome == verdict.Proved && isMeasuringCoverage() {
-		return shownToCoverage(prop, tr, limits.Deadline, v)
+	v, gaveUp, err := cfg.attempt(prop, translate)
+	if gaveUp && takesLength(prop.Type()) {
+		return cfg.shorter(prop, translate, v)
 	}
 	return v, err
+}
+
+// attempt returns the verdict on prop within c's limits, and whether it is
+// that time ran out.
+func (c config) attempt(prop reflect.Value, translate translator) (v verdict.Verdict, gaveUp bool, err error) {
+	start := time.Now()
+	limits := c.limits()
+	tr, err := translate(limits)
+	if errors.Is(err, solve.ErrOutOfTime) {
+		return c.gaveUp(verdict.Hardest(nil, err)), true, nil
+	}
+	if err != nil {
+		return verdict.Verdict{}, false, err
+	}
+	v, err = verdict.Of(prop, tr, limits.Deadline)
+	if errors.Is(err, solve.ErrOutOfTime) {
+		return c.gaveUp(verdict.Hardest(tr, err)), true, nil
+	}
+	if err == nil && v.Outcome == verdict.Proved && !c.skipRecheck {
+		v = rechecked(prop, tr, c.recheckDeadline(time.Since(start), limits.Deadline), v)
+	}
+	if err == nil && v.Outcome == verdict.Proved && isMeasuringCoverage() {
+		v, err = shownToCoverage(prop, tr, limits.Deadline, v)
+	}
+	return v, false, err
+}
+
+// shorter returns gaveUp, the verdict on prop when time ran out, after adding
+// the longest length it can prove in a little more time. If a short input breaks
+// prop, or no input is any longer, the verdict is that instead.
+func (c config) shorter(prop reflect.Value, translate translator, gaveUp verdict.Verdict) (verdict.Verdict, error) {
+	longest, proved := c.maxLength, 0
+	if longest <= 0 {
+		longest = symex.DefaultMaxLength
+	}
+	end := time.Now().Add(c.shorterFor)
+	for n := 1; n < longest; n++ {
+		c.maxLength, c.timeout = n, time.Until(end)
+		v, late, err := c.attempt(prop, translate)
+		if err != nil {
+			return verdict.Verdict{}, err
+		}
+		if late {
+			break
+		}
+		if v.Outcome == verdict.CannotProve {
+			continue // it may be just that no input this short gets to a check
+		}
+		if v.Outcome != verdict.Proved || v.UpTo == 0 {
+			return v, nil
+		}
+		proved = n
+	}
+	if proved > 0 {
+		gaveUp.Reason += fmt.Sprintf(", but it is proved up to length %d of %d", proved, longest)
+		gaveUp.Remedy = fmt.Sprintf("prove only that with prove.MaxLength(%d), %s", proved, gaveUp.Remedy)
+	}
+	return gaveUp, nil
 }
 
 // gaveUp is the verdict when time runs out, mostly spent on hardest unless it
@@ -253,6 +296,9 @@ func configured(opts []Option) config {
 	if cfg.timeout <= 0 {
 		cfg.timeout = defaultTimeout
 	}
+	if cfg.shorterFor <= 0 {
+		cfg.shorterFor = min(cfg.timeout/4, 15*time.Second)
+	}
 	if cfg.recheckAtLeast <= 0 {
 		cfg.recheckAtLeast = time.Second
 	}
@@ -294,6 +340,7 @@ type config struct {
 	maxIterations  int
 	maxLength      int
 	timeout        time.Duration
+	shorterFor     time.Duration // how long to try shorter lengths for after giving up
 	recheckAtLeast time.Duration
 	recheckAtMost  time.Duration
 	skipRecheck    bool
@@ -323,6 +370,10 @@ func MaxIterations(n int) Option {
 
 // Timeout sets how long ForAll and Same try for before failing with "cannot
 // prove", a minute by default. Loading the source doesn't count.
+//
+// If the inputs have a length (see MaxLength), it then tries shorter ones, for
+// up to a quarter as long again and at most 15 seconds, and says how long an
+// input it could prove. That may find a short input that breaks the property.
 func Timeout(d time.Duration) Option {
 	return func(c *config) { c.timeout = d }
 }
@@ -443,6 +494,41 @@ func unsupportedInput(typ reflect.Type, pkg string, within ...reflect.Type) stri
 		}
 	}
 	return ""
+}
+
+// takesLength reports whether MaxLength limits any parameter of a function of
+// type ft.
+func takesLength(ft reflect.Type) bool {
+	for in := range ft.Ins() {
+		if hasLength(in) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasLength reports whether MaxLength limits inputs of type typ, which
+// unsupportedInput allows. within has the types that typ is a part of.
+func hasLength(typ reflect.Type, within ...reflect.Type) bool {
+	switch {
+	case typ == reflect.TypeFor[time.Time]():
+		return false
+	case slices.Contains(within, typ):
+		return true
+	}
+	switch typ.Kind() {
+	case reflect.String, reflect.Slice, reflect.Map:
+		return true
+	case reflect.Pointer, reflect.Array:
+		return hasLength(typ.Elem(), append(slices.Clone(within), typ)...)
+	case reflect.Struct:
+		for field := range typ.Fields() {
+			if hasLength(field.Type, append(slices.Clone(within), typ)...) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func isScalar(typ reflect.Type) bool {

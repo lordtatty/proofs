@@ -259,7 +259,10 @@ It never passes without a proof.
   `float64(pence) / 100` where `pence` is a `uint8` or `uint16`. A merge sort, or a greatest common divisor or
   Collatz function on any `int`, usually fails with "cannot prove: gave up
   after 60 s" (`prove.Timeout` changes how long it tries). If most of the work
-  was on one function, the message names it and a call to it. Limit the inputs
+  was on one function, the message names it and a call to it. If the inputs have a
+  length, it then tries shorter ones for up to 15 seconds more. The message may
+  then say "but it is proved up to length 5 of 8", or the test may fail with a
+  short input that breaks the rule. Limit the inputs
   tightly with `prove.Given` (numbers below 32, say) or `prove.MaxLength`.
 
 ## What it will never do

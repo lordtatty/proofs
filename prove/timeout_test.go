@@ -101,7 +101,7 @@ func TestGivingUpNamesTheHardestCall(t *testing.T) {
 	const half = time.Second / 2
 	const hardest = ": gave up after 0.5 s, and the hardest part was the call to "
 	findsAll(t, map[string]func(testing.TB){
-		"timeout_test.go:92:55" + hardest + "strings.ToLower; limit the inputs": func(t testing.TB) {
+		"timeout_test.go:92:55" + hardest + "strings.ToLower": func(t testing.TB) {
 			prove.ForAll(t, func(a, b string) {
 				if lowered(a) != lowered(b) {
 					prove.Check(a != b)

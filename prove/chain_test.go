@@ -171,7 +171,7 @@ func TestChainsLongerThanAreCovered(t *testing.T) {
 
 func TestTreeTooBigToCoverStopsInTime(t *testing.T) {
 	r := newRecorder(t)
-	prove.ForAll(r, func(b *branch) bool { return b == nil }, prove.MaxLength(20), prove.Timeout(100*time.Millisecond))
+	prove.ForAll(r, func(b *branch) bool { return b == nil || b != nil }, prove.MaxLength(20), prove.Timeout(100*time.Millisecond))
 	if assert.Len(t, r.errors, 1) {
 		assert.Contains(t, r.errors[0], "gave up after 0.1 s")
 	}

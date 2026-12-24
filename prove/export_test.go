@@ -13,3 +13,12 @@ func RecheckAtLeast(d time.Duration) Option {
 func RecheckAtMost(d time.Duration) Option {
 	return func(c *config) { c.recheckAtMost = d }
 }
+
+// Config is what an Option changes, for tests that combine several.
+type Config = config
+
+// ShorterFor sets how long to try shorter lengths for after giving up, a
+// quarter of the timeout by default.
+func ShorterFor(d time.Duration) Option {
+	return func(c *config) { c.shorterFor = d }
+}
