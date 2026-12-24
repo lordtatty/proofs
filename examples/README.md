@@ -80,7 +80,9 @@ rules.
 - Slices, strings and maps can only be covered up to some length. Pass
   `prove.MaxLength(5)` to `ForAll` to choose it, and the result says "proved
   for all inputs up to length 5". Without it, an input that may be longer
-  than 8 fails the test with `cannot prove`.
+  than 8 fails the test with `cannot prove`. `prove.MaxTextLength(8)` sets a
+  limit of its own for strings, for code that compares them with longer words
+  than you need lists.
 - `prove.Given(len(xs) <= 5)` limits the length too, but says that longer ones
   aren't valid input, so the result doesn't mention it. Use it for the code's
   own rules, or to limit one parameter and not the others.

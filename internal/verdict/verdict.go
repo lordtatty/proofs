@@ -41,20 +41,20 @@ const (
 // Verdict is what is known about a property.
 type Verdict struct {
 	Outcome Outcome
-	UpTo    int            // for Proved, the longest slice or string covered, if longer ones were left out
-	Inputs  string         // inputs that show the outcome, such as "x = 1, y = 2", if there are any to show
-	Pos     token.Position // where in the code, if it is about one place
-	Reason  string
-	Remedy  string // what the user can do about it, if anything
+	UpTo    int // for Proved, the longest slice or string covered, if longer ones were left out
+	// TextUpTo is for Proved when strings have a limit of their own: the longest
+	// covered, if longer ones were left out. UpTo is then only about the rest.
+	TextUpTo int
+	Inputs   string         // inputs that show the outcome, such as "x = 1, y = 2", if there are any to show
+	Pos      token.Position // where in the code, if it is about one place
+	Reason   string
+	Remedy   string // what the user can do about it, if anything
 }
 
 func (v Verdict) String() string {
 	switch v.Outcome {
 	case Proved:
-		text := "proved for all inputs"
-		if v.UpTo > 0 {
-			text += fmt.Sprintf(" up to length %d", v.UpTo)
-		}
+		text := "proved for all inputs" + v.lengths()
 		if v.Remedy != "" {
 			text += "; " + v.Remedy
 		}
@@ -93,6 +93,20 @@ func (v Verdict) String() string {
 		return fmt.Sprintf("prove: internal error: the property is proved, but running it with %s %s", v.Inputs, v.Reason)
 	}
 	return fmt.Sprintf("prove: internal error: the solver claims %s breaks the property, but running it does not", v.Inputs)
+}
+
+// lengths says how long the inputs that were proved can be, if longer ones were
+// left out.
+func (v Verdict) lengths() string {
+	switch {
+	case v.UpTo > 0 && v.TextUpTo > 0:
+		return fmt.Sprintf(" up to length %d, with text up to length %d", v.UpTo, v.TextUpTo)
+	case v.UpTo > 0:
+		return fmt.Sprintf(" up to length %d", v.UpTo)
+	case v.TextUpTo > 0:
+		return fmt.Sprintf(" with text up to length %d", v.TextUpTo)
+	}
+	return ""
 }
 
 // Of returns the verdict on the property prop, given its translation. It
@@ -151,10 +165,51 @@ func (q question) proved(tooLong *term.Term) (Verdict, error) {
 	if err != nil {
 		return Verdict{}, err
 	}
-	if q.tr.MaxLength == 0 || !coversAny {
+	if !coversAny {
 		return cannotProve(firing(q.tr.LongInputs, model)), nil // too long to show an example
 	}
+	if q.tr.MaxTextLength > 0 {
+		return q.provedWithText()
+	}
+	if q.tr.MaxLength == 0 {
+		return cannotProve(firing(q.tr.LongInputs, model)), nil
+	}
 	return Verdict{Outcome: Proved, UpTo: q.tr.MaxLength}, nil
+}
+
+// provedWithText is proved when some inputs are too long, and strings have a
+// limit of their own.
+func (q question) provedWithText() (Verdict, error) {
+	var texts, others []symex.Site
+	for _, s := range q.tr.LongInputs {
+		if s.OfText {
+			texts = append(texts, s)
+		} else {
+			others = append(others, s)
+		}
+	}
+	longText, longOther := anyOf(texts), anyOf(others)
+	proved := Verdict{Outcome: Proved}
+	_, found, err := q.solution(nil, longText)
+	if err != nil {
+		return Verdict{}, err
+	}
+	if found {
+		proved.TextUpTo = q.tr.MaxTextLength
+	}
+	if q.tr.MaxLength == 0 { // only long text may be left out
+		longOther = term.And(longOther, term.Not(longText))
+	}
+	model, found, err := q.solution(nil, longOther)
+	switch {
+	case err != nil:
+		return Verdict{}, err
+	case found && q.tr.MaxLength == 0:
+		return cannotProve(firing(others, model)), nil
+	case found:
+		proved.UpTo = q.tr.MaxLength
+	}
+	return proved, nil
 }
 
 // covering returns proved, unless Given rules out every input, or every

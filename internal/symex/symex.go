@@ -60,6 +60,9 @@ type Options struct {
 	// MaxLength is how many elements to keep track of in each slice of
 	// unknown length. Zero means DefaultMaxLength.
 	MaxLength int
+	// MaxTextLength is MaxLength for the bytes of strings. Zero means the same
+	// as MaxLength.
+	MaxTextLength int
 	// Deadline is when to give up, with a *TooSlowError. Zero means never.
 	Deadline time.Time
 	// MayFuse says that Go may work out x*y + z for floats as if with one
@@ -99,10 +102,15 @@ type Translation struct {
 	// inputs it says nothing.
 	Limits []Site
 	// LongInputs lists the slices and strings in Params, each with when it
-	// is longer than Options.MaxLength.
+	// is longer than Options.MaxLength or Options.MaxTextLength.
 	LongInputs []Site
 	// MaxLength is Options.MaxLength, or zero if it wasn't set.
 	MaxLength int
+	// MaxTextLength is Options.MaxTextLength, or zero if it wasn't set.
+	MaxTextLength int
+	// PastText is the longest constant that the code compares with a string
+	// that is only followed for fewer bytes, or empty if there is none.
+	PastText string
 	// Guesses lists where the code goes on in a way Go doesn't promise,
 	// such as an append finding spare capacity. The formulas cover every
 	// way, so what they say may not be what running the code does.
@@ -150,6 +158,7 @@ type Site struct {
 	Pos    token.Position
 	Reason string
 	Remedy string // for a limit, what the user can do about it
+	OfText bool   // for a long input, whether it is a string
 
 	IsCheck  bool        // a prove.Check that fails, listed among the panics as it stops the code too
 	Compared *[2]Operand // what the check compares, if it is a single comparison
@@ -164,6 +173,7 @@ type Site struct {
 
 const (
 	longInputRemedy      = "say how long to cover with prove.MaxLength, or limit the length with prove.Given"
+	longTextRemedy       = "say how long to cover with prove.MaxTextLength, or limit the length with prove.Given"
 	moreIterationsRemedy = "limit the inputs with prove.Given, or raise the limit with prove.MaxIterations"
 	maxLengthRemedy      = "limit the length with prove.Given, or raise the limit with prove.MaxLength"
 )
@@ -253,7 +263,11 @@ func newTranslator(opts Options) *translator {
 
 // inputs returns what makes the unknown values fn is called with.
 func (t *translator) inputs(fn *ssa.Function) *inputs {
-	return &inputs{fn: fn, maxLength: t.opts.MaxLength, mem: memory{}, exists: term.True(), assume: term.True(), spans: t.spans, zones: t.zones, giveUpIfLate: t.giveUpIfLate}
+	text := bound{most: t.opts.MaxLength, kind: "string", unit: "bytes", remedy: longInputRemedy, ofText: true}
+	if t.opts.MaxTextLength > 0 {
+		text.most, text.remedy = t.opts.MaxTextLength, longTextRemedy
+	}
+	return &inputs{fn: fn, maxLength: t.opts.MaxLength, texts: text, mem: memory{}, exists: term.True(), assume: term.True(), spans: t.spans, zones: t.zones, giveUpIfLate: t.giveUpIfLate}
 }
 
 // translation describes result, which out led to when called with in.
@@ -273,21 +287,23 @@ func (t *translator) translation(params []Input, in *inputs, out outcome, result
 		in.assume = term.And(in.assume, term.Ult(r.Index, term.Int(64, int64(r.Count))))
 	}
 	return &Translation{
-		Params:      params,
-		Rows:        t.rows,
-		Vars:        vars,
-		Choices:     t.vars,
-		Result:      result,
-		Assumptions: term.And(in.assume, out.assume),
-		Panics:      out.panics,
-		Checks:      out.checks,
-		Limits:      out.limits,
-		LongInputs:  in.long,
-		MaxLength:   max(opts.MaxLength, 0),
-		Guesses:     out.guesses,
-		Arrivals:    t.arrivals.all(),
-		Calls:       t.calls,
-		made:        t.made,
+		Params:        params,
+		Rows:          t.rows,
+		Vars:          vars,
+		Choices:       t.vars,
+		Result:        result,
+		Assumptions:   term.And(in.assume, out.assume),
+		Panics:        out.panics,
+		Checks:        out.checks,
+		Limits:        out.limits,
+		LongInputs:    in.long,
+		MaxLength:     max(opts.MaxLength, 0),
+		MaxTextLength: max(opts.MaxTextLength, 0),
+		PastText:      t.pastText,
+		Guesses:       out.guesses,
+		Arrivals:      t.arrivals.all(),
+		Calls:         t.calls,
+		made:          t.made,
 	}
 }
 
@@ -312,6 +328,7 @@ type translator struct {
 	calls    []*Call                 // those followed so far, in the order they started
 	calling  *Call                   // the last of them that hasn't ended, if any
 	made     []made                  // the values worked out so far, in order
+	pastText string                  // see Translation.PastText
 	guessing string                  // what calls code that Go may never run, which mustn't narrow the inputs or check anything; see applied
 
 	earlyReads  map[*ssa.Call][]earlyRead            // those worked out so far

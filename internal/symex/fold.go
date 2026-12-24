@@ -22,6 +22,7 @@ func (ex *exec) foldCall(c modelledCall) (value, bool) {
 	case "strings.ToUpper":
 		return text(0).mapped(toUpper()), true
 	case "strings.EqualFold", "bytes.EqualFold":
+		ex.t.compares(c.args[0].(*sliceVal), c.args[1].(*sliceVal))
 		return equalFold(text(0), text(1)), true
 	case "strings.TrimSpace":
 		return text(0).trimmed(), true

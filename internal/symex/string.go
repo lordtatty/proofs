@@ -45,6 +45,7 @@ func (ex *exec) stringByte(n *node, in *ssa.Index) value {
 
 // sameBytes is a == b for two strings.
 func (ex *exec) sameBytes(n *node, a, b *sliceVal, pos token.Pos) *term.Term {
+	ex.t.compares(a, b)
 	same := term.Eq(a.len, b.len)
 	if same.IsFalse() {
 		return same
@@ -55,6 +56,39 @@ func (ex *exec) sameBytes(n *node, a, b *sliceVal, pos token.Pos) *term.Term {
 		same = term.And(same, term.Or(past, term.Eq(as[i].(*term.Term), bs[i].(*term.Term))))
 	}
 	return same
+}
+
+// compares notes that the code compares a with b, for Translation.PastText.
+func (t *translator) compares(a, b *sliceVal) {
+	for _, pair := range [][2]*sliceVal{{a, b}, {b, a}} {
+		text, ok := pair[1].constant()
+		if ok && len(text) > len(t.pastText) && slices.ContainsFunc(pair[0].array.targets, func(tg target) bool {
+			return tg.obj.ofText && tg.obj.kept < len(text)
+		}) {
+			t.pastText = text
+		}
+	}
+}
+
+// constant returns the text in s, and whether it is always the same.
+func (s *sliceVal) constant() (string, bool) {
+	if s.off.Kind() != term.KindConst || s.len.Kind() != term.KindConst || len(s.array.targets) != 1 {
+		return "", false
+	}
+	held, ok := s.array.targets[0].obj.fixed.(*compositeVal)
+	from, to := s.off.Value(), s.off.Value()+s.len.Value()
+	if !ok || from > to || to > uint64(len(held.parts)) {
+		return "", false
+	}
+	var text []byte
+	for _, part := range held.parts[from:to] {
+		b, ok := part.(*term.Term)
+		if !ok || b.Kind() != term.KindConst {
+			return "", false
+		}
+		text = append(text, byte(b.Value()))
+	}
+	return string(text), true
 }
 
 // stringOp handles operators on strings other than == and !=.

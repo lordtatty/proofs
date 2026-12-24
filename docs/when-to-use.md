@@ -125,6 +125,18 @@ then says "proved for all inputs up to length 5". Keep
 `prove.Given(len(xs) <= 5)` for when the code really does reject anything
 longer.
 
+Short lists are often enough, but short text never equals `"approved"`. Give text
+a limit of its own, at least as long as the words your code looks for:
+
+```go
+prove.ForAll(t, func(orders []Order) {
+	// ...
+}, prove.MaxLength(3), prove.MaxTextLength(8))
+```
+
+The result then says "proved for all inputs up to length 3, with text up to
+length 8". That is much quicker than lists of 8.
+
 ## Rewriting a function
 
 When you replace a function with a faster or simpler one, keep the old one in
@@ -205,7 +217,8 @@ It never passes without a proof.
   Comparing times, adding to them and `time.Unix` work too, but not what needs
   a time zone, such as `Year`, `Format` and `time.Date`.
 - **Up to a limit:** slices, strings and maps (say how long to cover with
-  `prove.MaxLength`), and loops and recursion (16 rounds, or 16 calls deep,
+  `prove.MaxLength`, and `prove.MaxTextLength` for strings alone), and loops and
+  recursion (16 rounds, or 16 calls deep,
   unless you set `prove.MaxIterations`).
 - **Package-level variables** work if nothing changes them once the program has
   started, like most tables, settings and errors. That includes what they lead

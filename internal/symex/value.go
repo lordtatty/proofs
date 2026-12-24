@@ -140,12 +140,13 @@ func itePointer(cond *term.Term, a, b *pointerVal) *pointerVal {
 // inputs makes the unknown values a function is called with.
 type inputs struct {
 	fn        *ssa.Function
-	maxLength int // how many elements each slice or string has room for
+	maxLength int   // how many elements each slice or map has room for
+	texts     bound // how many bytes each string has room for
 
 	exists *term.Term   // when the value being made is part of the input, not past a slice's end
 	vars   []*term.Term // every variable made so far
 	mem    memory       // the arrays behind the slices made so far
-	long   []Site       // when a slice or string is longer than maxLength
+	long   []Site       // when a slice, map or string is longer than it has room for
 	assume *term.Term   // what holds for every real Go value, such as len >= 0
 	zones  *zones       // the time zones that times may be in
 	spans  *spans       // where to say how long each slice, string or map can be
@@ -155,6 +156,20 @@ type inputs struct {
 	leading  []types.Type   // what each pointer that leads to the value being made points at
 
 	giveUpIfLate func()
+}
+
+// bound is how much of an input of unknown length to keep, and what to call it
+// to the user.
+type bound struct {
+	most       int
+	kind, unit string // such as "slice" and "elements"
+	remedy     string // what to do about a longer one
+	ofText     bool
+}
+
+// upTo is the bound on slices and maps.
+func (in *inputs) upTo(kind, unit string) bound {
+	return bound{most: in.maxLength, kind: kind, unit: unit, remedy: longInputRemedy}
 }
 
 type inputPointer struct {
@@ -302,7 +317,7 @@ func mayAlias(a, b types.Type) bool {
 // slice returns an unknown slice.
 func (in *inputs) slice(name string, elem types.Type, pos token.Pos) (*sliceVal, Input) {
 	array := &object{name: name, grows: true}
-	elems, desc := in.sequence(array, "slice", "elements", elem, pos)
+	elems, desc := in.sequence(array, in.upTo("slice", "elements"), elem, pos)
 	in.mem[array] = elems
 
 	desc.IsNil = in.variable(name+" is nil", term.Bool)
@@ -316,7 +331,7 @@ func (in *inputs) slice(name string, elem types.Type, pos token.Pos) (*sliceVal,
 // text returns an unknown string.
 func (in *inputs) text(name string, pos token.Pos) (*sliceVal, Input) {
 	array := &object{name: name}
-	bytes, desc := in.sequence(array, "string", "bytes", byteType, pos)
+	bytes, desc := in.sequence(array, in.texts, byteType, pos)
 	array.fixed = bytes
 	return &sliceVal{
 		array: pointerTo(array), off: term.Int(64, 0),
@@ -339,29 +354,30 @@ func (in *inputs) err(name string, pos token.Pos) (*interfaceVal, Input) {
 	return iteInterface(desc.IsNil, &interfaceVal{isNil: term.True()}, v), desc
 }
 
-// sequence returns the first maxLength elements of array, and describes it
-// with an unknown length. kind and unit are what to call it to the user.
-func (in *inputs) sequence(array *object, kind, unit string, elem types.Type, pos token.Pos) (*compositeVal, Input) {
-	elems, desc := &compositeVal{}, Input{Name: array.name, Len: in.length(array, kind, unit, pos)}
-	in.each(desc.Len, func(i int) {
+// sequence returns the elements of array that b keeps, and describes it with an
+// unknown length.
+func (in *inputs) sequence(array *object, b bound, elem types.Type, pos token.Pos) (*compositeVal, Input) {
+	elems, desc := &compositeVal{}, Input{Name: array.name, Len: in.length(array, b, pos)}
+	in.each(desc.Len, b, func(i int) {
 		part, partDesc := in.value(fmt.Sprintf("%s[%d]", array.name, i), elem, pos)
 		elems.parts, desc.Parts = append(elems.parts, part), append(desc.Parts, partDesc)
 	})
 	return elems, desc
 }
 
-// length returns the unknown length of obj, of which only the first maxLength
-// elements are kept.
-func (in *inputs) length(obj *object, kind, unit string, pos token.Pos) *term.Term {
+// length returns the unknown length of obj, of which only the elements in b are
+// kept.
+func (in *inputs) length(obj *object, b bound, pos token.Pos) *term.Term {
 	length := in.variable("len("+obj.name+")", term.BV(64))
 	in.assume = term.And(in.assume, term.Sge(length, term.Int(64, 0)))
-	in.spans.numbers[length] = span{low: 0, high: int64(in.maxLength)}
-	obj.cutOff, obj.kept = term.Sgt(length, term.Int(64, int64(in.maxLength))), in.maxLength
+	in.spans.numbers[length] = span{low: 0, high: int64(b.most)}
+	obj.cutOff, obj.kept, obj.ofText = term.Sgt(length, term.Int(64, int64(b.most))), b.most, b.ofText
 	in.long = append(in.long, Site{
 		When:   term.And(in.exists, obj.cutOff),
 		Pos:    position(in.fn, pos),
-		Reason: fmt.Sprintf("%s %s may have more than %d %s", kind, obj.name, in.maxLength, unit),
-		Remedy: longInputRemedy,
+		Reason: fmt.Sprintf("%s %s may have more than %d %s", b.kind, obj.name, b.most, b.unit),
+		Remedy: b.remedy,
+		OfText: b.ofText,
 	})
 	return length
 }
@@ -380,12 +396,12 @@ func (in *inputs) covered() *term.Term {
 	return covered
 }
 
-// each calls make for each element to keep of something with this length, to
-// make its value.
-func (in *inputs) each(length *term.Term, build func(i int)) {
+// each calls build for each element that b keeps of something with this length,
+// to make its value.
+func (in *inputs) each(length *term.Term, b bound, build func(i int)) {
 	exists := in.exists
 	defer func() { in.exists = exists }()
-	for i := range in.maxLength {
+	for i := range b.most {
 		in.exists = term.And(exists, term.Slt(term.Int(64, int64(i)), length))
 		build(i)
 	}
@@ -395,9 +411,10 @@ func (in *inputs) each(length *term.Term, build func(i int)) {
 func (in *inputs) mapping(name string, typ *types.Map, pos token.Pos) (*pointerVal, Input) {
 	refuseFloatKeys(in.fn, typ.Key(), pos)
 	obj := &object{name: name}
-	desc := Input{Name: name, Len: in.length(obj, "map", "entries", pos)}
+	entries := in.upTo("map", "entries")
+	desc := Input{Name: name, Len: in.length(obj, entries, pos)}
 	m := &mapVal{size: desc.Len}
-	in.each(desc.Len, func(i int) {
+	in.each(desc.Len, entries, func(i int) {
 		key, keyDesc := in.value(fmt.Sprintf("key %d of %s", i+1, name), typ.Key(), pos)
 		val, valDesc := in.value(fmt.Sprintf("value %d of %s", i+1, name), typ.Elem(), pos)
 		m.slots = append(m.slots, slot{used: term.Slt(term.Int(64, int64(i)), desc.Len), key: key, val: val})

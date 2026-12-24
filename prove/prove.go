@@ -169,7 +169,7 @@ func verdictUsing(prop reflect.Value, cfg config, finder *locate.Finder, find fu
 		return verdict.Verdict{}, err
 	}
 	v, gaveUp, err := cfg.attempt(prop, translate)
-	if gaveUp && takesLength(prop.Type()) {
+	if gaveUp && takesLength(prop.Type(), true) {
 		return cfg.shorter(prop, translate, v)
 	}
 	return v, err
@@ -204,13 +204,17 @@ func (c config) attempt(prop reflect.Value, translate translator) (v verdict.Ver
 // the longest length it can prove in a little more time. If a short input breaks
 // prop, or no input is any longer, the verdict is that instead.
 func (c config) shorter(prop reflect.Value, translate translator, gaveUp verdict.Verdict) (verdict.Verdict, error) {
-	longest, proved := c.maxLength, 0
+	limit, option := &c.maxLength, "MaxLength"
+	if c.maxTextLength > 0 && !takesLength(prop.Type(), false) {
+		limit, option = &c.maxTextLength, "MaxTextLength"
+	}
+	longest, proved := *limit, 0
 	if longest <= 0 {
 		longest = symex.DefaultMaxLength
 	}
 	end := time.Now().Add(c.shorterFor)
 	for n := 1; n < longest; n++ {
-		c.maxLength, c.timeout = n, time.Until(end)
+		*limit, c.timeout = n, time.Until(end)
 		v, late, err := c.attempt(prop, translate)
 		if err != nil {
 			return verdict.Verdict{}, err
@@ -221,14 +225,18 @@ func (c config) shorter(prop reflect.Value, translate translator, gaveUp verdict
 		if v.Outcome == verdict.CannotProve {
 			continue // it may be just that no input this short gets to a check
 		}
-		if v.Outcome != verdict.Proved || v.UpTo == 0 {
+		upTo := v.UpTo
+		if limit == &c.maxTextLength {
+			upTo = v.TextUpTo
+		}
+		if v.Outcome != verdict.Proved || upTo == 0 {
 			return v, nil
 		}
 		proved = n
 	}
 	if proved > 0 {
 		gaveUp.Reason += fmt.Sprintf(", but it is proved up to length %d of %d", proved, longest)
-		gaveUp.Remedy = fmt.Sprintf("prove only that with prove.MaxLength(%d), %s", proved, gaveUp.Remedy)
+		gaveUp.Remedy = fmt.Sprintf("prove only that with prove.%s(%d), %s", option, proved, gaveUp.Remedy)
 	}
 	return gaveUp, nil
 }
@@ -310,7 +318,7 @@ func configured(opts []Option) config {
 
 // limits returns the limits on a proof that starts now.
 func (c config) limits() symex.Options {
-	return symex.Options{MaxIterations: c.maxIterations, MaxLength: c.maxLength, Deadline: time.Now().Add(c.timeout), MayFuse: mayFuse, Arrivals: isMeasuringCoverage()}
+	return symex.Options{MaxIterations: c.maxIterations, MaxLength: c.maxLength, MaxTextLength: c.maxTextLength, Deadline: time.Now().Add(c.timeout), MayFuse: mayFuse, Arrivals: isMeasuringCoverage()}
 }
 
 // shortPath returns path relative to dir if that is shorter, as the go
@@ -339,6 +347,7 @@ type Option func(*config)
 type config struct {
 	maxIterations  int
 	maxLength      int
+	maxTextLength  int
 	timeout        time.Duration
 	shorterFor     time.Duration // how long to try shorter lengths for after giving up
 	recheckAtLeast time.Duration
@@ -351,13 +360,27 @@ const defaultTimeout = time.Minute
 // MaxLength limits a property to inputs whose slices and maps have at most n
 // elements, strings at most n bytes, and chains of pointers at most n values of
 // a type in a row, as in a linked list. If that leaves any out, the result says
-// so: "proved for all inputs up to length 5".
+// so: "proved for all inputs up to length 5". MaxTextLength sets a limit of its
+// own for strings.
 //
 // Without it, ForAll follows them all up to length 8, and fails with "cannot
 // prove" if an input may be longer. Use Given instead for a limit that is part
 // of the code's own rules, or that only one input has.
 func MaxLength(n int) Option {
 	return func(c *config) { c.maxLength = n }
+}
+
+// MaxTextLength is MaxLength for strings and the text of errors, which then
+// limits only the rest. It suits code that compares text with constants, as
+// short lists are usually enough for a proof, but short text never equals
+// "approved":
+//
+//	prove.MaxLength(3), prove.MaxTextLength(8)
+//
+// The result then says "proved for all inputs up to length 3, with text up to
+// length 8".
+func MaxTextLength(n int) Option {
+	return func(c *config) { c.maxTextLength = n }
 }
 
 // MaxIterations sets how many times ForAll unrolls each loop, and how deep it
@@ -497,19 +520,19 @@ func unsupportedInput(typ reflect.Type, pkg string, within ...reflect.Type) stri
 }
 
 // takesLength reports whether MaxLength limits any parameter of a function of
-// type ft.
-func takesLength(ft reflect.Type) bool {
+// type ft, and if text is false, whether it does when MaxTextLength is set too.
+func takesLength(ft reflect.Type, text bool) bool {
 	for in := range ft.Ins() {
-		if hasLength(in) {
+		if hasLength(in, text) {
 			return true
 		}
 	}
 	return false
 }
 
-// hasLength reports whether MaxLength limits inputs of type typ, which
-// unsupportedInput allows. within has the types that typ is a part of.
-func hasLength(typ reflect.Type, within ...reflect.Type) bool {
+// hasLength is takesLength for inputs of type typ, which unsupportedInput
+// allows. within has the types that typ is a part of.
+func hasLength(typ reflect.Type, text bool, within ...reflect.Type) bool {
 	switch {
 	case typ == reflect.TypeFor[time.Time]():
 		return false
@@ -517,13 +540,15 @@ func hasLength(typ reflect.Type, within ...reflect.Type) bool {
 		return true
 	}
 	switch typ.Kind() {
-	case reflect.String, reflect.Slice, reflect.Map:
+	case reflect.String:
+		return text
+	case reflect.Slice, reflect.Map:
 		return true
 	case reflect.Pointer, reflect.Array:
-		return hasLength(typ.Elem(), append(slices.Clone(within), typ)...)
+		return hasLength(typ.Elem(), text, append(slices.Clone(within), typ)...)
 	case reflect.Struct:
 		for field := range typ.Fields() {
-			if hasLength(field.Type, append(slices.Clone(within), typ)...) {
+			if hasLength(field.Type, text, append(slices.Clone(within), typ)...) {
 				return true
 			}
 		}

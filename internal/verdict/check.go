@@ -35,10 +35,25 @@ func (q question) reachingChecks(tooLong *term.Term) (v Verdict, ok bool, err er
 			return Verdict{}, false, err
 		}
 		if !found {
-			return Verdict{Outcome: CannotProve, Pos: pos, Reason: "no input gets to this check, so it says nothing"}, false, nil
+			return Verdict{Outcome: CannotProve, Pos: pos, Reason: "no input gets to this check, so it says nothing", Remedy: longerText(q.tr.PastText)}, false, nil
 		}
 	}
 	return Verdict{}, true, nil
+}
+
+// longestQuoted is how much text is worth quoting in a message.
+const longestQuoted = 40
+
+// longerText says how to cover text, which the code compares with inputs that
+// are only covered for fewer bytes. It says nothing if text is empty.
+func longerText(text string) string {
+	switch {
+	case text == "":
+		return ""
+	case len(text) > longestQuoted:
+		return fmt.Sprintf("the code compares text with some of length %d, so try prove.MaxTextLength(%d)", len(text), len(text))
+	}
+	return fmt.Sprintf("the code compares text with %q, so try prove.MaxTextLength(%d)", text, len(text))
 }
 
 // explained shows the check at site as it is written, and what each side of
