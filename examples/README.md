@@ -115,7 +115,7 @@ $ go test -tags demo ./examples/...
             abs_demo_test.go:17: prove.Check(abs.Abs(x) >= 0)
                 abs.Abs(x) is -9223372036854775808
 --- FAIL: TestPayerCanAlwaysPay
-    bank_demo_test.go:17: panics with main = {Balance:0 Overdraft:0}, savings = {Balance:0 Overdraft:0}, amount = 1: nil pointer dereference at bank_demo_test.go:20:57
+    bank_demo_test.go:17: panics with main = {}, savings = {}, amount = 1: nil pointer dereference at bank_demo_test.go:20:57
 --- FAIL: TestFourDigitNumbersWithTooFewIterations
     digits_demo_test.go:18: cannot prove: digits.go:7:8: loop runs more than 3 times, for example with n = 100; limit the inputs with prove.Given, or raise the limit with prove.MaxIterations
 --- FAIL: TestShorteningKeepsTextReadable

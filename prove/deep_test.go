@@ -75,7 +75,7 @@ func TestDeepEqualOfMapsWithTextKeys(t *testing.T) {
 
 func TestDeepEqualSaysWhatDiffers(t *testing.T) {
 	tests := map[string]func(testing.TB){
-		"\n        got.Pages is [1]\n        c.Pages is []": func(t testing.TB) {
+		"\n        got.Pages is [1]\n        c.Pages is nil": func(t testing.TB) {
 			prove.ForAll(t, func(c chapter) {
 				got := c
 				got.Pages = append(got.Pages, 1)

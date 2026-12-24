@@ -65,7 +65,7 @@ func TestMethodOfAValueAsAPropertyIsNotProved(t *testing.T) {
 func TestMethodExpressionAsAPropertyIsFound(t *testing.T) {
 	r := newRecorder(t)
 	prove.ForAll(r, limit.isBelow)
-	assert.Equal(t, []string{"counterexample: l = {most:0}, x = 0"}, r.errors)
+	assert.Equal(t, []string{"counterexample: l = {}, x = 0"}, r.errors)
 }
 
 func TestDeferredProofWithChecksIsNotTakenForAnEarlierOne(t *testing.T) {

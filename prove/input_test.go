@@ -62,7 +62,7 @@ func TestPointersCanBeInputs(t *testing.T) {
 		"counterexample: p = &{Coins:3}": func(t testing.TB) {
 			prove.ForAll(t, func(p *purse) bool { return p == nil || p.Coins != 3 })
 		},
-		"counterexample: from = &{Coins:0}, to = from": func(t testing.TB) {
+		"counterexample: from = &{}, to = from": func(t testing.TB) {
 			prove.ForAll(t, func(from, to *purse) bool {
 				prove.Given(from != nil && to != nil && from.Coins < 100 && to.Coins < 100)
 				total := int(from.Coins) + int(to.Coins)
@@ -79,7 +79,7 @@ func TestPointersCanBeInputs(t *testing.T) {
 				return *c == 1
 			})
 		},
-		"counterexample: a = &{Coins:0}, b = a": func(t testing.TB) {
+		"counterexample: a = &{}, b = a": func(t testing.TB) {
 			prove.ForAll(t, func(a *purse, b *sealedPurse) bool {
 				if a == nil || b == nil {
 					return true
@@ -88,7 +88,7 @@ func TestPointersCanBeInputs(t *testing.T) {
 				return a.Coins == 1
 			})
 		},
-		"counterexample: ps = [&{Coins:0} ps[0]]": func(t testing.TB) {
+		"counterexample: ps = [&{} ps[0]]": func(t testing.TB) {
 			prove.ForAll(t, func(ps [2]*purse) bool { return ps[0] == nil || ps[0] != ps[1] })
 		},
 		"counterexample: n = &1, more = [n]": func(t testing.TB) {
@@ -135,10 +135,10 @@ func TestSameGivesEachFunctionItsOwnPointers(t *testing.T) {
 		return a != nil && b != nil && a == (*purse)(b)
 	})
 	assert.Equal(t, []string{
-		"counterexample: a = &{Coins:0}, b = a",
-		"counterexample: a = &{Coins:0}, b = a",
+		"counterexample: a = &{}, b = a",
+		"counterexample: a = &{}, b = a",
 		"counterexample: a = &{Coins:1}",
-		"counterexample: a = &{Coins:0}, b = a",
+		"counterexample: a = &{}, b = a",
 	}, r.errors)
 }
 
@@ -170,13 +170,13 @@ func TestStructsWithUnexportedFieldsCanBeInputs(t *testing.T) {
 		},
 	})
 	findsAll(t, map[string]func(testing.TB){
-		"counterexample: v = {code:-1 marks:map[] inner:{owner:&{Coins:0}}}": func(t testing.TB) {
+		"counterexample: v = {code:-1 inner:{owner:&{}}}": func(t testing.TB) {
 			prove.ForAll(t, func(v vault) bool { return v.code >= 0 })
 		},
-		`counterexample: v = {code:0 marks:map["":-1] inner:{owner:&{Coins:0}}}`: func(t testing.TB) {
+		`counterexample: v = {marks:map["":-1] inner:{owner:&{}}}`: func(t testing.TB) {
 			prove.ForAll(t, func(v vault) bool { return v.marks[""] == 0 }, prove.MaxLength(1))
 		},
-		"counterexample: v = {code:0 marks:map[] inner:{owner:&{Coins:0}}}": func(t testing.TB) {
+		"counterexample: v = {inner:{owner:&{}}}": func(t testing.TB) {
 			prove.Same(t, func(v vault) bool { return v.inner.owner == nil }, func(vault) bool { return true })
 		},
 	})
@@ -240,7 +240,7 @@ func TestErrorsCanBeInputs(t *testing.T) {
 		`counterexample: err = errors.New("no")`: func(t testing.TB) {
 			prove.ForAll(t, func(err error) bool { return err == nil || err.Error() != "no" }, prove.MaxLength(2))
 		},
-		`counterexample: o = {Total:0 Err:errors.New("")}`: func(t testing.TB) {
+		`counterexample: o = {Err:errors.New("")}`: func(t testing.TB) {
 			prove.ForAll(t, func(o order) bool { return o.Err == nil })
 		},
 		`counterexample: errs = [nil errors.New("")]`: func(t testing.TB) {

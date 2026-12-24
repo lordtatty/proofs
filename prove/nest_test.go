@@ -146,7 +146,7 @@ func TestRulesAboutTreesAreProved(t *testing.T) {
 
 func TestRulesThatSomeTreeBreaks(t *testing.T) {
 	findsAll(t, map[string]func(testing.TB){
-		"counterexample: root = {Size:0 Below:[{Size:0 Below:[{Size:0 Below:[{Size:7 Below:[]}]}]}]}": func(t testing.TB) {
+		"counterexample: root = {Below:[{Below:[{Below:[{Size:7}]}]}]}": func(t testing.TB) {
 			prove.ForAll(t, func(root tree) bool {
 				for depth := 0; len(root.Below) > 0; depth++ {
 					root = root.Below[0]
@@ -157,16 +157,16 @@ func TestRulesThatSomeTreeBreaks(t *testing.T) {
 				return true
 			}, prove.MaxLength(3))
 		},
-		"counterexample: root = {Size:0 Below:[{Size:0 Below:[{Size:0 Below:[]} {Size:0 Below:[]}]} {Size:0 Below:[{Size:0 Below:[]} {Size:0 Below:[]}]}]}": func(t testing.TB) {
+		"counterexample: root = {Below:[{Below:[{} {}]} {Below:[{} {}]}]}": func(t testing.TB) {
 			prove.ForAll(t, func(root tree) bool { return countTrees(root) < 1+2+4 }, prove.MaxLength(2))
 		},
-		"counterexample: m = &{ID:0 Team:[m]}": func(t testing.TB) {
+		"counterexample: m = &{Team:[m]}": func(t testing.TB) {
 			prove.ForAll(t, func(m *member) bool { return m == nil || len(m.Team) == 0 || m.Team[0] != m }, prove.MaxLength(2))
 		},
 		"countMembers calls itself more than 16 deep": func(t testing.TB) {
 			prove.ForAll(t, func(m *member) bool { return countMembers(m) >= 0 }, prove.MaxLength(1))
 		},
-		`counterexample: d = &{Up:nil Inside:map["":d]}`: func(t testing.TB) {
+		`counterexample: d = &{Inside:map["":d]}`: func(t testing.TB) {
 			prove.ForAll(t, func(d *folder) bool { return d == nil || d.Inside[""] != d || d.Up != nil }, prove.MaxLength(1))
 		},
 		"counterexample: n = [[] [[]]]": func(t testing.TB) {
@@ -193,7 +193,7 @@ func TestTreesBiggerThanAreCovered(t *testing.T) {
 				return fits(root, 1, 3)
 			})
 		},
-		"counterexample: root = {Size:0 Below:[{Size:0 Below:[]} {Size:0 Below:[]} {Size:0 Below:[]} {Size:0 Below:[]}]}": func(t testing.TB) {
+		"counterexample: root = {Below:[{} {} {} {}]}": func(t testing.TB) {
 			prove.ForAll(t, func(root tree) bool {
 				prove.Given(fits(root, 1, 4))
 				return fits(root, 1, 3)
@@ -230,7 +230,7 @@ func TestTreesHaveALimitForTextOfItsOwn(t *testing.T) {
 	assert.Empty(t, r.errors)
 	assert.Equal(t, []string{"proved for all inputs up to length 2, with text up to length 8", "proved for all inputs with text up to length 2"}, r.logs)
 	findsAll(t, map[string]func(testing.TB){
-		`counterexample: c = {Title:"" Parts:[{Title:"" Parts:[{Title:"approved" Parts:[]}]}]}`: func(t testing.TB) {
+		`counterexample: c = {Parts:[{Parts:[{Title:"approved"}]}]}`: func(t testing.TB) {
 			prove.ForAll(t, func(c chapterOf) bool {
 				return len(c.Parts) == 0 || len(c.Parts[0].Parts) == 0 || c.Parts[0].Parts[0].Title != "approved"
 			}, prove.MaxLength(2), prove.MaxTextLength(8))

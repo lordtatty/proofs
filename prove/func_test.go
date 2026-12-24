@@ -26,7 +26,7 @@ func TestShortListsAreSorted(t *testing.T) {
 		return len(people) < 2 || people[0].ID <= people[1].ID
 	}, prove.MaxLength(2))
 	assert.Equal(t, []string{"proved for all inputs up to length 3"}, r.logs)
-	assert.Equal(t, []string{"counterexample: people = [{Age:0 ID:0} {Age:0 ID:-1}]"}, r.errors)
+	assert.Equal(t, []string{"counterexample: people = [{} {ID:-1}]"}, r.errors)
 }
 
 func fact(n uint8) int {

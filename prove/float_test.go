@@ -84,7 +84,7 @@ func TestFloatsCompareAsInGo(t *testing.T) {
 		"in their keys": func(t testing.TB) {
 			prove.ForAll(t, func(m map[float64]int) bool { return len(m) >= 0 })
 		},
-		"counterexample: r = {Celsius:-1 Rough:0}": func(t testing.TB) {
+		"counterexample: r = {Celsius:-1}": func(t testing.TB) {
 			prove.ForAll(t, func(r reading) bool { return r.Celsius != -1 })
 		},
 		"counterexample: xs = [+Inf]": func(t testing.TB) {

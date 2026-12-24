@@ -98,6 +98,9 @@ different. Where that doesn't matter, compare the slices with `slices.Equal`.
 A failure shows both of those too, as it does what any other function in a
 check is called with.
 
+Failures leave out the fields of a struct that are zero, as Go code does, so
+`{Ready:true}` has nothing else set and `{}` has nothing set at all.
+
 A rule that is a single expression can return a `bool` instead of calling
 `prove.Check`.
 

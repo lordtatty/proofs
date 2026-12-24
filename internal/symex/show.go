@@ -17,6 +17,8 @@ type Shown struct {
 	Text  string
 	Parts []Part // those it is made of, if it has any
 
+	isZero bool // for a struct to leave it out
+
 	// key tells it apart from others without parts, or is "" if not even
 	// reflect.DeepEqual finds it equal to itself, as for NaN.
 	key string
@@ -80,6 +82,8 @@ func leftOut() Shown { return whole("...") }
 
 func whole(text string) Shown { return Shown{Text: text, key: text} }
 
+func shownNil() Shown { return Shown{Text: "nil", key: "nil", isZero: true} }
+
 // shower shows values for the inputs in model, when variables hold mem.
 type shower struct {
 	mem   memory
@@ -101,7 +105,9 @@ func (s *shower) shown(v value, typ types.Type) Shown {
 	case *types.Struct:
 		return s.structure(v.(*compositeVal), u)
 	case *types.Array:
-		return s.list(v.(*compositeVal).parts, u.Elem())
+		a := s.list(v.(*compositeVal).parts, u.Elem())
+		a.isZero = !slices.ContainsFunc(a.Parts, func(p Part) bool { return !p.isZero })
+		return a
 	case *types.Slice:
 		return s.slice(v.(*sliceVal), u.Elem())
 	case *types.Map:
@@ -112,7 +118,7 @@ func (s *shower) shown(v value, typ types.Type) Shown {
 		return s.held(v.(*interfaceVal))
 	case *types.Signature:
 		if s.is(v.(*funcVal).isNil) {
-			return whole("nil")
+			return shownNil()
 		}
 		return Shown{Text: "a function"}
 	}
@@ -137,7 +143,7 @@ func (s *shower) basic(v value, typ *types.Basic) Shown {
 		case text == "-0" && isFloat(typ):
 			return Shown{Text: text, key: "0"}
 		}
-		return whole(text)
+		return Shown{Text: text, key: text, isZero: text == "0" || text == "false"}
 	}
 	return leftOut()
 }
@@ -165,18 +171,26 @@ func (s *shower) text(v *sliceVal) Shown {
 	for _, b := range bytes {
 		text = append(text, byte(term.Eval(b.(*term.Term), s.model)))
 	}
-	return whole(strconv.Quote(string(text)))
+	shown := whole(strconv.Quote(string(text)))
+	shown.isZero = len(text) == 0
+	return shown
 }
 
-func (s *shower) structure(v *compositeVal, typ *types.Struct) Shown {
+// structure leaves out fields that are zero, as package verdict does.
+func (s *shower) structure(val *compositeVal, typ *types.Struct) Shown {
 	var parts []Part
 	var texts []string
-	for i, val := range v.parts {
+	for i, val := range val.parts {
 		field := typ.Field(i)
 		part := s.shown(val, field.Type())
-		parts, texts = append(parts, Part{"." + field.Name(), part}), append(texts, field.Name()+":"+part.Text)
+		parts = append(parts, Part{"." + field.Name(), part})
+		if !part.isZero {
+			texts = append(texts, field.Name()+":"+part.Text)
+		}
 	}
-	return ofParts("{", parts, texts, "}")
+	v := ofParts("{", parts, texts, "}")
+	v.isZero = len(texts) == 0
+	return v
 }
 
 func (s *shower) list(vals []value, elem types.Type) Shown {
@@ -197,7 +211,7 @@ func ofParts(open string, parts []Part, texts []string, end string) Shown {
 
 func (s *shower) slice(v *sliceVal, elem types.Type) Shown {
 	if s.is(v.array.isNil) {
-		return whole("nil")
+		return shownNil()
 	}
 	vals, ok := s.elements(v)
 	if !ok {
@@ -225,7 +239,7 @@ func (s *shower) elements(v *sliceVal) ([]value, bool) {
 
 func (s *shower) mapping(v *pointerVal, typ *types.Map) Shown {
 	if s.is(v.isNil) {
-		return whole("nil")
+		return shownNil()
 	}
 	at, ok := s.target(v)
 	if !ok {
@@ -247,7 +261,7 @@ func (s *shower) mapping(v *pointerVal, typ *types.Map) Shown {
 
 func (s *shower) pointer(v *pointerVal, elem types.Type) Shown {
 	if s.is(v.isNil) {
-		return whole("nil")
+		return shownNil()
 	}
 	at, ok := s.target(v)
 	if !ok || slices.ContainsFunc(s.in, at.sameVariable) { // it leads back to itself
@@ -284,7 +298,7 @@ var plainTypes = []types.Type{types.Typ[types.Bool], types.Typ[types.Int], types
 
 func (s *shower) held(v *interfaceVal) Shown {
 	if s.is(v.isNil) {
-		return whole("nil")
+		return shownNil()
 	}
 	for _, h := range v.held {
 		if !s.is(h.when) {
@@ -337,5 +351,7 @@ func (s *shower) time(v *compositeVal) Shown {
 			text += " in zone " + at.obj.name
 		}
 	}
-	return whole(text)
+	shown := whole(text)
+	shown.isZero = wall == 0 && ext == 0 && s.is(v.parts[2].(*pointerVal).isNil)
+	return shown
 }

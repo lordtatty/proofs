@@ -85,10 +85,10 @@ func TestShortInputThatBreaksThePropertyIsShownAfterGivingUp(t *testing.T) {
 		"counterexample: xs = [0 0]": func(t testing.TB) {
 			prove.ForAll(t, func(xs []int) bool { return len(xs) != 2 }, outOfTime(4))
 		},
-		"counterexample: m = &{ID:0 Team:[m]}": func(t testing.TB) { // not proved at length 1
+		"counterexample: m = &{Team:[m]}": func(t testing.TB) { // not proved at length 1
 			prove.ForAll(t, func(m *member) bool { return m == nil || len(m.Team) == 0 || m.Team[0] != m }, outOfTime(2))
 		},
-		"counterexample: root = {Size:0 Below:[{Size:0 Below:[{Size:0 Below:[]}]}]}": func(t testing.TB) { // nor this
+		"counterexample: root = {Below:[{Below:[{}]}]}": func(t testing.TB) { // nor this
 			prove.ForAll(t, func(root tree) bool { return fits(root, 1, 8) }, outOfTime(3))
 		},
 		"fails when s = \"\"": func(t testing.TB) {

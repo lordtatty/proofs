@@ -22,7 +22,7 @@ type simplicity struct {
 func preferences(prop reflect.Value, tr *symex.Translation) []*term.Term {
 	var s simplicity
 	for i, p := range tr.Params {
-		s.add(prop.Type().In(i), p)
+		s.add(prop.Type().In(i), p, false)
 	}
 	for _, r := range tr.Rows {
 		s.sizes = append(s.sizes, r.Index)
@@ -37,12 +37,13 @@ func preferences(prop reflect.Value, tr *symex.Translation) []*term.Term {
 	return prefer
 }
 
-func (s *simplicity) add(typ reflect.Type, in symex.Input) {
+// add adds a value of type typ, which may be a field of a struct.
+func (s *simplicity) add(typ reflect.Type, in symex.Input, isField bool) {
 	if in.Len != nil {
 		s.lengths = append(s.lengths, in.Len)
 	}
 	if in.IsNil != nil {
-		s.flags = append(s.flags, in.IsNil)
+		s.addNil(typ, in.IsNil, isField)
 	}
 	if typ == timeType {
 		s.addTime(in)
@@ -51,29 +52,38 @@ func (s *simplicity) add(typ reflect.Type, in symex.Input) {
 	switch typ.Kind() {
 	case reflect.Struct:
 		for i, p := range in.Parts {
-			s.add(typ.Field(i).Type, p)
+			s.add(typ.Field(i).Type, p, true)
 		}
 	case reflect.Pointer:
 		for _, same := range in.SameAs {
 			s.flags = append(s.flags, same.When)
 		}
 		for _, p := range in.Parts { // none if it is too far to cover
-			s.add(typ.Elem(), p)
+			s.add(typ.Elem(), p, false)
 		}
 	case reflect.Interface: // an error
-		s.add(reflect.TypeFor[string](), in.Parts[0])
+		s.add(reflect.TypeFor[string](), in.Parts[0], false)
 	case reflect.Array, reflect.Slice:
 		for _, p := range in.Parts {
-			s.add(typ.Elem(), p)
+			s.add(typ.Elem(), p, false)
 		}
 	case reflect.Map:
 		for i := range in.Parts {
-			s.add(typ.Key(), in.Keys[i])
-			s.add(typ.Elem(), in.Parts[i])
+			s.add(typ.Key(), in.Keys[i], false)
+			s.add(typ.Elem(), in.Parts[i], false)
 		}
 	default:
 		s.addScalar(typ, in)
 	}
+}
+
+// addNil adds whether a value of type typ is nil. An empty slice or map is
+// plainer than a nil one, except in a field, which needn't be shown if it is nil.
+func (s *simplicity) addNil(typ reflect.Type, isNil *term.Term, isField bool) {
+	if isField && (typ.Kind() == reflect.Slice || typ.Kind() == reflect.Map) {
+		isNil = term.Not(isNil)
+	}
+	s.flags = append(s.flags, isNil)
 }
 
 // addScalar is add for strings, bools, integers and floats.

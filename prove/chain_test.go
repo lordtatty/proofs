@@ -113,20 +113,20 @@ func TestRulesAboutChainsAreProved(t *testing.T) {
 
 func TestRulesThatSomeChainBreaks(t *testing.T) {
 	findsAll(t, map[string]func(testing.TB){
-		"counterexample: s = &{Cost:0 Next:s}": func(t testing.TB) {
+		"counterexample: s = &{Next:s}": func(t testing.TB) {
 			prove.ForAll(t, func(s *step) bool { return s == nil || s.Next != s }, prove.MaxLength(2))
 		},
-		"counterexample: s = &{Cost:0 Next:&{Cost:0 Next:s}}": func(t testing.TB) {
+		"counterexample: s = &{Next:&{Next:s}}": func(t testing.TB) {
 			prove.ForAll(t, func(s *step) bool {
 				return s == nil || s.Next == nil || s.Next == s || s.Next.Next != s
 			}, prove.MaxLength(2))
 		},
-		"counterexample: a = &{Cost:0 Next:&{Cost:0 Next:a}}, b = a.Next": func(t testing.TB) {
+		"counterexample: a = &{Next:&{Next:a}}, b = a.Next": func(t testing.TB) {
 			prove.ForAll(t, func(a, b *step) bool {
 				return a == nil || b == nil || a == b || a.Next != b || b.Next != a
 			}, prove.MaxLength(2))
 		},
-		"counterexample: b = &{Key:0 Left:&{Key:0 Left:b.Left Right:b.Left} Right:b.Left}": func(t testing.TB) {
+		"counterexample: b = &{Left:&{Left:b.Left Right:b.Left} Right:b.Left}": func(t testing.TB) {
 			prove.ForAll(t, func(b *branch) bool { return b == nil || b.Left == nil || b.Left != b.Right }, prove.MaxLength(2))
 		},
 		"counterexample: r = &{Exit:&{To:r}}": func(t testing.TB) {
@@ -138,7 +138,7 @@ func TestRulesThatSomeChainBreaks(t *testing.T) {
 		"counterexample: l = &l": func(t testing.TB) {
 			prove.ForAll(t, func(l loop) bool { return l == nil || *l != l }, prove.MaxLength(2))
 		},
-		"counterexample: s = &{Cost:0 Next:&{Cost:0 Next:&{Cost:0 Next:nil}}}": func(t testing.TB) {
+		"counterexample: s = &{Next:&{Next:&{}}}": func(t testing.TB) {
 			prove.ForAll(t, func(s *step) bool { return !ends(s, 3) || ends(s, 2) }, prove.MaxLength(3))
 		},
 		"loop runs more than 16 times, for example with s = ": func(t testing.TB) {
@@ -160,7 +160,7 @@ func TestChainsLongerThanAreCovered(t *testing.T) {
 				return ends(s, 1)
 			})
 		},
-		"counterexample: s = &{Cost:0 Next:&{": func(t testing.TB) {
+		"counterexample: s = &{Next:&{": func(t testing.TB) {
 			prove.ForAll(t, func(s *step) bool {
 				prove.Given(ends(s, 1) || ends(s, 10) && !ends(s, 9))
 				return ends(s, 1)

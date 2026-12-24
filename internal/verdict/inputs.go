@@ -41,7 +41,8 @@ func described(params []symex.Input, args []reflect.Value) string {
 type shower struct{ names map[any]string }
 
 // shown formats v like %+v, but tells strings apart from other text, and nil
-// slices and maps from empty ones. name is what to call v.
+// slices and maps from empty ones. It leaves out fields that are zero, as Go
+// code does. name is what to call v.
 func (s shower) shown(name string, v reflect.Value) string {
 	if v.Type() == timeType {
 		return shownTime(v)
@@ -52,6 +53,9 @@ func (s shower) shown(name string, v reflect.Value) string {
 	case reflect.Struct:
 		var fields []string
 		for i := range v.NumField() {
+			if isZero(v.Field(i)) {
+				continue
+			}
 			field := v.Type().Field(i).Name
 			fields = append(fields, field+":"+s.shown(name+"."+field, v.Field(i)))
 		}
@@ -76,6 +80,29 @@ func (s shower) shown(name string, v reflect.Value) string {
 		return s.shownMap(name, v)
 	}
 	return fmt.Sprint(v)
+}
+
+// isZero is v.IsZero(), but for -0, which that may take for 0.
+func isZero(v reflect.Value) bool {
+	switch v.Kind() {
+	case reflect.Float32, reflect.Float64:
+		return v.Float() == 0 && !math.Signbit(v.Float())
+	case reflect.Struct:
+		for _, field := range v.Fields() {
+			if !isZero(field) {
+				return false
+			}
+		}
+		return true
+	case reflect.Array:
+		for i := range v.Len() {
+			if !isZero(v.Index(i)) {
+				return false
+			}
+		}
+		return true
+	}
+	return v.IsZero()
 }
 
 // shownPointer is shown for a pointer: by the name of an earlier one equal

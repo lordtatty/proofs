@@ -98,7 +98,8 @@ import (
 // ForAll passes silently when the property is proved (go test -v shows
 // "proved for all inputs", and any MaxLength). Otherwise it marks t as failed, with one of:
 //
-//   - "fails when": inputs for which a Check fails, and which one it is;
+//   - "fails when": inputs for which a Check fails, and which one it is. Fields
+//     that are zero are left out, as in Go code;
 //   - a counterexample: inputs for which prop returns false;
 //   - a panic: inputs for which prop, or code it calls, panics, such as
 //     dividing by zero, following a nil pointer or indexing out of range;

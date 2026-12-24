@@ -427,6 +427,6 @@ func TestInputsAreBuiltFromTheirDescriptionWhateverTheVariablesAreCalled(t *test
 
 	// then that order is the counterexample
 	assert.Equal(t, verdict.Verdict{
-		Outcome: verdict.Counterexample, Inputs: `o = {Paid:true Tags:["a"] Refs:nil}`,
+		Outcome: verdict.Counterexample, Inputs: `o = {Paid:true Tags:["a"]}`,
 	}, got)
 }

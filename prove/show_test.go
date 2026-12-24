@@ -65,19 +65,19 @@ func TestFailedCheckShowsWhatItCallsAFunctionWith(t *testing.T) {
 				s := shelf{Label: "a", Next: &shelf{Books: []string{"b"}}, Held: x}
 				prove.Check(s.Next.isNamed(s.Label))
 			})
-		}, "s.Next is {Label:\"\" Books:[\"b\"] Next:nil Held:nil}\ns.Label is \"a\""},
+		}, "s.Next is {Books:[\"b\"]}\ns.Label is \"a\""},
 		"what is held": {func(t testing.TB) {
 			prove.ForAll(t, func(x int8) {
 				var s named = shelf{Label: "a", Held: x}
 				prove.Check(s.isNamed("b"))
 			})
-		}, `s is prove_test.shelf{Label:"a" Books:nil Next:nil Held:int8(0)}`},
+		}, `s is prove_test.shelf{Label:"a" Held:int8(0)}`},
 		"before the call changes it": {func(t testing.TB) {
 			prove.ForAll(t, func(x int8) {
 				s := shelf{Books: []string{"b"}}
 				prove.Check(!s.takeAll())
 			})
-		}, `s is {Label:"" Books:["b"] Next:nil Held:nil}`},
+		}, `s is {Books:["b"]}`},
 		"elements before the call changes them": {func(t testing.TB) {
 			prove.ForAll(t, func(x int8) {
 				xs := []int8{3, x}
@@ -108,7 +108,7 @@ func TestFailedCheckShowsWhatItCallsAFunctionWith(t *testing.T) {
 				s.Next = s
 				prove.Check(s == nil)
 			})
-		}, `s is &{Label:"a" Books:nil Next:&... Held:nil}`},
+		}, `s is &{Label:"a" Next:&...}`},
 		"a time zone": {func(t testing.TB) {
 			prove.ForAll(t, func(at time.Time) {
 				prove.Given(at.Location() == time.Local)
@@ -163,6 +163,23 @@ func TestCheckShowsAnInputAsTheInputsDo(t *testing.T) {
 				prove.Given(a.Text != "" && a.Small > 200 && a.Float < -1 && len(a.List) == 2 && a.Grid[1] < 0)
 				prove.Given(len(a.ByName) == 2 && a.To != nil && len(*a.To) == 1)
 				prove.Given(a.At.After(time.Unix(1e9, 5)) && a.At.Location() == time.Local && a.At != a.At.Round(0))
+				prove.Check(!isAny(a))
+			}, prove.MaxLength(2))
+		},
+		"zero fields left out": func(t testing.TB) {
+			type inner struct {
+				Text  string
+				Float float64
+				At    time.Time
+				List  []int8
+				Grid  [2]struct{ A, B int8 }
+				Err   error
+			}
+			type outer struct{ None, Some inner }
+			isAny := func(outer) bool { return true }
+			prove.ForAll(t, func(a outer) {
+				prove.Given(a.None.Text == "" && a.None.At.IsZero() && a.Some.Float == 0 && 1/a.Some.Float < 0)
+				prove.Given(a.Some.Grid[1].B == 4 && a.Some.List != nil)
 				prove.Check(!isAny(a))
 			}, prove.MaxLength(2))
 		},

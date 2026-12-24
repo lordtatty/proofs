@@ -88,7 +88,7 @@ func TestRulesAboutTimesAreProved(t *testing.T) {
 
 func TestRulesThatSomeTimeBreaks(t *testing.T) {
 	findsAll(t, map[string]func(testing.TB){
-		"fails when v = {Name:\"\" Paid:false Left:&0001-01-01 00:00:00 +0000 UTC}": func(t testing.TB) {
+		"fails when v = {Left:&0001-01-01 00:00:00 +0000 UTC}": func(t testing.TB) {
 			prove.ForAll(t, func(v visit) {
 				prove.Given(v.Name == "")
 				prove.Check(leaveUnchecked(v).Paid)
