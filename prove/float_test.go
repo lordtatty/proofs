@@ -233,19 +233,19 @@ func TestMathFunctionsAreAsInGo(t *testing.T) {
 	})
 }
 
-func halved(x float64) float64 { return x / 2 }
+func twice(x float32) float32 { return x + x }
 
-func halvedToo(x float64) float64 { return x * 0.5 }
+func timesTwo(x float32) float32 { return x * 2 }
 
-func halvedAsPair(x float64) (float32, [1]float64) { return float32(x), [1]float64{halved(x)} }
+func twiceAsPair(x float32) (float64, [1]float32) { return float64(x), [1]float32{twice(x)} }
 
 func TestSameCountsTwoNaNsAsTheSame(t *testing.T) {
 	t.Parallel()
 	r := newRecorder(t)
-	prove.Same(r, halved, halvedToo)
-	prove.Same(r, halvedAsPair, halvedAsPair)
+	prove.Same(r, twice, timesTwo)
+	prove.Same(r, twiceAsPair, twiceAsPair)
 	assert.Equal(t, []string{"proved for all inputs", "proved for all inputs"}, r.logs)
 	assert.Empty(t, r.errors)
-	prove.Same(r, halved, func(x float64) float64 { return x / 2 * (x / x) })
+	prove.Same(r, twice, func(x float32) float32 { return twice(x) * (x / x) })
 	assert.Equal(t, []string{"counterexample: x = 0"}, r.errors)
 }
