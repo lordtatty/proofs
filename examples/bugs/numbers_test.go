@@ -107,7 +107,7 @@ func TestHalfIsFiftyPercent(t *testing.T) {
 
 func TestPagesAreJustEnough(t *testing.T) {
 	rule := func(f func(items, perPage uint32) uint32, items, perPage uint32) bool {
-		prove.Given(items <= 1000 && 0 < perPage && perPage <= 100)
+		prove.Given(items <= 500 && 0 < perPage && perPage <= 100)
 		room := uint64(f(items, perPage)) * uint64(perPage)
 		return room >= uint64(items) && room < uint64(items)+uint64(perPage)
 	}

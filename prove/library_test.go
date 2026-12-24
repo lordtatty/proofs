@@ -187,6 +187,7 @@ func joins(s string) bool {
 }
 
 func TestJoiningText(t *testing.T) {
+	t.Parallel()
 	holdsForText(t, joins, func(r testing.TB) { prove.ForAll(r, joins, prove.MaxLength(3)) })
 }
 
@@ -241,6 +242,7 @@ func reads(s string) bool {
 }
 
 func TestReadingNumbers(t *testing.T) {
+	t.Parallel()
 	holdsForText(t, reads, func(r testing.TB) { prove.ForAll(r, reads, prove.MaxLength(4)) })
 }
 

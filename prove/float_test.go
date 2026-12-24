@@ -228,6 +228,7 @@ func halvedToo(x float64) float64 { return x * 0.5 }
 func halvedAsPair(x float64) (float32, [1]float64) { return float32(x), [1]float64{halved(x)} }
 
 func TestSameCountsTwoNaNsAsTheSame(t *testing.T) {
+	t.Parallel()
 	r := newRecorder(t)
 	prove.Same(r, halved, halvedToo)
 	prove.Same(r, halvedAsPair, halvedAsPair)

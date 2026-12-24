@@ -85,6 +85,7 @@ func repeated(v any, n int) []any {
 }
 
 func TestSprintfWritesWhatGoWrites(t *testing.T) {
+	t.Parallel()
 	for _, c := range []formatCase{
 		one("%d", "int8", int8(0), int8(7), int8(-1), int8(10), int8(-100), int8(127), int8(-128)),
 		one("%d", "uint8", uint8(0), uint8(9), uint8(99), uint8(100), uint8(255)),
@@ -118,14 +119,18 @@ func TestSprintfWritesWhatGoWrites(t *testing.T) {
 		{"%x|%X|%-7x", []string{"string", "string", "string"}, [][]any{repeated("", 3), repeated("a\xff", 3)}},
 	} {
 		t.Run(c.format, func(t *testing.T) {
+			t.Parallel()
 			tr := formatTranslation(t, c)
 			for _, args := range c.args {
-				// The named types here are p's in the translation.
-				want := strings.ReplaceAll(c.printed(args), "symex_test.", "p.")
-				got, only, err := written(time.Now().Add(60*time.Second), tr, args)
-				require.NoError(t, err)
-				require.Equal(t, want, got, "%s with %#v", c.format, args)
-				require.True(t, only, "%s with %#v could also write something else", c.format, args)
+				t.Run(fmt.Sprintf("%#v", args), func(t *testing.T) {
+					t.Parallel()
+					// The named types here are p's in the translation.
+					want := strings.ReplaceAll(c.printed(args), "symex_test.", "p.")
+					got, only, err := written(time.Now().Add(60*time.Second), tr, args)
+					require.NoError(t, err)
+					require.Equal(t, want, got)
+					require.True(t, only, "it could also write something else")
+				})
 			}
 		})
 	}

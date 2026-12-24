@@ -12,7 +12,25 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4] # see test-part.sh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: test
+        run: .github/test-part.sh ${{ strategy.job-index }} ${{ strategy.job-total }}
+        env:
+          PROOFS_RECHECK: all
+
+  vet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -30,21 +48,16 @@ jobs:
           go vet -tags mutants ./...
           GOARCH=arm64 go vet ./prove ./internal/...
 
-      - name: test
-        run: go test ./...
-        env:
-          PROOFS_RECHECK: all
-
       - name: demos fail as they should
         run: .github/check-demos.sh
 
   mutants:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1, 2, 3]
+        part: [0, 1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -52,7 +65,7 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: every planted bug is caught
-        run: go test -tags mutants -v ./internal/mutants -args -mutants.parts=4 -mutants.part=${{ matrix.part }}
+        run: go test -tags mutants -v ./internal/mutants -args -mutants.parts=${{ strategy.job-total }} -mutants.part=${{ strategy.job-index }}
 
   lint:
     runs-on: ubuntu-latest

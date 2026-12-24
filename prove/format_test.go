@@ -23,6 +23,7 @@ func TestStringsFormattedWithSAreProvedToReadAsJoined(t *testing.T) {
 }
 
 func TestNumbersFormattedWithDAreProvedToReadBackAsThemselves(t *testing.T) {
+	t.Parallel()
 	r := newRecorder(t)
 	prove.ForAll(r, func(x int16) bool {
 		n, err := strconv.Atoi(fmt.Sprintf("%d", x))
