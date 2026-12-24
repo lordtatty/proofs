@@ -25,6 +25,7 @@ Apart from the bugs in `bugs`, every property here is proved, so `-v` shows
 | `rollback` | `defer`, and recovering from a panic |
 | `stock` | Maps, and loops over them in every possible order |
 | `exams` | Times, code that reads the clock, a type that contains itself, and text compared without its case or spaces |
+| `outline` | A tree: a type that contains itself by way of a slice |
 | [`bugs`](bugs/README.md) | Classic Go bugs, each caught by a proof that its fixed version passes |
 
 ## Writing a property
@@ -58,9 +59,11 @@ rules.
 - A pointer may be nil, or the same as another that could point at the same
   variable. It never points inside something else, such as at a field of a
   struct or an element of a slice.
-- A type can contain itself by way of a pointer, as a linked list does.
-  `prove.MaxLength` limits how many come in a row. They may go round in a
-  circle, so rule that out with a `prove.Given` if your code relies on it.
+- A type can contain itself, as linked lists and trees do. `prove.MaxLength`
+  limits how many come in a row, and for a slice of children, such as
+  `Sections []Section`, how many each has too. Start with 2 there. Pointers may
+  go round in a circle, so rule that out with a `prove.Given` if your code relies
+  on it.
 - An `error` is nil, or has any text, which stays the same. A property can't be
   proved if it depends on more than that, such as `errors.Is(err, io.EOF)`.
 - A `time.Time` is any that Go can make, in any time zone. Like Go's own, it may
@@ -86,7 +89,7 @@ rules.
 - `prove.Given(len(xs) <= 5)` limits the length too, but says that longer ones
   aren't valid input, so the result doesn't mention it. Use it for the code's
   own rules, or to limit one parameter and not the others.
-- Two slice or map parameters never share memory.
+- No two slices or maps share memory, whether in one parameter or two.
 - `prove.Same(t, f, g)` proves that two functions return the same results for
   every input. They must have the same type, and return numbers, bools,
   strings, or structs or arrays of these.

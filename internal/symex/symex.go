@@ -58,7 +58,9 @@ type Options struct {
 	// translation gives up on that path. Zero means DefaultMaxIterations.
 	MaxIterations int
 	// MaxLength is how many elements to keep track of in each slice of
-	// unknown length. Zero means DefaultMaxLength.
+	// unknown length, and of values in a row in a type that contains
+	// itself. Zero means DefaultMaxLength, and DefaultMaxNested in types
+	// that contain themselves by way of a slice or map.
 	MaxLength int
 	// MaxTextLength is MaxLength for the bytes of strings. Zero means the same
 	// as MaxLength.
@@ -248,11 +250,12 @@ func newTranslator(opts Options) *translator {
 	if opts.MaxIterations <= 0 {
 		opts.MaxIterations = DefaultMaxIterations
 	}
+	deepest := opts.MaxLength
 	if opts.MaxLength <= 0 {
-		opts.MaxLength = DefaultMaxLength
+		opts.MaxLength, deepest = DefaultMaxLength, DefaultMaxNested
 	}
 	t := &translator{
-		opts: opts, began: time.Now(), zones: newZones(), shared: map[*ssa.Global]*object{}, spans: newSpans(), products: map[*term.Term]bool{}, tables: map[place]*table{},
+		opts: opts, deepest: deepest, began: time.Now(), zones: newZones(), shared: map[*ssa.Global]*object{}, spans: newSpans(), products: map[*term.Term]bool{}, tables: map[place]*table{},
 		outside: &node{reach: term.True(), env: env{}, mem: memory{}}, outsideDone: map[ssa.Instruction]bool{},
 		readings: map[ast.Node]readings{}, beforeCalls: map[*ssa.Function]map[token.Pos]bool{}, earlyReads: map[*ssa.Call][]earlyRead{},
 	}
@@ -268,7 +271,7 @@ func (t *translator) inputs(fn *ssa.Function) *inputs {
 	if t.opts.MaxTextLength > 0 {
 		text.most, text.remedy = t.opts.MaxTextLength, longTextRemedy
 	}
-	return &inputs{fn: fn, maxLength: t.opts.MaxLength, texts: text, mem: memory{}, exists: term.True(), assume: term.True(), spans: t.spans, zones: t.zones, giveUpIfLate: t.giveUpIfLate}
+	return &inputs{fn: fn, maxLength: t.opts.MaxLength, maxNested: t.deepest, texts: text, mem: memory{}, exists: term.True(), assume: term.True(), spans: t.spans, zones: t.zones, branching: map[types.Type]bool{}, giveUpIfLate: t.giveUpIfLate}
 }
 
 // translation describes result, which out led to when called with in.
@@ -311,6 +314,7 @@ func (t *translator) translation(params []Input, in *inputs, out outcome, result
 // translator holds state shared across one Translate, including inlined calls.
 type translator struct {
 	opts     Options
+	deepest  int                     // see inputs.maxNested
 	stack    []*ssa.Function         // functions being translated, to spot recursion
 	callers  []frame                 // where each function in stack but the last is waiting
 	vars     []*term.Term            // unknowns that aren't part of the input

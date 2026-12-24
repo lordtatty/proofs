@@ -46,6 +46,12 @@ func TestGivingUpSaysHowLongAnInputIsProved(t *testing.T) {
 		"list": {func(t testing.TB) {
 			prove.ForAll(t, func(b *branch) bool { return b == nil || b != nil }, outOfTime(2))
 		}, gaveUp + ", but it is proved up to length 1 of 2; prove only that with prove.MaxLength(1), " + remedy},
+		"tree": {func(t testing.TB) {
+			prove.ForAll(t, func(root tree) bool { return countTrees(root) > 0 }, outOfTime(3))
+		}, gaveUp + ", but it is proved up to length 2 of 3; prove only that with prove.MaxLength(2), " + remedy},
+		"three is the longest for a tree by default": {func(t testing.TB) {
+			prove.ForAll(t, func(root tree) bool { return countTrees(root) > 0 }, outOfTime(0))
+		}, gaveUp + ", but it is proved up to length 3; prove only that with prove.MaxLength(3), " + remedy},
 		"no check is reached until length 2": {func(t testing.TB) {
 			prove.ForAll(t, func(xs []int) {
 				if len(xs) > 1 {
@@ -78,6 +84,12 @@ func TestShortInputThatBreaksThePropertyIsShownAfterGivingUp(t *testing.T) {
 	findsAll(t, map[string]func(testing.TB){
 		"counterexample: xs = [0 0]": func(t testing.TB) {
 			prove.ForAll(t, func(xs []int) bool { return len(xs) != 2 }, outOfTime(4))
+		},
+		"counterexample: m = &{ID:0 Team:[m]}": func(t testing.TB) { // not proved at length 1
+			prove.ForAll(t, func(m *member) bool { return m == nil || len(m.Team) == 0 || m.Team[0] != m }, outOfTime(2))
+		},
+		"counterexample: root = {Size:0 Below:[{Size:0 Below:[{Size:0 Below:[]}]}]}": func(t testing.TB) { // nor this
+			prove.ForAll(t, func(root tree) bool { return fits(root, 1, 8) }, outOfTime(3))
 		},
 		"fails when s = \"\"": func(t testing.TB) {
 			prove.ForAll(t, func(s string) { prove.Check(len(s) > 0) }, outOfTime(4))

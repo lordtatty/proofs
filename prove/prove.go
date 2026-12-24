@@ -76,13 +76,13 @@ import (
 // calls Check, or returns a bool that must be true. It can take any number of
 // parameters, each an integer, a float, a bool, a string, an error, a
 // time.Time, or a struct, array, slice, map or pointer of these. A type can
-// contain itself by way of a pointer, but not of a slice or map. Any unexported
-// struct fields must be of the test's own package.
+// contain itself, as linked lists and trees do. Any unexported struct fields must
+// be of the test's own package.
 //
-// Slices, strings, maps and chains of pointers, as in a linked list, are
-// covered up to a maximum length (see MaxLength), and two parameters never
-// share memory, except that two pointers may be equal. An error is nil or has
-// any text; a property that depends on more than that can't be proved.
+// Slices, strings, maps, linked lists and trees are covered up to a maximum
+// length (see MaxLength). No two slices or maps share memory, in one parameter or
+// in two, but two pointers may be equal. An error is nil or has any text; a
+// property that depends on more than that can't be proved.
 //
 // Go visits the entries of a map in any order. A proof covers every order.
 //
@@ -212,8 +212,12 @@ func (c config) shorter(prop reflect.Value, translate translator, gaveUp verdict
 	if longest <= 0 {
 		longest = symex.DefaultMaxLength
 	}
+	last, of := longest-1, fmt.Sprintf(" of %d", longest)
+	if c.maxLength <= 0 && limit == &c.maxLength && takesNested(prop.Type()) {
+		last, of = symex.DefaultMaxNested, "" // more would make those types bigger than they were
+	}
 	end := time.Now().Add(c.shorterFor)
-	for n := 1; n < longest; n++ {
+	for n := 1; n <= last; n++ {
 		*limit, c.timeout = n, time.Until(end)
 		v, late, err := c.attempt(prop, translate)
 		if err != nil {
@@ -235,7 +239,7 @@ func (c config) shorter(prop reflect.Value, translate translator, gaveUp verdict
 		proved = n
 	}
 	if proved > 0 {
-		gaveUp.Reason += fmt.Sprintf(", but it is proved up to length %d of %d", proved, longest)
+		gaveUp.Reason += fmt.Sprintf(", but it is proved up to length %d%s", proved, of)
 		gaveUp.Remedy = fmt.Sprintf("prove only that with prove.%s(%d), %s", option, proved, gaveUp.Remedy)
 	}
 	return gaveUp, nil
@@ -358,14 +362,18 @@ type config struct {
 const defaultTimeout = time.Minute
 
 // MaxLength limits a property to inputs whose slices and maps have at most n
-// elements, strings at most n bytes, and chains of pointers at most n values of
-// a type in a row, as in a linked list. If that leaves any out, the result says
-// so: "proved for all inputs up to length 5". MaxTextLength sets a limit of its
-// own for strings.
+// elements, strings at most n bytes, and types that contain themselves at most n
+// values in a row, each leading to the next by way of a pointer, slice or map. If
+// that leaves any out, the result says so: "proved for all inputs up to length 5".
+// MaxTextLength sets a limit of its own for strings.
 //
-// Without it, ForAll follows them all up to length 8, and fails with "cannot
-// prove" if an input may be longer. Use Given instead for a limit that is part
-// of the code's own rules, or that only one input has.
+// A tree grows fast with n. If each node has a slice of others, 2 or 3 is as much
+// as most proofs have time for: at 3, up to 3 levels below the top and 3 nodes in
+// each slice.
+//
+// Without it, ForAll follows them all up to length 8, or 3 for a tree like that,
+// and fails with "cannot prove" if an input may be longer. Use Given instead for a
+// limit that is part of the code's own rules, or that only one input has.
 func MaxLength(n int) Option {
 	return func(c *config) { c.maxLength = n }
 }
@@ -495,11 +503,7 @@ func unsupportedParameter(ft reflect.Type, pkg string) error {
 // type typ, worded to follow the type's name, or returns "" if it can. within
 // has the types that typ is a part of.
 func unsupportedInput(typ reflect.Type, pkg string, within ...reflect.Type) string {
-	if i := slices.Index(within, typ); i >= 0 {
-		// Each slice or map on the way round would hold many more of them.
-		if slices.ContainsFunc(within[i:], func(t reflect.Type) bool { return t.Kind() == reflect.Slice || t.Kind() == reflect.Map }) {
-			return ", which leads back to itself by way of a slice or map; take simpler parameters and build it in the property"
-		}
+	if slices.Contains(within, typ) {
 		return ""
 	}
 	within = append(slices.Clone(within), typ)
@@ -551,6 +555,37 @@ func hasLength(typ reflect.Type, text bool, within ...reflect.Type) bool {
 	case reflect.Struct:
 		for field := range typ.Fields() {
 			if hasLength(field.Type, text, append(slices.Clone(within), typ)...) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// takesNested reports whether a function of type ft has a parameter of a type
+// that contains itself by way of a slice or map.
+func takesNested(ft reflect.Type) bool {
+	for in := range ft.Ins() {
+		if holdsNested(in) {
+			return true
+		}
+	}
+	return false
+}
+
+// holdsNested reports whether typ is or leads to a type that contains itself by
+// way of a slice or map. within has the types that typ is a part of.
+func holdsNested(typ reflect.Type, within ...reflect.Type) bool {
+	if i := slices.Index(within, typ); i >= 0 {
+		return slices.ContainsFunc(within[i:], func(t reflect.Type) bool { return t.Kind() == reflect.Slice || t.Kind() == reflect.Map })
+	}
+	within = append(slices.Clone(within), typ)
+	switch typ.Kind() {
+	case reflect.Slice, reflect.Map, reflect.Pointer, reflect.Array:
+		return holdsNested(typ.Elem(), within...)
+	case reflect.Struct:
+		for field := range typ.Fields() {
+			if holdsNested(field.Type, within...) {
 				return true
 			}
 		}

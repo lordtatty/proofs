@@ -223,13 +223,16 @@ It never passes without a proof.
   the text of an error made by `fmt.Errorf` doesn't yet. A property can
   take an `error` as a parameter, but no other interface, so build those from
   simpler ones. Nor can an interface be the key of a map.
-- **Parameters** can be of a type that contains itself by way of a pointer, such
-  as a linked list or a tree with a left and a right. `prove.MaxLength` says how
-  many can come in a row. A proof covers those that go round in a circle too, so
-  a loop over a list needs a `prove.Given` that says it ends. Keep a tree to 3 or
-  so in a row. A type can't contain itself by way of a slice or map, or have
-  unexported fields from another package, such as `sync.Mutex`. `time.Time` is
-  the exception to that.
+- **Parameters** can be of a type that contains itself, such as a linked list, a
+  tree with a left and a right, or a tree from JSON with a slice of children.
+  `prove.MaxLength` says how many can come in a row. For a tree with a slice of
+  children it limits both the levels below the top and the children of each, and
+  2 or 3 is as much as most proofs have time for: 2 for a slice of pointers, as
+  any of those may be equal. A proof covers pointers that go round in a circle
+  too, so code that follows them, `[]*Node` included, needs a `prove.Given` that
+  says they end. A slice or map never leads back to itself.
+  A type can't have unexported fields from another package, such as `sync.Mutex`.
+  `time.Time` is the exception to that.
 - **Times:** `time.Now`, `time.Since` and `time.Until` work. The clock may read
   any time from 1885 on, and needn't move forwards, so a rule that depends on
   what it reads can't be proved. Take the time as a parameter for that.

@@ -154,6 +154,12 @@ var mutants = []mutant{
 	{"a chain too long to cover is taken to end", "internal/symex/append.go",
 		"if tg.obj.tooFar {",
 		"if false {", "-run=^TestChainsLongerThanAreCovered ./prove"},
+	{"a tree too deep to cover is taken to end", "internal/symex/value.go",
+		"When:   term.And(in.exists, obj.cutOff),",
+		"When:   term.And(in.exists, term.And(obj.cutOff, term.Const(term.Bool, boolBit(b.most > 0)))),", "-run=^TestNestedInputsMatchGo$ ./internal/symex"},
+	{"the last pointers of a tree never lead back into it", "internal/symex/nest.go",
+		"return in.limitOn(ptr.Elem())",
+		"elem = ptr.Elem()", "-run=^TestRulesThatSomeTreeBreaks$ ./prove"},
 
 	// Text.
 	{"only letters with the same lower case match", "internal/symex/fold.go",

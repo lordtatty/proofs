@@ -18,16 +18,6 @@ func give(from, to *purse, coins uint8) {
 	from.Coins, to.Coins = left, total
 }
 
-type tree struct {
-	Size  int
-	Below []tree
-}
-
-type folder struct {
-	Up     *folder
-	Inside map[string]*folder
-}
-
 type (
 	coinCount   *uint8
 	sealedPurse purse
@@ -110,16 +100,6 @@ func TestPointersCanBeInputs(t *testing.T) {
 			prove.ForAll(t, func(m map[*int]int) bool { return len(m) >= 0 })
 		},
 	})
-}
-
-func TestTypesThatContainThemselvesInASliceOrMapAreRefused(t *testing.T) {
-	r := newRecorder(t)
-	prove.ForAll(r, func(root tree) bool { return root.Size == root.Size+0 })
-	prove.ForAll(r, func(d *folder) bool { return d == nil })
-	if assert.Len(t, r.errors, 2) {
-		assert.Contains(t, r.errors[0], "leads back to itself by way of a slice or map; ")
-		assert.Contains(t, r.errors[1], "leads back to itself by way of a slice or map; ")
-	}
 }
 
 func TestSameGivesEachFunctionItsOwnPointers(t *testing.T) {

@@ -141,6 +141,7 @@ func itePointer(cond *term.Term, a, b *pointerVal) *pointerVal {
 type inputs struct {
 	fn        *ssa.Function
 	maxLength int   // how many elements each slice or map has room for
+	maxNested int   // likewise, in types that contain themselves by way of one; see limitOn
 	texts     bound // how many bytes each string has room for
 
 	exists *term.Term   // when the value being made is part of the input, not past a slice's end
@@ -153,7 +154,11 @@ type inputs struct {
 
 	pointers []inputPointer // every pointer made so far
 	errors   []*errorVal    // every error made so far
-	leading  []types.Type   // what each pointer that leads to the value being made points at
+	leading  []types.Type   // what each pointer, slice or map that leads to the value being made is of
+
+	branching map[types.Type]bool // see branches
+	branch    types.Type          // the first type leading to the value being made that branches, if any
+	branched  int                 // how many variables such types led to so far
 
 	giveUpIfLate func()
 }
@@ -164,12 +169,17 @@ type bound struct {
 	most       int
 	kind, unit string // such as "slice" and "elements"
 	remedy     string // what to do about a longer one
+	tooDeep    string // why there is no room for any, if so
 	ofText     bool
 }
 
-// upTo is the bound on slices and maps.
-func (in *inputs) upTo(kind, unit string) bound {
-	return bound{most: in.maxLength, kind: kind, unit: unit, remedy: longInputRemedy}
+// upTo is the bound on a slice or map with elements of type elem.
+func (in *inputs) upTo(kind, unit string, elem types.Type) bound {
+	b := bound{most: in.room(elem), kind: kind, unit: unit, remedy: longInputRemedy}
+	if b.most == 0 {
+		b.tooDeep = in.tooDeep(elem)
+	}
+	return b
 }
 
 type inputPointer struct {
@@ -281,29 +291,22 @@ func (in *inputs) pointer(name string, typ, elem types.Type, pos token.Pos) (*po
 }
 
 // pointee returns what obj, a variable of type elem that a pointer leads to,
-// holds, and describes it. That is anything at all if obj comes after
-// maxLength others of its type, each leading to the next.
+// holds, and describes it. That is anything at all if obj comes after as many
+// others of its type as are kept, each leading to the next.
 func (in *inputs) pointee(obj *object, name string, elem types.Type, pos token.Pos) (value, []Input) {
-	before := 0
-	for _, typ := range in.leading {
-		if types.Identical(typ, elem) {
-			before++
-		}
-	}
-	if before == in.maxLength {
+	if in.isDeep(elem) {
 		obj.tooFar = true
 		in.long = append(in.long, Site{
 			When:   in.exists,
 			Pos:    position(in.fn, pos),
-			Reason: fmt.Sprintf("an input may have more than %d of %s in a row, each leading to the next", in.maxLength, types.TypeString(elem, (*types.Package).Name)),
+			Reason: in.tooDeep(elem),
 			Remedy: longInputRemedy,
 		})
 		return zeroValue(in.fn, elem, pos), nil
 	}
-	in.giveUpIfLate()
-	in.leading = append(in.leading, elem)
-	held, desc := in.value(name, elem, pos)
-	in.leading = in.leading[:len(in.leading)-1]
+	var held value
+	var desc Input
+	in.within(elem, pos, func() { held, desc = in.value(name, elem, pos) })
 	return held, []Input{desc}
 }
 
@@ -317,7 +320,7 @@ func mayAlias(a, b types.Type) bool {
 // slice returns an unknown slice.
 func (in *inputs) slice(name string, elem types.Type, pos token.Pos) (*sliceVal, Input) {
 	array := &object{name: name, grows: true}
-	elems, desc := in.sequence(array, in.upTo("slice", "elements"), elem, pos)
+	elems, desc := in.sequence(array, in.upTo("slice", "elements", elem), elem, pos)
 	in.mem[array] = elems
 
 	desc.IsNil = in.variable(name+" is nil", term.Bool)
@@ -358,7 +361,7 @@ func (in *inputs) err(name string, pos token.Pos) (*interfaceVal, Input) {
 // unknown length.
 func (in *inputs) sequence(array *object, b bound, elem types.Type, pos token.Pos) (*compositeVal, Input) {
 	elems, desc := &compositeVal{}, Input{Name: array.name, Len: in.length(array, b, pos)}
-	in.each(desc.Len, b, func(i int) {
+	in.each(desc.Len, b, elem, pos, func(i int) {
 		part, partDesc := in.value(fmt.Sprintf("%s[%d]", array.name, i), elem, pos)
 		elems.parts, desc.Parts = append(elems.parts, part), append(desc.Parts, partDesc)
 	})
@@ -368,6 +371,10 @@ func (in *inputs) sequence(array *object, b bound, elem types.Type, pos token.Po
 // length returns the unknown length of obj, of which only the elements in b are
 // kept.
 func (in *inputs) length(obj *object, b bound, pos token.Pos) *term.Term {
+	reason := b.tooDeep
+	if reason == "" {
+		reason = fmt.Sprintf("%s %s may have more than %d %s", b.kind, obj.name, b.most, b.unit)
+	}
 	length := in.variable("len("+obj.name+")", term.BV(64))
 	in.assume = term.And(in.assume, term.Sge(length, term.Int(64, 0)))
 	in.spans.numbers[length] = span{low: 0, high: int64(b.most)}
@@ -375,7 +382,7 @@ func (in *inputs) length(obj *object, b bound, pos token.Pos) *term.Term {
 	in.long = append(in.long, Site{
 		When:   term.And(in.exists, obj.cutOff),
 		Pos:    position(in.fn, pos),
-		Reason: fmt.Sprintf("%s %s may have more than %d %s", b.kind, obj.name, b.most, b.unit),
+		Reason: reason,
 		Remedy: b.remedy,
 		OfText: b.ofText,
 	})
@@ -397,13 +404,17 @@ func (in *inputs) covered() *term.Term {
 }
 
 // each calls build for each element that b keeps of something with this length,
-// to make its value.
-func (in *inputs) each(length *term.Term, b bound, build func(i int)) {
+// to make its value, of type elem.
+func (in *inputs) each(length *term.Term, b bound, elem types.Type, pos token.Pos, build func(i int)) {
 	exists := in.exists
 	defer func() { in.exists = exists }()
 	for i := range b.most {
 		in.exists = term.And(exists, term.Slt(term.Int(64, int64(i)), length))
-		build(i)
+		if _, ok := elem.Underlying().(*types.Pointer); ok {
+			build(i) // pointee calls within
+		} else {
+			in.within(elem, pos, func() { build(i) })
+		}
 	}
 }
 
@@ -411,10 +422,10 @@ func (in *inputs) each(length *term.Term, b bound, build func(i int)) {
 func (in *inputs) mapping(name string, typ *types.Map, pos token.Pos) (*pointerVal, Input) {
 	refuseFloatKeys(in.fn, typ.Key(), pos)
 	obj := &object{name: name}
-	entries := in.upTo("map", "entries")
+	entries := in.upTo("map", "entries", typ.Elem())
 	desc := Input{Name: name, Len: in.length(obj, entries, pos)}
 	m := &mapVal{size: desc.Len}
-	in.each(desc.Len, entries, func(i int) {
+	in.each(desc.Len, entries, typ.Elem(), pos, func(i int) {
 		key, keyDesc := in.value(fmt.Sprintf("key %d of %s", i+1, name), typ.Key(), pos)
 		val, valDesc := in.value(fmt.Sprintf("value %d of %s", i+1, name), typ.Elem(), pos)
 		m.slots = append(m.slots, slot{used: term.Slt(term.Int(64, int64(i)), desc.Len), key: key, val: val})
@@ -445,6 +456,9 @@ func (in *inputs) assumeDifferentKeys(m *mapVal, typ *types.Map, pos token.Pos) 
 func (in *inputs) variable(name string, s term.Sort) *term.Term {
 	v := term.Var(name, s)
 	in.vars = append(in.vars, v)
+	if in.branch != nil {
+		in.branched++
+	}
 	return v
 }
 
