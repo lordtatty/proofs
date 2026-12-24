@@ -406,6 +406,8 @@ var mutants = []mutant{
 		`all := flagValues(args, "gcflags")`, "var all []string", "-run=^TestSettingsThatChangeWhatTheTestIsBuiltFrom$ ./internal/locate"},
 	{"functions that the compiler replaces are followed", "internal/symex/library.go",
 		"case \"crypto/internal/constanttime.boolToUint8\":", "case \"boolToUint8\":", "-run=^TestFunctionsThatTheCompilerReplaces$ ./prove"},
+	{"a function is read before its package is in SSA form", "internal/symex/reach.go",
+		"if !hasSource(fn) { // asked first", "if false { // asked first", "-run=^TestCallsAreReadOnceTheirPackageIsInSSAForm$ ./internal/symex"},
 	{"panic(nil) always holds an error", "internal/symex/symex.go",
 		"!v.isNil.IsFalse() && !nilPanicHoldsError()", "false && !nilPanicHoldsError()", "-run=^TestPanicWithNil ./internal/symex"},
 }

@@ -48,6 +48,9 @@ jobs:
           go vet -tags mutants ./...
           GOARCH=arm64 go vet ./prove ./internal/...
 
+      - name: proofs that run at the same time don't race
+        run: go test -race -run='^TestProofsAtTheSameTime$' ./prove
+
       - name: demos fail as they should
         run: .github/check-demos.sh
 

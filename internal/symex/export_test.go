@@ -228,6 +228,9 @@ func Folded(name string, args ...any) any {
 	return nil
 }
 
+// CalledBy is calledBy, for tests.
+var CalledBy = calledBy
+
 // Rewritten returns name as it should be in the name of a subtest.
 func Rewritten(name string) string { return rewritten(name) }
 

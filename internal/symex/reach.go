@@ -21,6 +21,9 @@ func isNearRecursion(fn *ssa.Function) bool {
 
 // calledBy returns the functions that fn calls by name.
 func calledBy(fn *ssa.Function) []*ssa.Function {
+	if !hasSource(fn) { // asked first, as another proof may be putting it in SSA form
+		return nil
+	}
 	var callees []*ssa.Function
 	for _, b := range fn.Blocks {
 		for _, instr := range b.Instrs {
