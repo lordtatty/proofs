@@ -439,7 +439,9 @@ func Given(cond bool) {
 //	})
 //
 // A failure shows the check, the inputs that break it, and the two sides of a
-// comparison. A check that no input gets to can't be proved, so that a mistake
+// comparison or what a function is called with. To compare whole structs,
+// slices or maps, use reflect.DeepEqual, and it names the first part that
+// differs. A check that no input gets to can't be proved, so that a mistake
 // in an if doesn't pass.
 func Check(cond bool) {
 	if !cond {

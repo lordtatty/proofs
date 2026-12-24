@@ -50,7 +50,7 @@ are the checks against each.
 | **The solver is tested against brute force.** Small random problems are solved and the answers compared with trying every value. Each logic gate is tried on every choice of inputs. | Mistakes in the SAT solver and the circuits. |
 | **The function proved is the one being run.** The source found for a proof must be where the running program says the property's code is. If not, the test fails with "cannot prove". | A proof of some other property, when the call isn't written plainly, as with `defer prove.ForAll(...)`. |
 | **The source read is what the test was built from.** The version of Go, the versions of modules and the build tags must be the same, and no file may have changed since. Flags that swap source or change what code means, such as `-overlay` and `-gcflags=-lang=go1.21`, fail with "cannot prove". | A proof about other code than the test runs. |
-| **Planted bugs must be caught.** `go test -tags mutants ./internal/mutants` puts 78 known bugs into the translation, text, formatted text, sorting, times, types that contain themselves, `prove.Check`, circuits, SAT solver, checker, recheck, giving up, coverage and the check of how the test was built, one at a time, and fails if the tests miss any. CI runs it on every push. | Tests that have quietly stopped checking what they should. |
+| **Planted bugs must be caught.** `go test -tags mutants ./internal/mutants` puts 83 known bugs into the translation, text, formatted text, sorting, times, types that contain themselves, `reflect.DeepEqual`, `prove.Check`, circuits, SAT solver, checker, recheck, giving up, coverage and the check of how the test was built, one at a time, and fails if the tests miss any. CI runs it on every push. | Tests that have quietly stopped checking what they should. |
 | **The prover proves parts of itself.** Some of its own functions (literals, signed values, bit masks and division in the formulas, adding, subtracting, shifting and resizing constants of every width, what `term.Eval` gives for 64-bit sums, shifts and comparisons, simplifying conditions, the span of numbers that sums, conversions and comparisons can be in, the restart sequence of the SAT solver, its queue of variables and the clauses it is given, and the checker, for small sets of unit clauses) are proved with `prove.ForAll`, each beside a broken twin that must fail. | Bugs in that code, checked a second way. |
 
 ## What is still trusted
@@ -110,6 +110,10 @@ These have tests but no independent check on every answer:
   through Go's own code either. They are described using the tables of the Go
   version you run. Tests compare them with Go for every character that has a
   case, and for random text full of odd spaces and invalid UTF-8.
+- `reflect.DeepEqual` is described by the rules in its documentation, as it
+  works from types while the program runs. Tests compare it with Go on
+  thousands of pairs of values, with nil and empty slices, NaN, shared memory,
+  circles of pointers and slices that hold themselves among them.
 - `slices.SortFunc` is followed through the installed Go version's own
   code, so a proof that depends on how it orders equal elements holds for
   that version only. Go doesn't promise that order. `slices.SortStableFunc`

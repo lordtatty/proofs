@@ -160,8 +160,8 @@ type Site struct {
 	Remedy string // for a limit, what the user can do about it
 	OfText bool   // for a long input, whether it is a string
 
-	IsCheck  bool        // a prove.Check that fails, listed among the panics as it stops the code too
-	Compared *[2]Operand // what the check compares, if it is a single comparison
+	IsCheck  bool      // a prove.Check that fails, listed among the panics as it stops the code too
+	Compared *Compared // what the check asks about, if that can be shown
 
 	BeforeACall bool // for a panic, whether Go may make a call in the same statement first
 
@@ -427,6 +427,8 @@ type exec struct {
 	deferred *object // holds the calls that fn has deferred, or nil if it never does
 
 	stoppable *object // as in node, if this is a deferred call
+
+	checked map[*ssa.Call]*Compared // the last of each call whose result prove.Check is given
 }
 
 // leave works out the call's result and final memory by combining those of
@@ -619,6 +621,7 @@ func (ex *exec) acted(n *node, instr ssa.Instruction) bool {
 		ex.panicWith(n, term.True(), in.Pos(), panicReason(in), ex.panicValue(n, in))
 	case *ssa.Call:
 		if !ex.makesUnseenMessage(in) {
+			ex.noteChecked(n, in)
 			ex.call(n, in)
 		}
 	case *ssa.Store:

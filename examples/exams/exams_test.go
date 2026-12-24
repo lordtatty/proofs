@@ -1,6 +1,7 @@
 package exams_test
 
 import (
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -22,12 +23,12 @@ func TestSignedOffExamHasNoUndecidedQuestions(t *testing.T) {
 	}, prove.MaxLength(5))
 }
 
-func TestRefusedSignOffLeavesTheTimeAlone(t *testing.T) {
+func TestRefusedSignOffChangesNothing(t *testing.T) {
 	prove.ForAll(t, func(exam exams.Exam) {
 		signed, err := exams.SignOff(exam)
 
 		if err != nil {
-			prove.Check(signed.SignedOffAt == exam.SignedOffAt)
+			prove.Check(reflect.DeepEqual(signed, exam))
 		}
 	}, prove.MaxLength(5))
 }

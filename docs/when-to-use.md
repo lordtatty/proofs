@@ -79,6 +79,25 @@ prove.ForAll(t, func(from, to bank.Account, amount int) {
 
 Make one claim in each check, so that a failure says which one is wrong.
 
+To compare whole results, use `reflect.DeepEqual`. One check then covers every
+field, including any you add later:
+
+```go
+prove.Check(reflect.DeepEqual(got, want))
+```
+
+A failure names the first part that differs:
+
+```
+got.IDs is ["a"]
+want.IDs is ["" "a"]
+```
+
+As always in Go, `DeepEqual` takes a nil slice and an empty one to be
+different. Where that doesn't matter, compare the slices with `slices.Equal`.
+A failure shows both of those too, as it does what any other function in a
+check is called with.
+
 A rule that is a single expression can return a `bool` instead of calling
 `prove.Check`.
 
@@ -266,7 +285,12 @@ It never passes without a proof.
   seconds at the default length of 8. Those that compare the result with
   that of another sort, or sort by long strings, can still need a lower
   `prove.MaxLength`.
-- **Can be slow:** rules that mix several multiplications or divisions, long
+- **`reflect.DeepEqual`** works on any types that a proof supports, circles of
+  pointers included. If it would have to look inside two errors or two time
+  zones, it gives "cannot prove": compare those with `errors.Is` and `Equal`.
+  The rest of `reflect` isn't supported.
+- **Can be slow:** comparing two inputs that both have chains of pointers in
+  them, rules that mix several multiplications or divisions, long
   slices, and some recursion. With floats, two multiplications of unknown
   numbers can be too many. Making them from small integers helps, as in
   `float64(pence) / 100` where `pence` is a `uint8` or `uint16`. A merge sort, or a greatest common divisor or

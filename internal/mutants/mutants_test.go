@@ -172,6 +172,23 @@ var mutants = []mutant{
 		"work[name] > total/2",
 		"work[name] > 0", "-run=^TestHardestCall ./internal/verdict"},
 
+	// reflect.DeepEqual.
+	{"a nil slice is the same as an empty one", "internal/symex/deep.go",
+		"term.Eq(a.array.isNil, b.array.isNil)",
+		"term.True()", "-run=^TestDeepEqualIsAsInGo$ ./internal/symex"},
+	{"slices that start in one array are the same", "internal/symex/deep.go",
+		"all(tg.when, b.array.whenAt(tg), term.Eq(a.off, b.off))",
+		"all(tg.when, b.array.whenAt(tg))", "-run=^TestDeepEqualIsAsInGo$ ./internal/symex"},
+	{"a map without a key has the zero value for it", "internal/symex/deep.go",
+		"term.And(found, sameVal)",
+		"sameVal", "-run=^TestDeepEqualIsAsInGo$ ./internal/symex"},
+	{"values of different types with one underlying type are the same", "internal/symex/deep.go",
+		"case types.Identical(h.typ, other.typ):",
+		"case types.Identical(h.typ.Underlying(), other.typ.Underlying()):", "-run=^TestDeepEqualIsAsInGo$ ./internal/symex"},
+	{"pointers inside others are always the same", "internal/symex/deep.go",
+		"|| d.isWithin(to, other)",
+		"|| len(d.within) > 0", "-run=^TestDeepEqualIsAsInGo$ ./internal/symex"},
+
 	// prove.Check.
 	{"a failed check is forgotten", "internal/symex/check.go",
 		"ex.out.panics = append(ex.out.panics, site)",
