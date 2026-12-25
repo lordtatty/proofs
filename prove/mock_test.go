@@ -420,7 +420,7 @@ func TestUsesOfMocksThatAreNotSupported(t *testing.T) {
 				prove.Check(all.Save(ctx, colleague{}) == nil && seen == 1)
 			})
 		}},
-		{"an argument that changes something", "a mock with a github.com/lordtatty/proofs/prove_test.printCounter, whose GoString method may change something", func(r testing.TB) {
+		{"an argument that changes something", "a mock with a github.com/lordtatty/proofs/prove_test.printCounter, whose GoString method may change something or never return", func(r testing.TB) {
 			prove.ForAll(r, func(x uint8) {
 				m, printed := &tills{}, 0
 				_ = recovered(func() { m.Take(x, printCounter{&printed}) }) // it is in what m panics with

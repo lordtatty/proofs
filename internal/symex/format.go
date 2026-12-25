@@ -231,20 +231,20 @@ func (p *printer) argText(arg *interfaceVal, part formatPart) *sliceVal {
 }
 
 // typedValue is arg as fmt writes it after a format that doesn't use it, such
-// as int=1.
+// as int=1. Unlike after a mistake, fmt uses methods such as String.
 func (p *printer) typedValue(arg *interfaceVal) *sliceVal {
 	text := p.constant("<nil>")
 	for _, h := range arg.held {
-		text = iteSlice(h.when, p.heldTypedValue(h, formatPart{}), text)
+		text = iteSlice(h.when, p.heldTypedValue(h, formatPart{}, false), text)
 	}
 	return text
 }
 
-// heldTypedValue is h as fmt writes it after a mistake, such as int=1, with
-// the flags of part.
-func (p *printer) heldTypedValue(h held, part formatPart) *sliceVal {
+// heldTypedValue is h as fmt writes it when h isn't what the format asks for, such
+// as int=1, with the flags of part. inMistake is as in heldText.
+func (p *printer) heldTypedValue(h held, part formatPart, inMistake bool) *sliceVal {
 	part.verb = 'v'
-	return p.join(p.join(p.typeOf(h), p.constant("=")), p.heldText(h, part, true))
+	return p.join(p.join(p.typeOf(h), p.constant("=")), p.heldText(h, part, inMistake))
 }
 
 // typeName is typ's name for a message to people.
@@ -361,7 +361,7 @@ func (p *printer) methodsUnused(typ types.Type, verb rune) {
 // badVerb is what fmt prints for h with a verb that isn't for its type, such
 // as %!d(string=hi).
 func (p *printer) badVerb(h held, part formatPart) *sliceVal {
-	text := p.join(p.constant(fmt.Sprintf("%%!%c(", part.verb)), p.heldTypedValue(h, part))
+	text := p.join(p.constant(fmt.Sprintf("%%!%c(", part.verb)), p.heldTypedValue(h, part, true))
 	return p.join(text, p.constant(")"))
 }
 

@@ -95,6 +95,18 @@ var mutants = []mutant{
 	{"a String method is ignored", "internal/symex/format.go",
 		"names = append(names, \"Error\", \"String\")",
 		"names = append(names, \"Error\")", "-run=^TestSprintfThatSymexCantWriteIsUnsupportedSayingWhy$ ./internal/symex"},
+	{"a String method is ignored for an argument that the format leaves out", "internal/symex/format.go",
+		"p.heldTypedValue(h, formatPart{}, false)",
+		"p.heldTypedValue(h, formatPart{}, true)", "-run=^TestSprintfUsesTheMethods ./prove"},
+	{"an Error method may call itself for ever", "internal/symex/quiet.go",
+		"{ // it may call itself for ever\n\t\treturn false",
+		"{ // it may call itself for ever\n\t\treturn true", "-run=^TestErrorsThatNeverFinishPrinting ./prove"},
+	{"an Error method may loop for ever", "internal/symex/quiet.go",
+		"|| mayLoopForEver(fn) {",
+		"{", "-run=^TestErrorsThatNeverFinishPrinting ./prove"},
+	{"a value that holds itself can be printed", "internal/symex/quiet.go",
+		"if holdsItself(n.mem, v) {",
+		"if false {", "-run=^TestErrorsThatNeverFinishPrinting ./prove"},
 
 	// Sorting.
 	{"less may read another slice", "internal/symex/sort.go",

@@ -1,16 +1,21 @@
 package symex
 
 import (
+	"go/constant"
 	"go/token"
 	"go/types"
 	"slices"
+	"strings"
 
 	"golang.org/x/tools/go/ssa"
 )
 
-// printsQuietly gives up if by, which prints v with package fmt, may change something,
-// as that can call methods of what v holds and of whatever is inside it.
+// printsQuietly gives up if by, which prints v with package fmt, may change something
+// or never return, as that can call methods of what v holds and of whatever is inside it.
 func (ex *exec) printsQuietly(n *node, by string, v *interfaceVal, pos token.Pos) {
+	if holdsItself(n.mem, v) {
+		unsupported(ex.fn, pos, by+" with a value that holds itself, which may never finish printing")
+	}
 	var outer types.Type
 	reachableFrom(n.mem, func(inner value) {
 		x, ok := inner.(*interfaceVal)
@@ -48,7 +53,7 @@ func (ex *exec) typePrintsQuietly(typ types.Type, what string, pos token.Pos) {
 			inside += ", which may hold a " + t.String()
 		}
 		if name := loudMethod(ex.fn.Prog, t, nil); name != "" {
-			unsupported(ex.fn, pos, inside+", whose "+name+" method may change something")
+			unsupported(ex.fn, pos, inside+", whose "+name+" method may change something or never return")
 		}
 		switch u := t.Underlying().(type) {
 		case *types.Struct:
@@ -70,12 +75,17 @@ func (ex *exec) typePrintsQuietly(typ types.Type, what string, pos token.Pos) {
 }
 
 // loudMethod returns the name of a method that package fmt may call to print
-// a typ and that may change something, or "" if there is none.
+// a typ and that may change something or never return, or "" if there is none.
 func loudMethod(prog *ssa.Program, typ types.Type, callers []*ssa.Function) string {
+	return loudMethodOf(prog, typ, []string{"Error", "Format", "GoString", "String"}, callers)
+}
+
+// loudMethodOf is loudMethod for only the methods called names.
+func loudMethodOf(prog *ssa.Program, typ types.Type, names []string, callers []*ssa.Function) string {
 	if types.IsInterface(typ) {
 		return ""
 	}
-	for _, name := range []string{"Error", "Format", "GoString", "String"} {
+	for _, name := range names {
 		sel := prog.MethodSets.MethodSet(typ).Lookup(nil, name)
 		if sel != nil && !isQuiet(prog.MethodValue(sel), callers) {
 			return name
@@ -87,16 +97,16 @@ func loudMethod(prog *ssa.Program, typ types.Type, callers []*ssa.Function) stri
 // quietPackages are those whose functions only change what they are given.
 var quietPackages = []string{"errors", "fmt", "strconv", "strings", "unicode/utf8"}
 
-// isQuiet reports whether fn, called by those in callers, is sure to change
-// nothing but variables of its own.
+// isQuiet reports whether fn, called by those in callers, is sure to return and to
+// change nothing but variables of its own.
 func isQuiet(fn *ssa.Function, callers []*ssa.Function) bool {
-	if slices.Contains(callers, fn) {
-		return true // being decided already
-	}
 	if printsTime(fn) {
 		return true
 	}
-	if !hasSource(fn) {
+	if slices.Contains(callers, fn) { // it may call itself for ever
+		return false
+	}
+	if !hasSource(fn) || mayLoopForEver(fn) {
 		return false
 	}
 	callers = append(slices.Clone(callers), fn)
@@ -104,7 +114,7 @@ func isQuiet(fn *ssa.Function, callers []*ssa.Function) bool {
 		for _, instr := range b.Instrs {
 			switch in := instr.(type) {
 			case *ssa.Store:
-				if !isOwn(in.Addr) || !isQuietToPrint(in.Val, callers) {
+				if !isOwn(in.Addr) || !isQuietToPrint(in, callers) {
 					return false
 				}
 			case *ssa.MapUpdate, *ssa.Send, *ssa.Select, *ssa.Go, *ssa.Defer:
@@ -151,15 +161,170 @@ func callsQuietly(in *ssa.Call, callers []*ssa.Function) bool {
 	return isQuiet(callee, callers)
 }
 
-// isQuietToPrint reports whether v is sure not to be an interface holding
-// something with a method that changes things. Values are put in interfaces,
-// and those in an array, to pass them to a function such as fmt.Sprint.
-func isQuietToPrint(v ssa.Value, callers []*ssa.Function) bool {
-	if !types.IsInterface(v.Type()) || isInsideReceiver(v, callers) {
+// isQuietToPrint reports whether what in stores is sure not to be an interface
+// holding something with a method that changes things or never returns. Values are
+// put in interfaces, and those in an array, to pass them to a function such as
+// fmt.Sprint.
+func isQuietToPrint(in *ssa.Store, callers []*ssa.Function) bool {
+	if !types.IsInterface(in.Val.Type()) || isInsideReceiver(in.Val, callers) {
 		return true
 	}
-	made, ok := v.(*ssa.MakeInterface)
-	return ok && isPlain(made.X.Type()) && loudMethod(made.Parent().Prog, made.X.Type(), callers) == ""
+	made, ok := in.Val.(*ssa.MakeInterface)
+	if !ok || !isPlain(made.X.Type()) {
+		return false
+	}
+	names := []string{"Error", "Format", "GoString", "String"}
+	if isPrintedAsItIs(in) {
+		names = []string{"Format"}
+	}
+	return loudMethodOf(in.Parent().Prog, made.X.Type(), names, callers) == ""
+}
+
+// isPrintedAsItIs reports whether in stores an argument for a call such as
+// fmt.Sprintf("%d", x), with a verb for which fmt uses no method but Format.
+func isPrintedAsItIs(in *ssa.Store) bool {
+	addr, ok := in.Addr.(*ssa.IndexAddr)
+	if !ok {
+		return false
+	}
+	at, ok := addr.Index.(*ssa.Const)
+	args, isOwn := addr.X.(*ssa.Alloc)
+	if !ok || !isOwn {
+		return false
+	}
+	printed := false
+	for _, use := range *args.Referrers() {
+		switch use := use.(type) {
+		case *ssa.IndexAddr, *ssa.DebugRef:
+		case *ssa.Slice:
+			for _, by := range *use.Referrers() {
+				call, ok := by.(*ssa.Call)
+				if !ok || !printsAsItIs(call, use, int(at.Int64())) {
+					return false
+				}
+				printed = true
+			}
+		default:
+			return false
+		}
+	}
+	return printed
+}
+
+// printsAsItIs is isPrintedAsItIs for argument i of args, which call is given.
+func printsAsItIs(call *ssa.Call, args ssa.Value, i int) bool {
+	callee := call.Call.StaticCallee()
+	if callee == nil || callee.String() != "fmt.Sprintf" && callee.String() != "fmt.Errorf" || call.Call.Args[1] != args {
+		return false
+	}
+	format, ok := call.Call.Args[0].(*ssa.Const)
+	if !ok {
+		return false
+	}
+	next := 0
+	for _, part := range formatParts(constant.StringVal(format.Value)) {
+		switch part.verb {
+		case '*', '[':
+			return false
+		case 0, '%':
+			continue
+		}
+		if next == i {
+			return !strings.ContainsRune("vsxXqw", part.verb)
+		}
+		next++
+	}
+	return false // fmt adds it at the end, as if for %v
+}
+
+// mayLoopForEver reports whether fn has a loop other than a range over a list, a
+// map, text or a number, which all end.
+func mayLoopForEver(fn *ssa.Function) bool {
+	const inProgress, done = 1, 2
+	state := map[*ssa.BasicBlock]int{}
+	var loops func(b *ssa.BasicBlock) bool
+	loops = func(b *ssa.BasicBlock) bool {
+		state[b] = inProgress
+		for _, next := range b.Succs {
+			isRange := next.Dominates(b) && slices.Contains([]string{"rangeindex.loop", "rangeiter.loop", "rangeint.body"}, next.Comment)
+			if !isRange && (state[next] == inProgress || state[next] == 0 && loops(next)) {
+				return true
+			}
+		}
+		state[b] = done
+		return false
+	}
+	return len(fn.Blocks) > 0 && loops(fn.Blocks[0])
+}
+
+// link is a way from one variable to another, by what the first holds.
+type link struct {
+	to          *object
+	inInterface bool // so package fmt may call its methods, which may follow any link
+	isPointer   bool // which package fmt only follows for the value it is given
+}
+
+// holdsItself reports whether a value inside v holds itself in a way that package
+// fmt, or a method that it calls, may follow round for ever. An example is a slice
+// of interfaces, one of which holds the slice.
+func holdsItself(mem memory, v value) bool {
+	links := map[*object][]link{}
+	for obj := range reachableFrom(mem, func(value) {}, v) {
+		links[obj] = append(linksIn(mem, mem[obj], false), linksIn(mem, obj.fixed, false)...)
+	}
+	for from, ways := range links {
+		for _, way := range ways {
+			if !way.isPointer && leadsBack(links, way.to, from, way.inInterface, map[*object]bool{}) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// leadsBack reports whether links lead from at to the variable to. Unless
+// byPointer, they can't be plain pointers.
+func leadsBack(links map[*object][]link, at, to *object, byPointer bool, seen map[*object]bool) bool {
+	if at == to {
+		return true
+	}
+	if seen[at] {
+		return false
+	}
+	seen[at] = true
+	return slices.ContainsFunc(links[at], func(way link) bool {
+		return (byPointer || !way.isPointer) && leadsBack(links, way.to, to, byPointer, seen)
+	})
+}
+
+// linksIn returns the variables that v leads straight to.
+func linksIn(mem memory, v value, inInterface bool) []link {
+	switch v := v.(type) {
+	case nil:
+		return nil
+	case *sliceVal:
+		var links []link
+		for _, way := range linksIn(mem, v.array, inInterface) {
+			way.isPointer = false
+			links = append(links, way)
+		}
+		return links
+	case *pointerVal:
+		var links []link
+		for _, tg := range v.targets {
+			_, isMap := mem[tg.obj].(*mapVal)
+			_, isFixedMap := tg.obj.fixed.(*mapVal)
+			links = append(links, link{to: tg.obj, inInterface: inInterface, isPointer: !inInterface && !isMap && !isFixedMap})
+		}
+		return links
+	case *interfaceVal:
+		inInterface = true
+	}
+	var links []link
+	for _, part := range inside(v) {
+		links = append(links, linksIn(mem, part, inInterface)...)
+	}
+	return links
 }
 
 // isInsideReceiver reports whether v is an interface read from inside the value
