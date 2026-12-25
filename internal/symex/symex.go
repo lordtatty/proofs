@@ -295,7 +295,7 @@ func newTranslator(opts Options) *translator {
 		opts.MaxLength, deepest = DefaultMaxLength, DefaultMaxNested
 	}
 	t := &translator{
-		opts: opts, deepest: deepest, began: time.Now(), zones: newZones(), dates: newCalendar(), shared: map[*ssa.Global]*object{}, spans: newSpans(), products: map[*term.Term]bool{}, tables: map[place]*table{},
+		opts: opts, deepest: deepest, began: time.Now(), zones: newZones(), dates: newCalendar(), shared: map[*ssa.Global]*object{}, spans: newSpans(), products: map[*term.Term]bool{}, shares: map[*term.Term]share{}, tables: map[place]*table{},
 		outside: &node{reach: term.True(), env: env{}, mem: memory{}}, outsideDone: map[ssa.Instruction]bool{},
 		seen: map[*ssa.Alloc]*object{}, seenMem: memory{}, links: newLinks(),
 		readings: map[ast.Node]readings{}, beforeCalls: map[*ssa.Function]map[token.Pos]bool{}, earlyReads: map[*ssa.Call][]earlyRead{},
@@ -372,6 +372,8 @@ type translator struct {
 	rows      []Row                   // the same, in the order they were found
 	outside   *node                   // what those tables led to, in the functions around the property
 	products  map[*term.Term]bool     // which floats may be a product, see mayBeProduct
+	shares    map[*term.Term]share    // floats known to be an integer over a power of ten
+	spelled   []spelled               // the numbers written in base 10 so far
 	readings  map[ast.Node]readings   // see readingsAround
 	arrivals  *arrivals               // nil unless Options.Arrivals is set
 	began     time.Time               // when this started

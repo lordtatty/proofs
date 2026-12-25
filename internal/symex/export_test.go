@@ -161,6 +161,11 @@ func SpelledBy(magnitude *term.Term, digits []*term.Term) *term.Term {
 	return spelledBy(magnitude, digits, ^uint64(0)>>(64-magnitude.Sort().Width()))
 }
 
+// AlikeIfSame is alikeIfSame, for two numbers and their digits.
+func AlikeIfSame(a *term.Term, digitsA []*term.Term, b *term.Term, digitsB []*term.Term) *term.Term {
+	return alikeIfSame(spelled{number: a, digits: digitsA}, spelled{number: b, digits: digitsB})
+}
+
 // FitsAfter is fitsAfter, for the largest number of read's width.
 func FitsAfter(read, d *term.Term) *term.Term {
 	return fitsAfter(read, d, ^uint64(0)>>(64-read.Sort().Width()))

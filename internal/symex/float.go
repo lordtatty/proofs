@@ -58,7 +58,13 @@ func (ex *exec) floatOp(n *node, in *ssa.BinOp, f float.Format, x, y *term.Term)
 		ex.t.products[product] = true
 		return product
 	case token.QUO:
-		return f.Div(x, y)
+		quotient := f.Div(x, y)
+		if of, ok := ex.t.shares[x]; ok && of.places == 0 {
+			if places, ok := powerOfTen(f, y); ok {
+				ex.t.shares[quotient] = share{of.number, of.unsigned, places}
+			}
+		}
+		return quotient
 	case token.LSS:
 		return f.Less(x, y)
 	case token.LEQ:
@@ -70,6 +76,25 @@ func (ex *exec) floatOp(n *node, in *ssa.BinOp, f float.Format, x, y *term.Term)
 	}
 	unsupported(ex.fn, in.Pos(), fmt.Sprintf("operator %v on type %v", in.Op, in.X.Type()))
 	return nil
+}
+
+// share is an integer over 10^places, as a float: the integer converted to a
+// float, then divided.
+type share struct {
+	number   *term.Term
+	unsigned bool
+	places   int
+}
+
+// powerOfTen returns which power of ten y is, if it is just that, from 10 up. As
+// a float32, 1e11 isn't.
+func powerOfTen(f float.Format, y *term.Term) (int, bool) {
+	for power, ten := 1, 10.0; power <= float.MostPlaces; power, ten = power+1, ten*10 {
+		if y.Kind() == term.KindConst && f.To(float.Float64, y).Value() == float.Of64(ten).Value() {
+			return power, true
+		}
+	}
+	return 0, false
 }
 
 // refuseFused marks the sum in as past a limit if x or y may be a product, on
@@ -104,7 +129,9 @@ func (ex *exec) convertFloat(n *node, in *ssa.Convert, x *term.Term) *term.Term 
 	case isFloat && toFloat:
 		return from.To(to, x)
 	case toFloat:
-		return to.OfInt(x, !isUnsigned(in.X.Type()))
+		result := to.OfInt(x, !isUnsigned(in.X.Type()))
+		ex.t.shares[result] = share{number: x, unsigned: isUnsigned(in.X.Type())}
+		return result
 	}
 	sort := sortOf(ex.fn, in.Type(), in.Pos())
 	i, fits := from.ToInt(x, sort.Width(), !isUnsigned(in.Type()))

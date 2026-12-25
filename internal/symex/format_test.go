@@ -117,6 +117,15 @@ func TestSprintfWritesWhatGoWrites(t *testing.T) {
 		{"%x|%X|%+05x", []string{"int8", "int8", "int8"}, ints8(0, 10, -1, -128, 127)},
 		{"%x|%X|%5x", []string{"uint64", "int", "int"}, [][]any{{uint64(18446744073709551615), -9223372036854775808, 4096}}},
 		{"%x|%X|%-7x", []string{"string", "string", "string"}, [][]any{repeated("", 3), repeated("a\xff", 3)}},
+		one("%.2f", "float64", 0.0, math.Copysign(0, -1), -0.004, 0.005, 0.125, 0.375, 1.005, 2.675, -9.996, 99.995, 1e15+0.5, float64(1<<62), 1e-300, math.Inf(1), math.Inf(-1), math.NaN()),
+		one("%.0f", "float64", 0.5, 1.5, 2.5, -0.5, 9.5, 99.5),
+		one("%f", "float32", float32(0.1), float32(16777216), float32(-1.0/3), float32(math.Inf(-1))),
+		one("%8.2f", "float64", -1.25, math.Inf(1)),
+		one("%-8.1f", "float64", 3.0, math.NaN()),
+		one("%08.3f", "float64", -1.25, math.Inf(1), math.NaN()),
+		one("%+.1f", "float32", float32(3), float32(math.NaN())),
+		one("% .1F", "float32", float32(3), float32(-3), float32(math.Inf(1)), float32(math.Inf(-1)), float32(math.NaN())),
+		one("%+09.f", "float32", float32(3), float32(math.Inf(1))),
 	} {
 		t.Run(c.format, func(t *testing.T) {
 			t.Parallel()
@@ -153,6 +162,18 @@ const namedTypes = `type (
 )
 
 func (m month) String() string { return "month" }
+`
+
+// writers starts a package that may use fmt or strconv.
+const writers = `package p
+
+import (
+	"fmt"
+	"strconv"
+)
+
+var _, _ = fmt.Sprint, strconv.Itoa
+
 `
 
 // formatTranslation translates F(x0, x1, ..., w), which is whether c with x0,
@@ -234,7 +255,10 @@ func inputIs(in symex.Input, v any) *term.Term {
 		}
 		return is
 	}
-	if f, ok := v.(float64); ok {
+	switch f := v.(type) {
+	case float32:
+		return term.Eq(in.Var, term.Const(in.Var.Sort(), uint64(math.Float32bits(f))))
+	case float64:
 		return term.Eq(in.Var, term.Const(in.Var.Sort(), math.Float64bits(f)))
 	}
 	return term.Eq(in.Var, term.Const(in.Var.Sort(), bitsOf(v)))
@@ -267,13 +291,22 @@ func anyOf(sites []symex.Site) *term.Term {
 
 func TestSprintfThatSymexCantWriteIsUnsupportedSayingWhy(t *testing.T) {
 	for _, c := range []struct{ call, why string }{
-		{`fmt.Sprintf("%f", 1.5)`, "fmt.Sprintf of float64"},
+		{`fmt.Sprintf("%v", 1.5)`, "fmt.Sprintf with %v for float64"},
+		{`fmt.Sprintf("%.1e", 1.5)`, "fmt.Sprintf with a precision and %e for float64"},
+		{`fmt.Sprintf("%d", 1.5)`, "fmt.Sprintf with %v for float64"}, // it writes %!d(float64=1.5)
+		{`fmt.Sprintf("%.16f", 1.5)`, "fmt.Sprintf with a precision of more than 15"},
+		{`strconv.FormatFloat(1.5, 'g', 2, 64)`, "strconv.FormatFloat with the format 'g'"},
+		{`strconv.FormatFloat(1.5, 'f', -1, 64)`, "strconv.FormatFloat with as many digits as are needed"},
+		{`strconv.FormatFloat(1.5, 'f', 2, 16)`, "strconv.FormatFloat with a size of 16"},
+		{`strconv.FormatFloat(1.5, 'f', len(s), 64)`, "strconv.FormatFloat with a format, precision or size that isn't a constant"},
 		{`fmt.Sprintf("%v", struct{}{})`, "fmt.Sprintf of struct{}"},
 		{`fmt.Sprintf("%d", &x)`, "fmt.Sprintf of *int8"},
 		{`fmt.Sprintf("%q", "a")`, "fmt.Sprintf with %q for string"},
 		{`fmt.Sprintf("%c", x)`, "fmt.Sprintf with %c for int8"},
 		{`fmt.Sprintf("%v", month(1))`, "fmt.Sprintf of p.month, which has a String method"},
-		{`fmt.Sprintf("%.2d", x)`, "fmt.Sprintf with a precision"},
+		{`fmt.Sprintf("%.2d", x)`, "fmt.Sprintf with a precision and %d for int8"},
+		{`fmt.Sprintf("%.2s", s)`, "fmt.Sprintf with a precision and %s for string"},
+		{`fmt.Sprintf("%.2T", s)`, "fmt.Sprintf with a precision and %T for string"},
 		{`fmt.Sprintf("%*d", 2, x)`, "fmt.Sprintf with a width or precision taken from an argument"},
 		{`fmt.Sprintf("%[1]d", x)`, "fmt.Sprintf with an argument index"},
 		{`fmt.Sprintf("%#x", x)`, "fmt.Sprintf with the # flag"},
@@ -283,7 +316,7 @@ func TestSprintfThatSymexCantWriteIsUnsupportedSayingWhy(t *testing.T) {
 		{`fmt.Sprintf("%d", []any{x, x}[len(s):]...)`, "fmt.Sprintf with arguments from a slice whose length can vary"},
 	} {
 		t.Run(c.call, func(t *testing.T) {
-			src := fmt.Sprintf("package p\n\nimport \"fmt\"\n\n%s\nfunc F(x int8, s string) bool { return %s == \"\" }\n", namedTypes, c.call)
+			src := fmt.Sprintf("%s%s\nfunc F(x int8, s string) bool { return %s == \"\" }\n", writers, namedTypes, c.call)
 			_, err := symex.Translate(build(t, src).Func("F"), symex.Options{})
 			var unsupported *symex.UnsupportedError
 			require.ErrorAs(t, err, &unsupported)
@@ -353,13 +386,14 @@ func formatOf(program []byte, number uint64, text string) formatCase {
 		program = program[1:]
 		return b
 	}
+	float := float64(int32(number)) / float64(number>>32%2000+1) // of a size that people write out
 	values := []struct {
 		typ string
 		v   any
 	}{
 		{"int8", int8(number)}, {"uint8", uint8(number)}, {"int16", int16(number)}, {"int", int(number)},
 		{"uint64", number}, {"string", text}, {"bool", number%2 == 1}, {"celsius", celsius(number)},
-		{"label", label(text)}, {"nil", nil},
+		{"label", label(text)}, {"nil", nil}, {"float64", float}, {"float32", float32(float)},
 	}
 	c := formatCase{args: [][]any{nil}}
 	var format strings.Builder
@@ -374,8 +408,12 @@ func formatOf(program []byte, number uint64, text string) formatCase {
 		if width := next() % 16; width < 12 {
 			format.WriteString(strconv.Itoa(int(width)))
 		}
-		format.WriteRune([]rune("vdsxXtTé%")[next()%9])
 		v := values[int(next())%len(values)]
+		if strings.HasPrefix(v.typ, "float") {
+			fmt.Fprintf(&format, ".%df", next()%6)
+		} else {
+			format.WriteRune([]rune("vdsxXtTé%")[next()%9])
+		}
 		c.types = append(c.types, v.typ)
 		c.args[0] = append(c.args[0], v.v)
 	}
@@ -384,6 +422,98 @@ func formatOf(program []byte, number uint64, text string) formatCase {
 	}
 	c.format = format.String()
 	return c
+}
+
+// shareCase is a call that writes x0, an integer, over a power of ten.
+type shareCase struct {
+	call string
+	typ  string
+	xs   []any
+	want func(x any) string
+}
+
+func TestIntegersOverPowersOfTenAreWrittenAsGoWritesThem(t *testing.T) {
+	t.Parallel()
+	const edge = 1 << 52 // up to here, dividing first makes no difference to the text
+	for _, c := range []shareCase{
+		{`fmt.Sprintf("%.2f", float64(x0)/100)`, "int64", []any{int64(0), int64(-5), int64(edge - 1), int64(-edge), int64(edge*8 + 9), int64(math.MinInt64)},
+			func(x any) string { return fmt.Sprintf("%.2f", float64(x.(int64))/100) }},
+		{`fmt.Sprintf("%+09.3f", float64(x0)/100)`, "int16", []any{int16(0), int16(5), int16(-32768)},
+			func(x any) string { return fmt.Sprintf("%+09.3f", float64(x.(int16))/100) }},
+		{`fmt.Sprintf("%.1f", float64(x0)/100)`, "uint8", []any{uint8(5), uint8(15), uint8(25), uint8(95), uint8(250)},
+			func(x any) string { return fmt.Sprintf("%.1f", float64(x.(uint8))/100) }},
+		{`fmt.Sprintf("%.3f", float64(x0)/1000)`, "uint8", []any{uint8(0), uint8(255)},
+			func(x any) string { return fmt.Sprintf("%.3f", float64(x.(uint8))/1000) }},
+		{`fmt.Sprintf("%.0f", float64(x0))`, "uint64", []any{uint64(0), uint64(edge*2 + 1), uint64(edge*2 + 3), uint64(math.MaxInt64 - 1024)},
+			func(x any) string { return fmt.Sprintf("%.0f", float64(x.(uint64))) }},
+		{`fmt.Sprintf("%.2f", float32(x0)/100)`, "int32", []any{int32(8388607), int32(8388609), int32(16777217), int32(99999999)},
+			func(x any) string { return fmt.Sprintf("%.2f", float32(x.(int32))/100) }},
+		{`fmt.Sprintf("%.11f", float32(x0)/1e11)`, "int32", []any{int32(8351965), int32(7171494)}, // 1e11 isn't a float32
+			func(x any) string { return fmt.Sprintf("%.11f", float32(x.(int32))/1e11) }},
+		{`strconv.FormatFloat(float64(x0)/10/10, 'f', 2, 64)`, "int16", []any{int16(-1999), int16(3)},
+			func(x any) string { return strconv.FormatFloat(float64(x.(int16))/10/10, 'f', 2, 64) }},
+		{`strconv.FormatFloat(float64(x0)/3, 'f', 4, 32)`, "int16", []any{int16(-20000), int16(1)},
+			func(x any) string { return strconv.FormatFloat(float64(x.(int16))/3, 'f', 4, 32) }},
+	} {
+		t.Run(strings.ReplaceAll(c.call, "/", "÷")+" of "+c.typ, func(t *testing.T) {
+			t.Parallel()
+			checkWritten(t, c)
+		})
+	}
+}
+
+func TestStrconvWritesIntegersAsGoDoes(t *testing.T) {
+	t.Parallel()
+	for _, c := range []shareCase{
+		{"strconv.Itoa(x0)", "int", []any{0, -1, 1234567, math.MinInt64, math.MaxInt64}, func(x any) string { return strconv.Itoa(x.(int)) }},
+		{"strconv.FormatInt(x0, 10)", "int64", []any{int64(-90)}, func(x any) string { return strconv.FormatInt(x.(int64), 10) }},
+		{"strconv.FormatInt(x0, 16)", "int64", []any{int64(-90), int64(math.MinInt64)}, func(x any) string { return strconv.FormatInt(x.(int64), 16) }},
+		{"strconv.FormatInt(int64(x0), 16)", "int8", []any{int8(-90), int8(-128)}, func(x any) string { return strconv.FormatInt(int64(x.(int8)), 16) }},
+		{"strconv.Itoa(int(x0))", "uint", []any{uint(math.MaxUint64), uint(7)}, func(x any) string { return strconv.Itoa(int(x.(uint))) }},
+		{"strconv.Itoa(int(x0))", "uint8", []any{uint8(200)}, func(x any) string { return strconv.Itoa(int(x.(uint8))) }},
+		{"strconv.FormatUint(uint64(x0), 10)", "int8", []any{int8(-1), int8(5)}, func(x any) string { return strconv.FormatUint(uint64(x.(int8)), 10) }},
+		{"strconv.FormatUint(x0, 10)", "uint64", []any{uint64(math.MaxUint64), uint64(0)}, func(x any) string { return strconv.FormatUint(x.(uint64), 10) }},
+	} {
+		t.Run(c.call, func(t *testing.T) {
+			t.Parallel()
+			checkWritten(t, c)
+		})
+	}
+}
+
+// checkWritten checks that c's call writes just what Go writes.
+func checkWritten(t *testing.T, c shareCase) {
+	t.Helper()
+	src := fmt.Sprintf("%s\nfunc F(x0 %s, w string) bool { return %s == w }\n", writers, c.typ, c.call)
+	tr, err := symex.Translate(build(t, src).Func("F"), symex.Options{MaxLength: 24})
+	require.NoError(t, err)
+	for _, x := range c.xs {
+		got, only, err := written(time.Now().Add(60*time.Second), tr, []any{x})
+		require.NoError(t, err)
+		require.Equal(t, c.want(x), got, "for %d", x)
+		require.True(t, only, "it could also write something else for %d", x)
+	}
+}
+
+// TestNumbersAreEqualJustIfTheirDigitsAre proves what is assumed about every two
+// numbers that are written, for numbers of 8 bits and of 10.
+func TestNumbersAreEqualJustIfTheirDigitsAre(t *testing.T) {
+	number := func(name string, bits, places int) (*term.Term, []*term.Term) {
+		var digits []*term.Term
+		for i := range places {
+			digits = append(digits, term.ZeroExt(term.Var(fmt.Sprintf("%s%d", name, i), term.BV(4)), bits))
+		}
+		return term.Var(name, term.BV(bits)), digits
+	}
+	small, smallDigits := number("a", 8, 3)
+	for _, bits := range []int{8, 10} {
+		other, otherDigits := number("b", bits, len(strconv.Itoa(1<<bits-1)))
+		_, found, err := solve.Simplest(time.Now().Add(60*time.Second), nil,
+			symex.SpelledBy(small, smallDigits), symex.SpelledBy(other, otherDigits),
+			term.Not(symex.AlikeIfSame(small, smallDigits, other, otherDigits)))
+		require.NoError(t, err)
+		require.False(t, found, "equal numbers with different digits, or the other way round")
+	}
 }
 
 // TestEveryEightBitNumberIsSpelledByExactlyItsDecimalDigits proves that the

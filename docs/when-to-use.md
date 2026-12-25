@@ -334,18 +334,21 @@ It never passes without a proof.
   rule that depends on how it orders equal elements is proved only for the
   Go version you run; use `slices.SortStableFunc` if that order matters.
 - **`fmt.Sprintf`, `fmt.Sprint` and `fmt.Sprintln`** work when the format
-  is a constant and the arguments are bools, integers and strings, or nil.
+  is a constant and the arguments are bools, integers, floats and strings, or nil.
   The verbs `%v`, `%d`, `%s`, `%t`, `%x`, `%X` and `%T` work, with a width and
   the `-`, `+`, ` ` and `0` flags, and so do Go's own messages for mistakes,
-  such as `%!d(string=hi)`. Floats, structs, pointers, `%q`, `%c`, a
-  precision such as `%.2d`, `#`, `*` and `[1]` don't yet. Nor does any value
+  such as `%!d(string=hi)`. Floats work with `%f`, or `%.2f` and the like, up to
+  15 places and below 2^63, but not with `%v`, `%g` or `%e`. Structs, pointers,
+  `%q`, `%c`, a precision such as `%.2s`, `#`, `*` and `[1]` don't yet. Nor does any value
   with a `String`, `Error` or `Format` method that fmt would call, or `%T` for
   a generic type or an error from the standard library. A message
   made with any of these still works in `panic(fmt.Sprintf(...))` when
-  nothing recovers the panic. Comparing what two `int8` or `int16` numbers
-  print takes a few seconds, but for an `int32` or `int` it gives up after
-  60 s. Comparing one with a constant, as in `fmt.Sprintf("%d", x) == "42"`,
-  is quick at every width.
+  nothing recovers the panic. Comparing what two numbers print takes a few
+  seconds, and so does money, as in `fmt.Sprintf("%.2f", float64(pence)/100)`.
+  `strconv.Itoa`, `FormatInt` and `FormatUint` are as quick in base 10 and 16, and
+  `strconv.FormatFloat` works with `'f'` and a fixed number of places. Reading
+  text back as a number, as in `strconv.Atoi(strconv.Itoa(x))`, takes about half a
+  minute for an `int16` and too long for an `int32`.
 - **`sort.Slice` and `sort.SliceStable`** are worked out from what Go
   promises of them: the result is in order by `less`, and `SliceStable`
   keeps equal elements as they were. `sort.Slice` may leave equal elements

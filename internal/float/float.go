@@ -27,6 +27,9 @@ var (
 // Sort is the sort of the terms that hold f's floats.
 func (f Format) Sort() term.Sort { return term.BV(f.width) }
 
+// Digits is how many binary digits f's floats have, at most.
+func (f Format) Digits() int { return f.digits }
+
 func (f Format) fraction() int { return f.digits - 1 }
 
 // infinite is the exponent bits of an infinity or NaN.
@@ -76,7 +79,7 @@ func (f Format) parts(a *term.Term) number {
 	whole := term.Eq(fraction, significand(0))
 	small := term.Eq(stored, exponent(0)) // no leading 1, and the exponent of the next size up
 	return number{
-		neg: f.isNegative(a),
+		neg: f.IsNegative(a),
 		inf: term.And(special, whole),
 		nan: term.And(special, term.Not(whole)),
 		exp: term.Sub(term.Ite(small, exponent(1), stored), exponent(f.bias()+int64(f.fraction()))),
@@ -89,7 +92,8 @@ func (f Format) exponentBits(a *term.Term) *term.Term {
 	return term.BvAnd(high, exponent(f.infinite()))
 }
 
-func (f Format) isNegative(a *term.Term) *term.Term { return term.Slt(a, f.bits(0)) }
+// IsNegative is when a has a minus sign, as -0 does.
+func (f Format) IsNegative(a *term.Term) *term.Term { return term.Slt(a, f.bits(0)) }
 
 // size is a without its sign.
 func (f Format) size(a *term.Term) *term.Term { return term.BvAnd(a, term.BvNot(f.signBit())) }
@@ -155,6 +159,9 @@ func (f Format) rounded(n number) *term.Term {
 // IsNaN is when a isn't a number.
 func (f Format) IsNaN(a *term.Term) *term.Term { return term.Ult(f.infinity(), f.size(a)) }
 
+// IsInfinite is when a is an infinity, of either sign.
+func (f Format) IsInfinite(a *term.Term) *term.Term { return term.Eq(f.size(a), f.infinity()) }
+
 // Eq is a == b.
 func (f Format) Eq(a, b *term.Term) *term.Term {
 	zeros := term.Eq(f.size(term.BvOr(a, b)), f.bits(0)) // 0 == -0
@@ -164,9 +171,9 @@ func (f Format) Eq(a, b *term.Term) *term.Term {
 // Less is a < b.
 func (f Format) Less(a, b *term.Term) *term.Term {
 	zeros := term.Eq(f.size(term.BvOr(a, b)), f.bits(0))
-	less := term.Ite(f.isNegative(a),
-		term.Ite(f.isNegative(b), term.Ult(b, a), term.Not(zeros)),
-		term.And(term.Not(f.isNegative(b)), term.Ult(a, b)))
+	less := term.Ite(f.IsNegative(a),
+		term.Ite(f.IsNegative(b), term.Ult(b, a), term.Not(zeros)),
+		term.And(term.Not(f.IsNegative(b)), term.Ult(a, b)))
 	return term.And(f.numbers(a, b), less)
 }
 
@@ -180,7 +187,7 @@ func (f Format) numbers(a, b *term.Term) *term.Term {
 
 // Min is Go's min(a, b): NaN if either is, and -0 before 0.
 func (f Format) Min(a, b *term.Term) *term.Term {
-	least := term.Ite(term.Or(f.Less(a, b), term.And(f.Eq(a, b), f.isNegative(a))), a, b)
+	least := term.Ite(term.Or(f.Less(a, b), term.And(f.Eq(a, b), f.IsNegative(a))), a, b)
 	return term.Ite(f.numbers(a, b), least, f.nan())
 }
 
@@ -340,11 +347,11 @@ func (f Format) Trunc(a *term.Term) *term.Term {
 }
 
 // Floor is math.Floor(a).
-func (f Format) Floor(a *term.Term) *term.Term { return f.awayFromZero(a, f.isNegative(a)) }
+func (f Format) Floor(a *term.Term) *term.Term { return f.awayFromZero(a, f.IsNegative(a)) }
 
 // Ceil is math.Ceil(a).
 func (f Format) Ceil(a *term.Term) *term.Term {
-	return f.awayFromZero(a, term.Not(f.isNegative(a)))
+	return f.awayFromZero(a, term.Not(f.IsNegative(a)))
 }
 
 // awayFromZero is a without its fraction, but the next whole number away from

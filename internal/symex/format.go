@@ -3,22 +3,29 @@ package symex
 import (
 	"fmt"
 	"go/constant"
+	"go/token"
 	"go/types"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"golang.org/x/tools/go/ssa"
 
+	"github.com/lordtatty/proofs/internal/float"
 	"github.com/lordtatty/proofs/internal/term"
 )
 
-// formatCall models the functions of package fmt that build strings.
+// formatCall models functions that write values as text.
 func (ex *exec) formatCall(c modelledCall) (value, bool) {
 	switch c.name {
 	case "fmt.Sprintf":
 		return ex.sprintf(c), true
+	case "strconv.Itoa", "strconv.FormatInt", "strconv.FormatUint":
+		return ex.formatInt(c)
+	case "strconv.FormatFloat":
+		return ex.formatFloat(c), true
 	case "fmt.Sprint", "fmt.Sprintln":
 		return ex.sprint(c, c.name == "fmt.Sprintln"), true
 	}
@@ -98,7 +105,7 @@ func (ex *exec) sprint(c modelledCall, line bool) *sliceVal {
 			// Sprint puts a space between two arguments that aren't strings.
 			p.write(iteSlice(term.Or(printsString, wasString), p.constant(""), space))
 		}
-		p.write(p.argText(arg, formatPart{verb: 'v'}))
+		p.write(p.argText(arg, formatPart{verb: 'v', precision: -1}))
 		wasString = printsString
 	}
 	if line {
@@ -121,8 +128,8 @@ type formatPart struct {
 	text                            string
 	verb                            rune // 0 for plain text
 	minus, plus, zero, space, sharp bool
-	width                           int  // 0 for none
-	precision                       bool // whether it has one, such as %.2d
+	width                           int // 0 for none
+	precision                       int // such as 2 for %.2f, or -1 for none
 }
 
 // formatParts splits a format into its plain text and its verbs, as fmt reads
@@ -142,8 +149,7 @@ func formatParts(format string) []formatPart {
 		part, rest := verbFlags(rest)
 		part.width, rest = leadingNumber(rest)
 		if after, ok := strings.CutPrefix(rest, "."); ok {
-			part.precision = true
-			_, rest = leadingNumber(after)
+			part.precision, rest = leadingNumber(after)
 		}
 		if rest == "" {
 			parts = append(parts, formatPart{text: "%!(NOVERB)"})
@@ -163,7 +169,7 @@ func formatParts(format string) []formatPart {
 // verbFlags reads the flags at the start of a verb, and returns them with
 // what follows them.
 func verbFlags(verb string) (formatPart, string) {
-	var part formatPart
+	part := formatPart{precision: -1}
 	for i := range len(verb) {
 		switch verb[i] {
 		case '-':
@@ -207,8 +213,6 @@ func (p *printer) parts(format string) []formatPart {
 			p.unsupported("with a width or precision taken from an argument")
 		case part.verb == '[':
 			p.unsupported("with an argument index")
-		case part.precision:
-			p.unsupported("with a precision")
 		case part.sharp:
 			p.unsupported("with the # flag")
 		case part.width > mostWidth:
@@ -235,7 +239,7 @@ func (p *printer) argText(arg *interfaceVal, part formatPart) *sliceVal {
 func (p *printer) typedValue(arg *interfaceVal) *sliceVal {
 	text := p.constant("<nil>")
 	for _, h := range arg.held {
-		text = iteSlice(h.when, p.heldTypedValue(h, formatPart{}, false), text)
+		text = iteSlice(h.when, p.heldTypedValue(h, formatPart{precision: -1}, false), text)
 	}
 	return text
 }
@@ -290,6 +294,7 @@ var verbs = map[types.BasicInfo]struct{ written, unwritten string }{
 	types.IsBoolean: {"tv", ""},
 	types.IsInteger: {"dvxX", "bcoOqU"},
 	types.IsString:  {"svxX", "q"},
+	types.IsFloat:   {"fF", "vbeEgGxX"},
 }
 
 // typeOf is what %T prints for h.
@@ -304,6 +309,7 @@ func (p *printer) typeOf(h held) *sliceVal {
 // heldText is h, as part prints it. In a message about a mistake, fmt doesn't use
 // methods such as String.
 func (p *printer) heldText(h held, part formatPart, inMistake bool) *sliceVal {
+	p.precisionIsForFloat(h.typ, part)
 	if part.verb == 'T' {
 		return p.padded(p.typeOf(h), part)
 	}
@@ -317,7 +323,7 @@ func (p *printer) heldText(h held, part formatPart, inMistake bool) *sliceVal {
 	if !ok {
 		p.unsupported("of " + typeName(h.typ))
 	}
-	kind := b.Info() & (types.IsBoolean | types.IsInteger | types.IsString)
+	kind := b.Info() & (types.IsBoolean | types.IsInteger | types.IsFloat | types.IsString)
 	v, ok := verbs[kind]
 	switch {
 	case !ok:
@@ -335,8 +341,18 @@ func (p *printer) heldText(h held, part formatPart, inMistake bool) *sliceVal {
 		return p.padded(h.val.(*sliceVal), part)
 	case types.IsInteger:
 		return p.integerText(h.val.(*term.Term), isUnsigned(h.typ), part)
+	case types.IsFloat:
+		return p.floatText(h, part)
 	}
 	return p.padded(iteSlice(h.val.(*term.Term), p.constant("true"), p.constant("false")), part)
+}
+
+// precisionIsForFloat says that symex can't write a typ with part if it has a
+// precision, such as %.2s, other than for a float.
+func (p *printer) precisionIsForFloat(typ types.Type, part formatPart) {
+	if part.precision >= 0 && (!isFloat(typ) || !strings.ContainsRune(verbs[types.IsFloat].written, part.verb)) {
+		p.unsupported(fmt.Sprintf("with a precision and %%%c for %s", part.verb, typeName(typ)))
+	}
 }
 
 // methodsUnused says that symex can't print a value of type typ with verb
@@ -390,12 +406,7 @@ func (p *printer) padded(s *sliceVal, part formatPart) *sliceVal {
 
 // integerText is x, an integer of its own width, as part prints it.
 func (p *printer) integerText(x *term.Term, unsigned bool, part formatPart) *sliceVal {
-	bits := x.Sort().Width()
-	magnitude, negative := x, term.False() // magnitude is unsigned
-	if !unsigned {
-		negative = term.Slt(x, term.Int(bits, 0))
-		magnitude = term.Ite(negative, term.Neg(x), x)
-	}
+	magnitude, negative := sizeOf(x, unsigned)
 	var digits []*term.Term
 	var count *term.Term
 	switch part.verb {
@@ -404,13 +415,41 @@ func (p *printer) integerText(x *term.Term, unsigned bool, part formatPart) *sli
 	default:
 		digits, count = p.ex.decimalDigits(p.n, magnitude)
 	}
-	sign, signed := term.Int(8, '-'), negative
+	return p.number(negative, digits, count, part)
+}
+
+// sizeOf returns x without its sign, as an unsigned integer that may be narrower
+// than x, and when x is negative. Narrower ones have fewer digits to find.
+func sizeOf(x *term.Term, unsigned bool) (size, negative *term.Term) {
+	switch {
+	case x.Kind() == term.KindZeroExt && x.Args()[0].Sort() != x.Sort(): // it could have a sign if they were the same
+		return x.Args()[0], term.False()
+	case x.Kind() == term.KindSignExt && !unsigned:
+		x = x.Args()[0]
+	}
+	if unsigned {
+		return x, term.False()
+	}
+	negative = term.Slt(x, term.Int(x.Sort().Width(), 0))
+	return term.Ite(negative, term.Neg(x), x), negative
+}
+
+// signOf is the sign that part puts before a number, and whether it does.
+func signOf(negative *term.Term, part formatPart) (sign, signed *term.Term) {
+	minus := term.Int(8, '-')
 	switch {
 	case part.plus:
-		sign, signed = term.Ite(negative, sign, term.Int(8, '+')), term.True()
+		return term.Ite(negative, minus, term.Int(8, '+')), term.True()
 	case part.space:
-		sign, signed = term.Ite(negative, sign, term.Int(8, ' ')), term.True()
+		return term.Ite(negative, minus, term.Int(8, ' ')), term.True()
 	}
+	return minus, negative
+}
+
+// number is the first count of digits, the last first, as part prints them after
+// a sign. Any digits after those must be 0.
+func (p *printer) number(negative *term.Term, digits []*term.Term, count *term.Term, part formatPart) *sliceVal {
+	sign, signed := signOf(negative, part)
 	if part.zero && !part.minus && part.width > 0 {
 		// fmt pads with zeros between the sign and the digits.
 		for len(digits) < part.width {
@@ -488,6 +527,155 @@ func (p *printer) hexBytes(s *sliceVal, part formatPart) *sliceVal {
 	return newString(digits, term.Add(s.len, s.len))
 }
 
+// floatText is h, a float, as part prints it with the verb %f.
+func (p *printer) floatText(h held, part formatPart) *sliceVal {
+	f, _ := formatOf(h.typ)
+	x := h.val.(*term.Term)
+	if part.precision < 0 {
+		part.precision = 6
+	}
+	if part.precision > float.MostPlaces {
+		p.unsupported(fmt.Sprintf("with a precision of more than %d", float.MostPlaces))
+	}
+	exact, isExact := p.shareText(h, part)
+	if isExact.IsTrue() {
+		return exact
+	}
+	digits, count := p.ex.floatDigits(p.n, f, x, part.precision, isExact, p.in.Pos())
+	text := p.number(f.IsNegative(x), digits, count, part)
+
+	part.zero = false // these aren't padded with zeros
+	inf, nan := "+Inf", "NaN"
+	switch {
+	case part.plus:
+		nan = "+NaN"
+	case part.space:
+		inf, nan = " Inf", " NaN"
+	}
+	infinite := iteSlice(f.IsNegative(x), p.constant("-Inf"), p.constant(inf))
+	text = iteSlice(f.IsInfinite(x), p.padded(infinite, part), text)
+	text = iteSlice(f.IsNaN(x), p.padded(p.constant(nan), part), text)
+	if isExact.IsFalse() {
+		return text
+	}
+	return iteSlice(isExact, exact, text)
+}
+
+// formatInt is strconv.Itoa, FormatInt or FormatUint in base 10 or 16. It is
+// false for another base, for which Go's own code is followed.
+func (ex *exec) formatInt(c modelledCall) (value, bool) {
+	part := formatPart{verb: 'd', precision: -1}
+	if c.name != "strconv.Itoa" {
+		base := c.args[1].(*term.Term)
+		switch {
+		case base.Kind() != term.KindConst || base.Value() != 10 && base.Value() != 16:
+			return nil, false
+		case base.Value() == 16:
+			part.verb = 'x'
+		}
+	}
+	p := &printer{name: c.name, ex: ex, n: c.n, in: c.in}
+	return p.integerText(c.args[0].(*term.Term), c.name == "strconv.FormatUint", part), true
+}
+
+// formatFloat is strconv.FormatFloat, for constant settings that print as %f does.
+func (ex *exec) formatFloat(c modelledCall) *sliceVal {
+	p := &printer{name: c.name, ex: ex, n: c.n, in: c.in}
+	var settings [3]int64 // the format, precision and size
+	for i := range settings {
+		known, ok := c.in.Common().Args[i+1].(*ssa.Const)
+		if !ok {
+			p.unsupported("with a format, precision or size that isn't a constant")
+		}
+		settings[i] = known.Int64()
+	}
+	verb, precision, size := settings[0], settings[1], settings[2]
+	x := held{typ: types.Typ[types.Float64], val: c.args[0]}
+	switch {
+	case verb != 'f':
+		p.unsupported(fmt.Sprintf("with the format %q", rune(verb)))
+	case precision < 0:
+		p.unsupported("with as many digits as are needed")
+	case size == 32:
+		x = held{typ: types.Typ[types.Float32], val: float.Float64.To(float.Float32, c.args[0].(*term.Term))}
+	case size != 64:
+		p.unsupported(fmt.Sprintf("with a size of %d", size)) // it panics
+	}
+	return p.floatText(x, formatPart{verb: 'f', precision: int(min(precision, math.MaxInt32))})
+}
+
+// shareText is h as part prints it if h is an integer over a power of ten, such
+// as float64(pence) / 100, and when that is so. Then the text has the digits
+// of the integer, which are far easier to find than those of the float.
+//
+// A float with d binary digits is within 1/2^d of the number that it was rounded from,
+// as a part of that number. So i/10^k is printed as if it hadn't been rounded if
+// i/10^k/2^d is less than half of the last place, 1/10^places.
+func (p *printer) shareText(h held, part formatPart) (*sliceVal, *term.Term) {
+	of, ok := p.ex.t.shares[h.val.(*term.Term)]
+	if !ok || of.places > part.precision {
+		return nil, term.False()
+	}
+	f, _ := formatOf(h.typ)
+	most := int64(1)<<(f.Digits()-1) - 1
+	for range part.precision - of.places {
+		most /= 10
+	}
+	number := term.Resize(of.number, 64, !of.unsigned)
+	least := -most
+	if of.unsigned {
+		least = 0
+	}
+	isExact := term.And(term.Sle(term.Int(64, least), number), term.Sle(number, term.Int(64, most)))
+	if !p.ex.t.spans.truthOf(isExact).canBeFalse {
+		isExact = term.True()
+	}
+
+	size, negative := sizeOf(of.number, of.unsigned)
+	unit := int64(1)
+	for range of.places {
+		unit *= 10
+	}
+	if size.Sort().Width() < 64 && unit >= 1<<size.Sort().Width() {
+		size = term.ZeroExt(size, 64)
+	}
+	by := term.Int(size.Sort().Width(), unit)
+	digits := slices.Repeat([]*term.Term{term.Int(8, '0')}, part.precision-of.places)
+	if of.places > 0 {
+		after, _ := p.ex.decimalDigits(p.n, term.Urem(size, by))
+		digits = append(digits, after[:of.places]...)
+	}
+	if part.precision > 0 {
+		digits = append(digits, term.Int(8, '.'))
+	}
+	whole, count := p.ex.decimalDigits(p.n, term.Udiv(size, by))
+	count = term.Add(count, term.Int(64, int64(len(digits))))
+	return p.number(negative, append(digits, whole...), count, part), isExact
+}
+
+// floatDigits returns the characters of the size of x, a float, rounded to a number
+// of decimal places, the last first, and how many it has. Any after those are 0.
+// They mean nothing if x is infinite or NaN, or unneeded holds.
+func (ex *exec) floatDigits(n *node, f float.Format, x *term.Term, places int, unneeded *term.Term, pos token.Pos) ([]*term.Term, *term.Term) {
+	whole, digits, isLost := f.Decimal(x, places)
+	isFinite := term.Not(term.Or(f.IsNaN(x), f.IsInfinite(x)))
+	ex.limitAt(n, term.And(isLost, term.And(isFinite, term.Not(unneeded))), Site{
+		Pos:    position(ex.fn, pos),
+		Reason: "code writes out a float of 2^63 or more",
+		Remedy: "limit it with prove.Given",
+	})
+	var chars []*term.Term
+	for _, d := range slices.Backward(digits) {
+		chars = append(chars, term.Add(d, term.Int(8, '0')))
+	}
+	if places > 0 {
+		chars = append(chars, term.Int(8, '.'))
+	}
+	most := term.Ite(isLost, term.Int(64, 0), whole)
+	left, count := ex.decimalDigits(n, most)
+	return append(chars, left...), term.Add(count, term.Int(64, int64(len(chars))))
+}
+
 // decimalDigits returns the digits of magnitude, an unsigned integer, in base
 // 10, the last first, and how many it has. The digits are unknowns that the
 // assumptions tie to magnitude, which a solver finds far easier than dividing
@@ -500,6 +688,7 @@ func (ex *exec) decimalDigits(n *node, magnitude *term.Term) ([]*term.Term, *ter
 		digits[i] = term.ZeroExt(ex.t.unknownOf("digit", term.BV(4)), bits)
 	}
 	ex.out.assume = term.And(ex.out.assume, term.Implies(ex.arrivesAt(n), spelledBy(magnitude, digits, largest)))
+	ex.compareSpelled(spelled{magnitude, digits, ex.arrivesAt(n)})
 	count := term.Int(64, 1)
 	chars := make([]*term.Term, len(digits))
 	for i, d := range digits {
@@ -509,6 +698,44 @@ func (ex *exec) decimalDigits(n *node, magnitude *term.Term) ([]*term.Term, *ter
 		chars[i] = term.Add(term.Resize(d, 8, false), term.Int(8, '0'))
 	}
 	return chars, count
+}
+
+// spelled is a number and its digits in base 10, the last first, which are
+// known when the code gets to where it is written.
+type spelled struct {
+	number *term.Term
+	digits []*term.Term
+	when   *term.Term
+}
+
+// maxCompared limits how many numbers written before a number are compared with it.
+const maxCompared = 16
+
+// compareSpelled assumes that s has the same digits as another number just when
+// they are equal. That follows from what is assumed about their digits, but takes a
+// solver very long to find out.
+func (ex *exec) compareSpelled(s spelled) {
+	for _, other := range ex.t.spelled[max(0, len(ex.t.spelled)-maxCompared):] {
+		ex.out.assume = term.And(ex.out.assume, term.Implies(term.And(s.when, other.when), alikeIfSame(s, other)))
+	}
+	ex.t.spelled = append(ex.t.spelled, s)
+}
+
+// alikeIfSame is true when a and b have the same digits just if they are equal.
+func alikeIfSame(a, b spelled) *term.Term {
+	alike := term.True()
+	for i := range max(len(a.digits), len(b.digits)) {
+		alike = term.And(alike, term.Eq(digitAt(a.digits, i), digitAt(b.digits, i)))
+	}
+	return term.Eq(term.Eq(term.Resize(a.number, 64, false), term.Resize(b.number, 64, false)), alike)
+}
+
+// digitAt is digit i of digits, as 8 bits, or 0 if there are fewer.
+func digitAt(digits []*term.Term, i int) *term.Term {
+	if i >= len(digits) {
+		return term.Int(8, 0)
+	}
+	return term.Resize(digits[i], 8, false)
 }
 
 // spelledBy is true when digits, the last first, are those of magnitude in

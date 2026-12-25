@@ -71,12 +71,73 @@ func TestWidthCountsCharactersNotBytes(t *testing.T) {
 func TestFormatThatCantBeWorkedOutSaysWhy(t *testing.T) {
 	r := newRecorder(t)
 	prove.ForAll(r, func(x float64) bool {
-		return fmt.Sprintf("%.1f", x) != ""
+		return fmt.Sprintf("%.1e", x) != ""
 	})
 	assert.Empty(t, r.logs)
 	if assert.Len(t, r.errors, 1) {
-		assert.Regexp(t, `^cannot prove: format_test\.go:\d+:\d+: unsupported: fmt\.Sprintf with a precision$`, r.errors[0])
+		assert.Regexp(t, `^cannot prove: format_test\.go:\d+:\d+: unsupported: fmt\.Sprintf with a precision and %e for float64$`, r.errors[0])
 	}
+}
+
+func pounds(pence int64) string { return fmt.Sprintf("£%.2f", float64(pence)/100) }
+
+func TestRulesAboutFloatsInText(t *testing.T) {
+	t.Parallel()
+	r := newRecorder(t)
+	prove.ForAll(r, func(pence uint32) {
+		prove.Check(pounds(int64(pence)) == fmt.Sprintf("£%d.%02d", pence/100, pence%100))
+	})
+	prove.ForAll(r, func(a, b uint16) {
+		prove.Check((pounds(int64(a)) == pounds(int64(b))) == (a == b))
+	})
+	prove.ForAll(r, func(share float64) {
+		prove.Given(share >= 0 && share <= 1)
+		prove.Check(len(fmt.Sprintf("%5.1f%%", share*100)) == 6)
+	})
+	prove.ForAll(r, func(x int8) { // in base 2, Go's own code is followed
+		prove.Check(len(strconv.FormatInt(int64(x), 2)) <= 9)
+	})
+	assert.Empty(t, r.errors)
+	assert.Len(t, r.logs, 4)
+}
+
+func TestWrongRulesAboutFloatsInText(t *testing.T) {
+	t.Parallel()
+	r := newRecorder(t)
+	prove.ForAll(r, func(x float64) {
+		prove.Given(x > -100 && x < 100)
+		prove.Check(fmt.Sprintf("%.2f", x) != "-0.00")
+	})
+	prove.ForAll(r, func(x float64) { // it can round up to 100.0
+		prove.Given(x >= 0 && x < 100)
+		prove.Check(len(fmt.Sprintf("%.1f", x)) <= 4)
+	})
+	prove.ForAll(r, func(pence int64) { // too many to be exact as a float
+		prove.Check(fmt.Sprintf("%.0f", float64(pence)) == strconv.FormatInt(pence, 10))
+	})
+	prove.ForAll(r, func(x float64) {
+		prove.Check(fmt.Sprintf("%.2f", x) != "")
+	})
+	assert.Empty(t, r.logs)
+	require.Len(t, r.errors, 4)
+	assert.Contains(t, r.errors[0], "is \"-0.00\"")
+	assert.Contains(t, r.errors[1], "fails when x = 99.9")
+	assert.Contains(t, r.errors[2], "fails when pence = ")
+	assert.Regexp(t, `^cannot prove: format_test\.go:\d+:\d+: code writes out a float of 2\^63 or more, for example with x = .*; limit it with prove\.Given$`, r.errors[3])
+}
+
+func TestTextOfANumberIsTheSameEachTime(t *testing.T) {
+	t.Parallel()
+	r := newRecorder(t)
+	prove.ForAll(r, func(x int32) {
+		prove.Check(fmt.Sprintf("%d", x) == strconv.Itoa(int(x)))
+	})
+	prove.ForAll(r, func(x, y uint32) {
+		prove.Given(x != y)
+		prove.Check(strconv.FormatUint(uint64(x), 10) != fmt.Sprint(y))
+	})
+	assert.Empty(t, r.errors)
+	assert.Len(t, r.logs, 2)
 }
 
 func TestTextOfTheSmallestIntIsFound(t *testing.T) {
