@@ -95,12 +95,5 @@ func moduleRoot() string {
 	if err != nil {
 		return ""
 	}
-	for dir := start; ; dir = filepath.Dir(dir) {
-		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
-			return dir
-		}
-		if filepath.Dir(dir) == dir {
-			return start
-		}
-	}
+	return moduleOf(start)
 }

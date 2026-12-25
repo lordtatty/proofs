@@ -2,6 +2,7 @@ package symex
 
 import (
 	"fmt"
+	"go/token"
 	"path/filepath"
 	"slices"
 
@@ -65,14 +66,33 @@ func (c *captures) carryOut(steps []ssa.Instruction, n *node, name string) {
 		}
 		if e, ok := r.(*UnsupportedError); ok && !e.NoSource {
 			what := "a property that uses " + name + " from outside it, as working that out needs " + e.What
-			if e.Pos.IsValid() {
-				what += fmt.Sprintf(" (at %s:%d)", filepath.Base(e.Pos.Filename), e.Pos.Line)
+			pos, through := e.inPackageOf(c.ex.fn)
+			if through != "" {
+				what += " in the call to " + through
+			}
+			if pos.IsValid() {
+				what += fmt.Sprintf(" (at %s:%d)", filepath.Base(pos.Filename), pos.Line)
 			}
 			unsupported(c.ex.fn, c.ex.fn.Pos(), what)
 		}
 		panic(r)
 	}()
 	c.ex.t.carryOut(steps, n, nil, name)
+}
+
+// inPackageOf returns where fn's package led to e, and the call there that did, if
+// that isn't where e is. If the package has no part in it, it returns where e is.
+func (e *UnsupportedError) inPackageOf(fn *ssa.Function) (pos token.Position, through string) {
+	dir := filepath.Dir(position(fn, fn.Pos()).Filename)
+	if filepath.Dir(e.Pos.Filename) == dir {
+		return e.Pos, ""
+	}
+	for c := e.By; c != nil; c = c.Within {
+		if filepath.Dir(c.Pos.Filename) == dir {
+			return c.Pos, c.Name
+		}
+	}
+	return e.Pos, ""
 }
 
 // checkOnlyRead gives up unless everything but steps, carried out in n, only

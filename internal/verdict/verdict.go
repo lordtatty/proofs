@@ -366,7 +366,8 @@ func (q question) confirmed(prop reflect.Value, model term.Env) (Verdict, bool, 
 	case site != nil && site.IsCheck:
 		return Verdict{Outcome: FailsCheck, Inputs: inputs, Pos: site.Pos, Reason: explained(site, model)}, true, nil
 	case site != nil:
-		return Verdict{Outcome: Panics, Inputs: inputs, Pos: site.Pos, Reason: site.Reason}, true, nil
+		pos, reason := placed(site)
+		return Verdict{Outcome: Panics, Inputs: inputs, Pos: pos, Reason: reason}, true, nil
 	}
 	return Verdict{Outcome: Counterexample, Inputs: inputs}, true, nil
 }
@@ -391,7 +392,8 @@ func (q question) varies(model term.Env) (bool, error) {
 }
 
 func cannotProve(site *symex.Site) Verdict {
-	return Verdict{Outcome: CannotProve, Pos: site.Pos, Reason: site.Reason, Remedy: site.Remedy}
+	pos, reason := placed(site)
+	return Verdict{Outcome: CannotProve, Pos: pos, Reason: reason, Remedy: site.Remedy}
 }
 
 // call runs the property, catching any panic.

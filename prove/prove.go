@@ -158,7 +158,7 @@ func verdictOn(prop reflect.Value, cfg config, find func(*locate.Finder) (verdic
 	}
 	switch {
 	case errors.As(err, &unsupported):
-		return verdict.Verdict{Outcome: verdict.CannotProve, Pos: unsupported.Pos, Reason: "unsupported: " + unsupported.What}
+		return verdict.Unsupported(unsupported)
 	case err != nil:
 		return verdict.Verdict{Outcome: verdict.CannotProve, Reason: err.Error()}
 	}

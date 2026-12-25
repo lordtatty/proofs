@@ -217,7 +217,9 @@ reaches may be missing.
 ## What it can't do yet
 
 If code isn't supported, the test fails with `cannot prove` and the reason.
-It never passes without a proof.
+It never passes without a proof. If the reason is inside Go's library or another
+module, the message names the line of your code that calls it:
+`unsupported in the call to os.Getenv (os/env.go:101)`.
 
 - **Supported:** integers, floats, bools, strings, structs, pointers, arrays,
   slices, maps, methods, generic functions, closures, functions as values,

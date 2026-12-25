@@ -293,6 +293,15 @@ var mutants = []mutant{
 	{"a call is blamed for work that it didn't do", "internal/verdict/hardest.go",
 		"work[name] > total/2",
 		"work[name] > 0", "-run=^TestHardestCall ./internal/verdict"},
+	{"what the library can't do is blamed on the call that ended last", "internal/symex/calls.go",
+		"ok && e.By == nil {",
+		"ok {", "-run=^TestMessagesNameTheLine ./prove"},
+	{"a limit in the library forgets which call led there", "internal/symex/symex.go",
+		"sites[i].By = t.calling",
+		"_ = i", "-run=^TestMessagesNameTheLine ./prove"},
+	{"a vendored module's line is taken for the user's", "internal/verdict/line.go",
+		"return dir == \"vendor\" || ",
+		"return ", "-run=^TestUnsupportedCodeIsShown ./internal/verdict"},
 
 	// reflect.DeepEqual.
 	{"a nil slice is the same as an empty one", "internal/symex/deep.go",

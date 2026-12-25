@@ -198,6 +198,8 @@ type Site struct {
 	IsCheck  bool      // a prove.Check that fails, listed among the panics as it stops the code too
 	Compared *Compared // what the check asks about, if that can be shown
 
+	By *Call // the call that was being followed, or nil if it is in the property itself
+
 	BeforeACall bool // for a panic, whether Go may make a call in the same statement first
 
 	// For a panic that a deferred call may follow: its value, and what each
@@ -226,6 +228,8 @@ type UnsupportedError struct {
 	What string         // what was found, such as "operator /"
 
 	NoSource bool // a function is called whose source wasn't loaded
+
+	By *Call // the call that was being followed, or nil if it is in the property itself
 }
 
 func (e *UnsupportedError) Error() string {
@@ -476,6 +480,13 @@ func (t *translator) call(c closure, args []value, mem memory, stoppable *object
 		ex.afterPanics(g.order[0])
 	}
 	ex.leave(mem)
+	for _, sites := range [][]Site{ex.out.panics, ex.out.limits, ex.out.guesses} {
+		for i := range sites {
+			if sites[i].By == nil { // not in a call that fn made
+				sites[i].By = t.calling
+			}
+		}
+	}
 	return ex.out
 }
 

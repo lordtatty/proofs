@@ -225,7 +225,7 @@ func (t *translator) carryOut(steps []ssa.Instruction, n *node, setting *ssa.Glo
 	}
 	first := newTranslator(t.opts)
 	first.shared, first.covered, first.setting = t.shared, term.True(), setting
-	first.arrivals, first.zones = t.arrivals, t.zones
+	first.arrivals, first.zones, first.calling = t.arrivals, t.zones, t.calling
 	ex := &exec{t: first, fn: steps[0].Parent(), out: outcome{assume: term.True()}}
 	for _, instr := range steps {
 		n.block = instr.Block()

@@ -33,7 +33,8 @@ func (e *TooSlowError) Error() string { return e.Why.Error() }
 func (e *TooSlowError) Unwrap() error { return e.Why }
 
 // follows records that caller's call to callee at pos starts now, and returns
-// what to call when it ends. A function literal has no name to record.
+// what to defer until it ends. A function literal has no name to record. If
+// following the call gives up, the error then says that it was in this call.
 func (t *translator) follows(callee, caller *ssa.Function, pos token.Pos) (ends func()) {
 	if callee.Parent() != nil {
 		return func() {}
@@ -46,6 +47,12 @@ func (t *translator) follows(callee, caller *ssa.Function, pos token.Pos) (ends 
 	t.calls, t.calling = append(t.calls, c), c
 	return func() {
 		c.Took, t.calling = time.Since(start), c.Within
+		if r := recover(); r != nil {
+			if e, ok := r.(*UnsupportedError); ok && e.By == nil {
+				e.By = c
+			}
+			panic(r)
+		}
 	}
 }
 

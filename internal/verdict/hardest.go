@@ -38,7 +38,7 @@ func hardest(calls []*symex.Call, total float64, took func(*symex.Call) float64)
 	most := map[string]*symex.Call{} // the call to it that took most
 	var names []string
 	for _, c := range calls {
-		if !isBeneath(root, c.Pos.Filename) || isRepeated(c) {
+		if !isIn(root, c.Pos.Filename) || isRepeated(c) {
 			continue
 		}
 		if most[c.Name] == nil {
