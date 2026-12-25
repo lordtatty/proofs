@@ -26,6 +26,9 @@ func (ex *exec) sharedVar(g *ssa.Global, pos token.Pos) *pointerVal {
 	if zone := ex.t.zones.ofVar(g); zone != nil {
 		return pointerTo(zone)
 	}
+	if obj := ex.setOnce(g, pos); obj != nil {
+		return pointerTo(obj)
+	}
 	what := "package-level variable " + g.Name()
 	start := g.Pkg.Func("init")
 	if !hasSource(start) {
@@ -38,6 +41,9 @@ func (ex *exec) sharedVar(g *ssa.Global, pos token.Pos) *pointerVal {
 	together, steps := ex.firstSteps(start, g, pos, what)
 	obj, others, changeable := ex.t.firstValue(start, together, steps, what)
 	uses := &uses{throughLoads: changeable, seen: map[ssa.Value]bool{}, copies: map[ssa.Value]bool{}}
+	if s, ok := obj.fixed.(*sliceVal); ok && term.Eq(s.len, s.cap).IsTrue() && s.capIsMin.IsFalse() {
+		uses.full = g
+	}
 	if !uses.onlyRead(g, steps) || slices.ContainsFunc(others, func(v ssa.Value) bool { return !uses.readOnly(v) }) {
 		if uses.noSource != nil {
 			panic(noSource(uses.noSource, ex.fn, pos))
@@ -109,14 +115,40 @@ func setTogether(start *ssa.Function, g *ssa.Global) []*ssa.Global {
 func setBefore(a, b *ssa.Global) bool {
 	start := a.Pkg.Func("init")
 	stepsOfA, stepsOfB := settingUp(start, a), settingUp(start, b)
-	if len(stepsOfA) == 0 {
+	if len(stepsOfA) == 0 { // so it has its zero value
 		return true
 	}
-	last, first := stepsOfA[len(stepsOfA)-1], stepsOfB[0]
+	last := stepsOfA[len(stepsOfA)-1]
+	if len(stepsOfB) == 0 { // see setOnce
+		return !slices.ContainsFunc(instrsOf(start), func(instr ssa.Instruction) bool {
+			isOver := instr != last && comesBefore(last, instr) // last may be a call to an init that sets a halfway
+			return !isOver && mayCallBack(instr, start.Pkg)
+		})
+	}
+	first := stepsOfB[0]
 	if last.Block() != first.Block() {
 		return last.Block().Dominates(first.Block())
 	}
 	return slices.Index(last.Block().Instrs, last) < slices.Index(first.Block().Instrs, first)
+}
+
+// mayCallBack reports whether instr may lead to a call to a function that pkg declares. Only
+// calls to other packages that give them no more than numbers, bools or text are sure not
+// to.
+func mayCallBack(instr ssa.Instruction, pkg *ssa.Package) bool {
+	call, ok := instr.(ssa.CallInstruction)
+	if !ok {
+		return false
+	}
+	if _, isBuiltin := call.Common().Value.(*ssa.Builtin); isBuiltin {
+		return false
+	}
+	fn := call.Common().StaticCallee()
+	return fn == nil || fn.Pkg == nil || fn.Pkg == pkg || len(fn.TypeArgs()) > 0 ||
+		slices.ContainsFunc(call.Common().Args, func(arg ssa.Value) bool {
+			_, isBasic := arg.Type().Underlying().(*types.Basic)
+			return !isBasic
+		})
 }
 
 // settingUp returns the instructions of start that work out made, or that change

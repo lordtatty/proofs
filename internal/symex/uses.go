@@ -18,6 +18,7 @@ type uses struct {
 
 	seen     map[ssa.Value]bool
 	copies   map[ssa.Value]bool // likewise, for copyReadOnly
+	full     *ssa.Global        // a slice with no spare capacity, if set, so that append doesn't write to its array
 	noSource *ssa.Function      // one that is given it, if that is as far as uses can follow
 }
 
@@ -36,9 +37,12 @@ func (u *uses) onlyRead(g *ssa.Global, settingUp []ssa.Instruction) bool {
 // isPartOfInit reports whether instr only writes to g, in a function that carrying out
 // what callsInitThatSets finds has followed.
 func isPartOfInit(instr ssa.Instruction, g *ssa.Global) bool {
-	if !isInitOf(instr.Parent(), g.Pkg) || !isSettableByInit(g) {
-		return false
-	}
+	return isInitOf(instr.Parent(), g.Pkg) && isSettableByInit(g) && onlySets(instr, g)
+}
+
+// onlySets reports whether instr writes to g, and to nothing by way of it, a value that
+// nothing else leads to.
+func onlySets(instr ssa.Instruction, g *ssa.Global) bool {
 	switch in := instr.(type) {
 	case *ssa.Store:
 		return in.Addr == g && (!holdsReference(in.Val.Type()) || isNewExpression(in.Val))
@@ -126,7 +130,7 @@ func (u *uses) reads(instr ssa.Instruction, v ssa.Value) bool {
 	case *ssa.MakeClosure:
 		return u.capturedReadOnly(in, v)
 	case ssa.CallInstruction:
-		return u.readsArg(in.Common(), v)
+		return u.addsToFull(in, v) || u.readsArg(in.Common(), v)
 	}
 	return false
 }
@@ -215,6 +219,18 @@ func (u *uses) resultReadOnly(fn *ssa.Function) bool {
 		call, ok := instr.(*ssa.Call)
 		return ok && call.Call.Value == fn && !slices.Contains(call.Call.Args, ssa.Value(fn)) && u.readOnly(call)
 	})
+}
+
+// addsToFull reports whether in only appends to v, which is what u.full holds. If there is
+// nothing to add then the result is v itself.
+func (u *uses) addsToFull(in ssa.CallInstruction, v ssa.Value) bool {
+	call, isCall := in.(*ssa.Call)
+	from, isLoad := v.(*ssa.UnOp)
+	if !isCall || !isLoad || u.full == nil || from.X != u.full {
+		return false
+	}
+	b, ok := call.Call.Value.(*ssa.Builtin)
+	return ok && b.Name() == "append" && call.Call.Args[0] == v && call.Call.Args[1] != v && u.readOnly(call)
 }
 
 // readsArg is reads for a call that is given v.

@@ -69,8 +69,13 @@ func randomDateStep(r *rand.Rand) dateStep {
 // source of package time.
 func datesPackage(t *testing.T, more string) *ssa.Package {
 	t.Helper()
+	return buildWithSource(t, strings.Replace(dateSteps, "package symex_test", "package p", 1)+more)
+}
+
+// buildWithSource is build, along with the source of all that src imports.
+func buildWithSource(t *testing.T, src string) *ssa.Package {
+	t.Helper()
 	dir := t.TempDir()
-	src := strings.Replace(dateSteps, "package symex_test", "package p", 1) + more
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "p.go"), []byte(src), 0o600))
 	pkgs, err := packages.Load(&packages.Config{Mode: packages.LoadAllSyntax, Dir: dir}, "p.go")
 	require.NoError(t, err)

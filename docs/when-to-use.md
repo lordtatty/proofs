@@ -278,8 +278,9 @@ module, the message names the line of your code that calls it:
   unless you set `prove.MaxIterations`).
 - **Package-level variables** work if nothing changes them once the program has
   started, like most tables, settings and errors. A table of numbers, bools or
-  text, or a regular expression, may be set by a function called `init`. What variables lead to counts
-  too, such as the elements of a slice. If any code might change one, a proof
+  text, or a regular expression, may be set by a function called `init`, or the
+  first time it is needed by the only call to a `sync.Once`. What variables lead
+  to counts too, such as the elements of a slice. If any code might change one, a proof
   that reads it can't pass. Nor can it if the first value isn't certain, such
   as one that depends on map order.
 - **Variables of the test** work if they are set once, before the property, to

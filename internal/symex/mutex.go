@@ -29,6 +29,9 @@ func (ex *exec) mutexCall(c modelledCall) (value, bool) {
 		}
 		return nil, true
 	case "(*sync.Once).Do":
+		if ex.doneOnce(c) {
+			return nil, true
+		}
 		if !hasSource(c.callee) {
 			panic(noSource(c.callee, ex.fn, c.pos()))
 		}
