@@ -1,11 +1,14 @@
 package prove_test
 
 import (
+	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/lordtatty/proofs/prove"
 )
@@ -82,4 +85,25 @@ func TestRulesThatSomeTextBreaks(t *testing.T) {
 			prove.ForAll(t, func(s string) bool { return len(strings.ToUpper(s)) == len(s) }, prove.MaxLength(1))
 		},
 	})
+}
+
+func TestQuotingCharactersThatMayBePrintable(t *testing.T) {
+	t.Parallel()
+	r := newRecorder(t)
+	prove.ForAll(r, func(name string) {
+		quoted := fmt.Sprintf("%q", name)
+		prove.Check(quoted == strconv.Quote(name) && len(quoted) >= len(name)+2)
+	}, prove.MaxLength(4))
+	assert.Empty(t, r.errors)
+	prove.ForAll(r, func(name string) {
+		prove.Check(strconv.Quote(name) != `"\u2030"`) // true, as Go prints it as it is
+	}, prove.MaxLength(4))
+	prove.ForAll(r, func(name string) {
+		prove.Check(strconv.Quote(name) != `"‰"`)
+	}, prove.MaxLength(4))
+	assert.Len(t, r.logs, 1)
+	require.Len(t, r.errors, 2)
+	for _, e := range r.errors {
+		assert.Contains(t, e, "the result depends on whether a character past U+036F can be printed")
+	}
 }

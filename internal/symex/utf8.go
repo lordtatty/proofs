@@ -81,12 +81,7 @@ func (ex *exec) encodedText(runes []value, count *term.Term, signed bool, pos to
 	for i, r := range runes {
 		exists := term.Slt(term.Int(64, int64(i)), count)
 		bytes, needs := encodedRune(term.Resize(r.(*term.Term), 64, signed))
-		for k := i; k < len(text); k++ {
-			for j := max(0, k-4*i); j < 4; j++ {
-				here := term.Eq(term.Add(size, term.Int(64, int64(j))), term.Int(64, int64(k)))
-				text[k] = ite(term.And(exists, here), bytes[j], text[k])
-			}
-		}
+		writeAt(text, bytes[:], size, exists, i, 4*i)
 		size = term.Ite(exists, term.Add(size, needs), size)
 	}
 	return newString(text, size)

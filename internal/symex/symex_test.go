@@ -1248,6 +1248,71 @@ var errInit = errors.New("init")
 
 func init() { errInit = nil }
 
+var kinds [4]uint8
+
+func init() {
+	kinds[1] = 7
+	fill(&kinds[2])
+}
+
+func fill(at *uint8) { *at = 7 }
+
+func KeepsElement(x int) bool {
+	return kinds[1] == 7
+}
+
+var (
+	sizes  [4]uint8
+	counts [4]uint8
+)
+
+func init() {
+	sizes[1] = 7
+	counts[sizes[1]&3] = 1
+}
+
+func setCounts() { counts[0] = 2 }
+
+func SetTogether(x int) bool {
+	return sizes[1] == 7 // sizes
+}
+
+var (
+	sums      [4]uint8
+	resetSums func()
+)
+
+func init() {
+	sums[1] = 7
+	resetSums = func() { sums[1] = 0 }
+}
+
+func SetInsideInitLater(x int) bool {
+	return sums[1] == 7 // sums
+}
+
+var weights [4]uint8
+
+func init() { weights[1] = 7 }
+
+func resetWeights() { weights[1] = 0 }
+
+func SetInInitAndLater(x int) bool {
+	return weights[1] == 7 // weights
+}
+
+var beforeInit = tableSet7()
+
+func tableSet7() int { return table7[1] }
+
+var table7 [4]int
+
+func init() { table7[1] = 7 }
+
+func ReadBeforeInit(x int) bool {
+	return beforeInit == 0
+}
+
 func InInit(x int) bool {
 	return errInit != nil
 }
@@ -1734,6 +1799,11 @@ func TestUnsupported(t *testing.T) {
 		{"AddressTaken", "package-level variable errShown, which other code may change", "errShown != nil"},
 		{"InMethod", "package-level variable errMethod, which other code may change", "errMethod != nil"},
 		{"InInit", "package-level variable errInit, which other code may change", "errInit != nil"},
+		{"KeepsElement", "package-level variable kinds, which other code may change", "kinds[1] == 7"},
+		{"SetInInitAndLater", "package-level variable weights, which other code may change", "// weights"},
+		{"SetInsideInitLater", "package-level variable sums, which other code may change", "// sums"},
+		{"SetTogether", "package-level variable sizes, set along with counts, which other code may change", "// sizes"},
+		{"ReadBeforeInit", "package-level variable beforeInit, whose first value reads table7 before it is set", "return table7[1]"},
 		{"NotPlain", "package-level variable errShown, which other code may change", "errOuter = "},
 		{"PrintsMap", "fmt.Errorf with a p.ledger, which may hold a *p.counter, whose String method may change something or never return", "fmt.Errorf(\"%v\", ledger"},
 		{"PrintsLoudField", "fmt.Errorf with a p.loud, whose Error method may change something or never return", "fmt.Errorf(\"%w\", loud"},

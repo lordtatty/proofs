@@ -277,8 +277,9 @@ module, the message names the line of your code that calls it:
   recursion (16 rounds, or 16 calls deep,
   unless you set `prove.MaxIterations`).
 - **Package-level variables** work if nothing changes them once the program has
-  started, like most tables, settings and errors. That includes what they lead
-  to, such as the elements of a slice. If any code might change one, a proof
+  started, like most tables, settings and errors. A table of numbers, bools or
+  text may be filled in by a function called `init`. What variables lead to counts
+  too, such as the elements of a slice. If any code might change one, a proof
   that reads it can't pass. Nor can it if the first value isn't certain, such
   as one that depends on map order.
 - **Variables of the test** work if they are set once, before the property, to
@@ -348,12 +349,13 @@ module, the message names the line of your code that calls it:
 - **`fmt.Sprintf`, `fmt.Sprint` and `fmt.Sprintln`** work when the format
   is the same for every input, though it may come through functions of your
   own, and the arguments are bools, integers, floats and strings, or nil.
-  The verbs `%v`, `%d`, `%s`, `%t`, `%x`, `%X` and `%T` work, with a width and
+  The verbs `%v`, `%d`, `%s`, `%q`, `%t`, `%x`, `%X` and `%T` work, with a width and
   the `-`, `+`, ` ` and `0` flags, and so do Go's own messages for mistakes,
   such as `%!d(string=hi)`. Floats work with `%f`, or `%.2f` and the like, up to
-  15 places and below 2^63, but not with `%v`, `%g` or `%e`. Structs, pointers,
-  `%q`, `%c`, a precision such as `%.2s`, `#`, `*` and `[1]` don't yet. Nor does any value
-  with a `String`, `Error` or `Format` method that fmt would call, or `%T` for
+  15 places and below 2^63, but not with `%v`, `%g` or `%e`. A rule that depends on
+  whether `%q` or `strconv.Quote` escapes a character past U+036F, such as an
+  emoji, isn't proved. Structs, pointers, `%c`, `%q` for a number, a precision such
+  as `%.2s`, `#`, `*` and `[1]` don't work yet. Nor does any value with a `String`, `Error` or `Format` method that fmt would call, or `%T` for
   a generic type or an error from the standard library. A message
   made with any of these still works in `panic(fmt.Sprintf(...))` when
   nothing recovers the panic. Comparing what two numbers print takes a few

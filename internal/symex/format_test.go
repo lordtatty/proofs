@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 
@@ -117,6 +118,8 @@ func TestSprintfWritesWhatGoWrites(t *testing.T) {
 		{"%x|%X|%+05x", []string{"int8", "int8", "int8"}, ints8(0, 10, -1, -128, 127)},
 		{"%x|%X|%5x", []string{"uint64", "int", "int"}, [][]any{{uint64(18446744073709551615), -9223372036854775808, 4096}}},
 		{"%x|%X|%-7x", []string{"string", "string", "string"}, [][]any{repeated("", 3), repeated("a\xff", 3)}},
+		one("%q", "string", "", "a\"", "ğ\xff"),
+		one("%-5q", "string", "", "ğ", "\n"),
 		one("%.2f", "float64", 0.0, math.Copysign(0, -1), -0.004, 0.005, 0.125, 0.375, 1.005, 2.675, -9.996, 99.995, 1e15+0.5, float64(1<<62), 1e-300, math.Inf(1), math.Inf(-1), math.NaN()),
 		one("%.0f", "float64", 0.5, 1.5, 2.5, -0.5, 9.5, 99.5),
 		one("%f", "float32", float32(0.1), float32(16777216), float32(-1.0/3), float32(math.Inf(-1))),
@@ -301,7 +304,7 @@ func TestSprintfThatSymexCantWriteIsUnsupportedSayingWhy(t *testing.T) {
 		{`strconv.FormatFloat(1.5, 'f', len(s), 64)`, "strconv.FormatFloat with a format, precision or size that isn't a constant"},
 		{`fmt.Sprintf("%v", struct{}{})`, "fmt.Sprintf of struct{}"},
 		{`fmt.Sprintf("%d", &x)`, "fmt.Sprintf of *int8"},
-		{`fmt.Sprintf("%q", "a")`, "fmt.Sprintf with %q for string"},
+		{`fmt.Sprintf("%+q", "a")`, "fmt.Sprintf with %+q"},
 		{`fmt.Sprintf("%c", x)`, "fmt.Sprintf with %c for int8"},
 		{`fmt.Sprintf("%v", month(1))`, "fmt.Sprintf of p.month, which has a String method"},
 		{`fmt.Sprintf("%.2d", x)`, "fmt.Sprintf with a precision and %d for int8"},
@@ -356,6 +359,9 @@ func FuzzSprintfWritesWhatGoWrites(f *testing.F) {
 	f.Fuzz(func(t *testing.T, program []byte, number uint64, text string) {
 		if len(text) > 3 {
 			text = text[:3]
+		}
+		if strings.ContainsFunc(text, func(r rune) bool { return r >= 0x370 && r != utf8.RuneError }) {
+			t.Skip("whether it can be printed isn't worked out")
 		}
 		c := formatOf(program, number, text)
 		tr, err := symex.Translate(build(t, formatSource(c)).Func("F"), symex.Options{MaxLength: formatLength(c)})
@@ -412,7 +418,7 @@ func formatOf(program []byte, number uint64, text string) formatCase {
 		if strings.HasPrefix(v.typ, "float") {
 			fmt.Fprintf(&format, ".%df", next()%6)
 		} else {
-			format.WriteRune([]rune("vdsxXtTé%")[next()%9])
+			format.WriteRune([]rune("vdsxXtTéq%")[next()%10])
 		}
 		c.types = append(c.types, v.typ)
 		c.args[0] = append(c.args[0], v.v)

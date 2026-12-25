@@ -27,6 +27,8 @@ func (ex *exec) formatCall(c modelledCall) (value, bool) {
 		return ex.appendedText(c)
 	case "strconv.Itoa", "strconv.FormatInt", "strconv.FormatUint":
 		return ex.formatInt(c)
+	case "strconv.Quote":
+		return ex.quoted(c.n, c.args[0].(*sliceVal), c.pos()), true
 	case "strconv.FormatFloat":
 		return ex.formatFloat(c), true
 	case "fmt.Sprint", "fmt.Sprintln":
@@ -405,7 +407,7 @@ func writtenName(typ types.Type) (string, bool) {
 var verbs = map[types.BasicInfo]struct{ written, unwritten string }{
 	types.IsBoolean: {"tv", ""},
 	types.IsInteger: {"dvxX", "bcoOqU"},
-	types.IsString:  {"svxX", "q"},
+	types.IsString:  {"svxXq", ""},
 	types.IsFloat:   {"fF", "vbeEgGxX"},
 }
 
@@ -449,6 +451,9 @@ func (p *printer) heldText(h held, part formatPart, inMistake bool) *sliceVal {
 	case types.IsString:
 		if part.verb == 'x' || part.verb == 'X' {
 			return p.padded(p.hexBytes(h.val.(*sliceVal), part), part)
+		}
+		if part.verb == 'q' {
+			return p.padded(p.quoted(h.val.(*sliceVal), part), part)
 		}
 		return p.padded(h.val.(*sliceVal), part)
 	case types.IsInteger:
@@ -623,6 +628,14 @@ func hexDigit(d *term.Term, upper bool) *term.Term {
 		letters = 'A' - 10
 	}
 	return term.Add(d, term.Ite(term.Ult(d, term.Int(8, 10)), term.Int(8, '0'), term.Int(8, letters)))
+}
+
+// quoted is s as part, with the verb %q, prints it before padding it.
+func (p *printer) quoted(s *sliceVal, part formatPart) *sliceVal {
+	if part.plus {
+		p.unsupported("with %+q")
+	}
+	return p.ex.quoted(p.n, s, p.in.Pos())
 }
 
 // hexBytes is s with each byte written as two digits in base 16, as part

@@ -28,7 +28,38 @@ func (u *uses) onlyRead(g *ssa.Global, settingUp []ssa.Instruction) bool {
 	}
 	u.seen[g] = true
 	return everyUse(g, g.Object(), func(instr ssa.Instruction) bool {
-		return slices.Contains(settingUp, instr) || u.reads(instr, g)
+		return slices.Contains(settingUp, instr) || u.reads(instr, g) || isPartOfInit(instr, g)
+	})
+}
+
+// isPartOfInit reports whether instr only writes to g, in a function that carrying out
+// what callsInitThatSets finds has followed.
+func isPartOfInit(instr ssa.Instruction, g *ssa.Global) bool {
+	if !isInitOf(instr.Parent(), g.Pkg) || holdsReference(g.Type().(*types.Pointer).Elem()) {
+		return false
+	}
+	switch in := instr.(type) {
+	case *ssa.Store:
+		return in.Addr == g
+	case *ssa.IndexAddr, *ssa.FieldAddr:
+		return isOnlyWritten(in.(ssa.Value))
+	}
+	return false
+}
+
+// isOnlyWritten reports whether everything done with the address at reads what is there
+// or writes to it, so that nothing keeps it.
+func isOnlyWritten(at ssa.Value) bool {
+	return !slices.ContainsFunc(*at.Referrers(), func(instr ssa.Instruction) bool {
+		switch in := instr.(type) {
+		case *ssa.Store:
+			return in.Addr != at || in.Val == at
+		case *ssa.IndexAddr, *ssa.FieldAddr:
+			return !isOnlyWritten(in.(ssa.Value))
+		case *ssa.UnOp, *ssa.DebugRef:
+			return false
+		}
+		return true
 	})
 }
 

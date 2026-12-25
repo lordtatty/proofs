@@ -1,6 +1,7 @@
 package prove_test
 
 import (
+	"regexp"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -70,4 +71,11 @@ func TestPackageLevelVariablesThatAreMadeTogether(t *testing.T) {
 		})
 	}
 	prove.ForAll(t, func(x int) bool { return kept[0] == 1 })
+}
+
+func TestTablesFilledInAsTheProgramStarts(t *testing.T) {
+	t.Parallel()
+	prove.ForAll(t, func(text string) { // which looks up each character in a table that package regexp fills in
+		prove.Check(len(regexp.QuoteMeta(text)) >= len(text))
+	}, prove.MaxLength(2))
 }

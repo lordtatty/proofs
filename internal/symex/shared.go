@@ -4,6 +4,7 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
+	"math"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -16,8 +17,8 @@ import (
 // sharedVar returns a pointer to the package-level variable g, used at pos. It
 // gives up on one that the program may change once it has started.
 func (ex *exec) sharedVar(g *ssa.Global, pos token.Pos) *pointerVal {
-	if user := ex.t.setting; user != nil && user.Pkg == g.Pkg && !setBefore(g, user) {
-		unsupported(ex.fn, pos, "package-level variable "+user.Name()+", whose first value reads "+g.Name()+" before it is set")
+	if setting := ex.t.setting; len(setting) > 0 && setting[0].Pkg == g.Pkg && !slices.Contains(setting, g) && !setBefore(g, setting[0]) {
+		unsupported(ex.fn, pos, "package-level variable "+setting[0].Name()+", whose first value reads "+g.Name()+" before it is set")
 	}
 	if obj, ok := ex.t.shared[g]; ok {
 		return pointerTo(obj)
@@ -34,13 +35,8 @@ func (ex *exec) sharedVar(g *ssa.Global, pos token.Pos) *pointerVal {
 			NoSource: true,
 		})
 	}
-	steps := settingUp(start, g)
-	for _, instr := range steps {
-		if instr.Block() != steps[0].Block() {
-			unsupported(ex.fn, pos, what+", whose first value takes a decision to work out")
-		}
-	}
-	obj, others, changeable := ex.t.firstValue(start, g, steps, what)
+	together, steps := ex.firstSteps(start, g, pos, what)
+	obj, others, changeable := ex.t.firstValue(start, together, steps, what)
 	uses := &uses{throughLoads: changeable, seen: map[ssa.Value]bool{}, copies: map[ssa.Value]bool{}}
 	if !uses.onlyRead(g, steps) || slices.ContainsFunc(others, func(v ssa.Value) bool { return !uses.readOnly(v) }) {
 		if uses.noSource != nil {
@@ -48,23 +44,64 @@ func (ex *exec) sharedVar(g *ssa.Global, pos token.Pos) *pointerVal {
 		}
 		unsupported(ex.fn, pos, what+", which other code may change")
 	}
-	ex.refuseSetByLinker(g, pos, what)
-	if len(steps) == 0 && setElsewhere(g) {
-		unsupported(ex.fn, pos, what+", which may be set by something other than Go code")
-	}
+	ex.refuseSetElsewhere(start, g, pos)
 	ex.t.shared[g] = obj
 	return pointerTo(obj)
 }
 
-// refuseSetByLinker gives up on g if the linker gave it another first value than
-// its Go code does.
-func (ex *exec) refuseSetByLinker(g *ssa.Global, pos token.Pos, what string) {
+// firstSteps returns g and the variables set along with it, and what sets them up. It
+// gives up if that isn't sure to go one way.
+func (ex *exec) firstSteps(start *ssa.Function, g *ssa.Global, pos token.Pos, what string) (together []*ssa.Global, steps []ssa.Instruction) {
+	together = setTogether(start, g)
+	for _, other := range together[1:] {
+		if !(&uses{seen: map[ssa.Value]bool{}, copies: map[ssa.Value]bool{}}).onlyRead(other, settingUp(start, other)) {
+			unsupported(ex.fn, pos, what+", set along with "+other.Name()+", which other code may change")
+		}
+		ex.refuseSetElsewhere(start, other, pos)
+	}
+	steps = settingUp(start, together...)
+	for _, instr := range steps {
+		if instr.Block() != steps[0].Block() {
+			unsupported(ex.fn, pos, what+", whose first value takes a decision to work out")
+		}
+	}
+	return together, steps
+}
+
+// refuseSetElsewhere gives up on g if the linker gave it another first value than its Go
+// code does, or if something else may have.
+func (ex *exec) refuseSetElsewhere(start *ssa.Function, g *ssa.Global, pos token.Pos) {
+	what := "package-level variable " + g.Name()
 	if g.String() == "testing.testBinary" { // go test sets it
 		unsupported(ex.fn, pos, "testing.Testing, as code that calls it may do something else outside tests")
 	}
 	if info, ok := debug.ReadBuildInfo(); ok && setByLinker(g.Pkg.Pkg.Path()+"."+g.Name(), info.Settings) {
 		unsupported(ex.fn, pos, what+", which -ldflags -X sets")
 	}
+	isInGo := slices.ContainsFunc(settingUp(start, g), func(s ssa.Instruction) bool { return !callsInitThatSets(s, g) })
+	if !isInGo && setElsewhere(g) {
+		unsupported(ex.fn, pos, what+", which may be set by something other than Go code")
+	}
+}
+
+// setTogether returns g, then the other package-level variables that functions called
+// init set along with it, whose values it may need.
+func setTogether(start *ssa.Function, g *ssa.Global) []*ssa.Global {
+	vars := []*ssa.Global{g}
+	for i := 0; i < len(vars); i++ {
+		for _, instr := range settingUp(start, vars[i]) {
+			if !callsInitThatSets(instr, vars[i]) {
+				continue
+			}
+			for _, in := range instrsOf(instr.(*ssa.Call).Call.StaticCallee()) {
+				other, ok := writesTo(in).(*ssa.Global)
+				if ok && !slices.Contains(vars, other) && callsInitThatSets(instr, other) {
+					vars = append(vars, other)
+				}
+			}
+		}
+	}
+	return vars
 }
 
 // setBefore reports whether a has its first value before the package starts on
@@ -83,9 +120,9 @@ func setBefore(a, b *ssa.Global) bool {
 }
 
 // settingUp returns the instructions of start that work out made, or that change
-// it. For a package-level variable, start is what its package does before
+// any of it. For package-level variables, start is what their package does before
 // anything else.
-func settingUp(start *ssa.Function, made ssa.Value) []ssa.Instruction {
+func settingUp[V ssa.Value](start *ssa.Function, made ...V) []ssa.Instruction {
 	wanted := map[ssa.Instruction]bool{}
 	var want func(instr ssa.Instruction)
 	want = func(instr ssa.Instruction) {
@@ -99,30 +136,57 @@ func settingUp(start *ssa.Function, made ssa.Value) []ssa.Instruction {
 			}
 		}
 	}
-	if from, ok := made.(ssa.Instruction); ok {
-		want(from)
+	for _, v := range made {
+		if from, ok := ssa.Value(v).(ssa.Instruction); ok {
+			want(from)
+		}
 	}
 	for again := true; again; {
 		again = false
-		for _, b := range start.Blocks {
-			for _, instr := range b.Instrs {
-				into := writesTo(instr)
-				if from, ok := into.(ssa.Instruction); !wanted[instr] && (into == made || ok && wanted[from]) {
-					want(instr)
-					again = true
-				}
+		for _, instr := range instrsOf(start) {
+			from, ok := writesTo(instr).(ssa.Instruction)
+			if !wanted[instr] && (ok && wanted[from] || setsAny(instr, made)) {
+				want(instr)
+				again = true
 			}
 		}
 	}
-	var steps []ssa.Instruction
-	for _, b := range start.Blocks {
-		for _, instr := range b.Instrs {
-			if wanted[instr] {
-				steps = append(steps, instr)
-			}
-		}
+	return slices.DeleteFunc(instrsOf(start), func(instr ssa.Instruction) bool { return !wanted[instr] })
+}
+
+// instrsOf returns the instructions of fn, in order.
+func instrsOf(fn *ssa.Function) []ssa.Instruction {
+	var instrs []ssa.Instruction
+	for _, b := range fn.Blocks {
+		instrs = append(instrs, b.Instrs...)
 	}
-	return steps
+	return instrs
+}
+
+// setsAny reports whether instr changes some or all of one of made.
+func setsAny[V ssa.Value](instr ssa.Instruction, made []V) bool {
+	into := writesTo(instr)
+	return slices.ContainsFunc(made, func(v V) bool { return into == ssa.Value(v) || callsInitThatSets(instr, v) })
+}
+
+// callsInitThatSets reports whether instr calls one of the functions called init that a
+// package declares, and that one writes to the package-level variable made. Those that
+// may lead to other variables are left out, as they may still change by way of those.
+func callsInitThatSets(instr ssa.Instruction, made ssa.Value) bool {
+	call, ok := instr.(*ssa.Call)
+	g, isGlobal := made.(*ssa.Global)
+	if !ok || !isGlobal || holdsReference(g.Type().(*types.Pointer).Elem()) {
+		return false
+	}
+	fn := call.Call.StaticCallee()
+	return fn != nil && isInitOf(fn, g.Pkg) &&
+		slices.ContainsFunc(instrsOf(fn), func(in ssa.Instruction) bool { return writesTo(in) == made })
+}
+
+// isInitOf reports whether fn is one of the functions called init that pkg declares.
+// Nothing can call those once the program has started, unlike the functions inside them.
+func isInitOf(fn *ssa.Function, pkg *ssa.Package) bool {
+	return fn.Pkg == pkg && fn.Parent() == nil && strings.HasPrefix(fn.Name(), "init#")
 }
 
 // writesTo returns the variable, or what made the value, that instr changes
@@ -166,19 +230,34 @@ func setByLinker(name string, settings []debug.BuildSetting) bool {
 	})
 }
 
-// firstValue carries out steps, which set up g. It returns a variable that
+// firstValue carries out steps, which set up g, the first of vars, and those set along
+// with it. It returns a variable that
 // always holds the result, and whether that leads to anything else that could
 // be changed, such as the elements of a slice. It also returns the others that a
 // function gave along with g's first value, as in var g, other = f(), if they lead
 // to some of the same variables.
-func (t *translator) firstValue(start *ssa.Function, g *ssa.Global, steps []ssa.Instruction, what string) (obj *object, others []ssa.Value, changeable bool) {
-	obj = &object{name: g.Name()}
-	n := &node{
-		reach: term.True(),
-		env:   env{g: pointerTo(obj)},
-		mem:   memory{obj: zeroValue(start, g.Type().(*types.Pointer).Elem(), g.Pos())},
+func (t *translator) firstValue(start *ssa.Function, vars []*ssa.Global, steps []ssa.Instruction, what string) (obj *object, others []ssa.Value, changeable bool) {
+	g := vars[0]
+	n := &node{reach: term.True(), env: env{}, mem: memory{}}
+	for _, v := range vars {
+		obj := &object{name: v.Name()}
+		n.env[v] = pointerTo(obj)
+		n.mem[obj] = zeroValue(start, v.Type().(*types.Pointer).Elem(), v.Pos())
 	}
-	t.carryOut(steps, n, g, what)
+	before := maps.Clone(t.shared)
+	for _, v := range vars { // for the functions called init, which may use them
+		t.shared[v] = n.env[v].(*pointerVal).targets[0].obj
+	}
+	defer func() {
+		for _, v := range vars {
+			delete(t.shared, v)
+			if obj, ok := before[v]; ok {
+				t.shared[v] = obj
+			}
+		}
+	}()
+	obj = t.shared[g]
+	t.carryOut(steps, n, vars, what)
 	others = givenAlong(start, g.Pos(), n, steps, n.mem[obj], what)
 	return obj, others, settled(start, g.Pos(), n.mem, n.mem[obj], what)
 }
@@ -216,10 +295,31 @@ func givenAlong(start *ssa.Function, pos token.Pos, n *node, steps []ssa.Instruc
 	return others
 }
 
+// maxIterations is how many times each loop in fn may go round. It is more than elsewhere
+// for the first value of a package-level variable, as tables have many elements
+// and code that works one out always goes the same way.
+func (t *translator) maxIterations(fn *ssa.Function) int {
+	if len(t.setting) == 0 {
+		return t.opts.MaxIterations
+	}
+	const mostSteps = 1024 // or so, as loops inside others multiply
+	loops, deepest := findLoops(fn), 1
+	for _, b := range fn.Blocks {
+		around := 0
+		for _, inside := range loops {
+			if inside[b] {
+				around++
+			}
+		}
+		deepest = max(deepest, around)
+	}
+	return max(t.opts.MaxIterations, int(math.Round(math.Pow(mostSteps, 1/float64(deepest)))))
+}
+
 // carryOut runs steps, which work out what, in n. It gives up if they could go
 // more than one way. This happens before, and whatever, the code that uses
-// what. If that is the first value of a package-level variable, it is setting.
-func (t *translator) carryOut(steps []ssa.Instruction, n *node, setting *ssa.Global, what string) {
+// what. If that is the first value of package-level variables, they are setting.
+func (t *translator) carryOut(steps []ssa.Instruction, n *node, setting []*ssa.Global, what string) {
 	if len(steps) == 0 {
 		return
 	}
