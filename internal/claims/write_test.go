@@ -27,7 +27,7 @@ var forms = map[string][]string{
 		"{int} % 5", "{int} / 3", "{int} / {=int}", "({=int} << ({int} & 3))", "({=int} >> ({int} & 3))", "({=int} &^ {int})", "int({int8} * 3)", "int({uint8} >> 1)", "int({int8} >> 1)", "int({uint8}) << ({uint8} & 7)",
 		"sum(stable({[]int}))", "order({[]item})", "len([]rune({string}))", "len(fmt.Sprintf(\"%5d|%-4d|%03d\", {int8}, {int8}, {int8}))", "len(fmt.Sprint({int8}, {string}, {int8}))",
 		"flag({bool})", "flag({bool})*2 + flag({bool})", "recovered(func() { {do} })", "called(func() { {do} })", "int({float64})", "half({float64} * {float64})", "follow({=pointers}[0])", "follow({=pointers}[1])",
-		"held({*holder})", "held({*holder})",
+		"held({*holder})", "held({*holder})", "{=buffer}.Len()", "ofText({=buffer}.String())", "ofText(string({[]byte}))", "strings.IndexRune({string}, rune({uint8}))", "bytes.IndexByte({[]byte}, {uint8})",
 		"strings.Compare({string}, {string})", "[2]int(append({[]int}, {int}, {int}))[1]", "sum(append([]int(nil), {[]int}...))", "len(packaged)", "packaged[1]", "fixed", "packagedM[{string}]", "weigh(&{=parcel})", "weigh({*parcel})", "weigh(&{=parcel})", "{parcel}.ID", "use(&{=parcel}, {int})", "use({*parcel}, {int})", "numberIn({=parcel}.Any)", "numberIn({=parcel}.ID)", "{=parcel}.Addr.BitLen()", "{=array}[1]", "{=array}[{int}&1]",
 	},
 	"bool": {
@@ -70,6 +70,8 @@ var forms = map[string][]string{
 	"int8":     {"int8({=int})", "{int8} + {int8}"},
 	"uint8":    {"uint8({=int})", "{uint8} - {uint8}"},
 	"float64":  {"or(true, 0.5, 0)", "float64({=int8})", "{=float64} / 3", "{=float64} + 1", "float64({=int}&15)"},
+	"[]byte":   {"[]byte(nil)", "[]byte({string})", "[]byte{1, 2, 3}", "append({[]byte}, {uint8})", "{[]byte}[:1]", "{=buffer}.Bytes()", "{=buffer}.Bytes()", `fmt.Appendf({[]byte}, "%d", {int8})`, "strconv.AppendInt({[]byte}, int64({int8}), 10)"},
+	"buffer":   {"(&bytes.Buffer{})", "bytes.NewBuffer({[]byte})", "bytes.NewBufferString({string})"},
 	"func":     {"double", "minus", "func(n int) int { return n + {int} }", "{=row}.pick", "or({bool}, double, minus)"},
 }
 
@@ -97,6 +99,8 @@ var themes = [][]string{
 	{"float64", "int8"},
 	{"int8", "uint8"},
 	{"[]int", "*int", "map", "item", "string"},
+	{"buffer", "[]byte", "string", "int8", "uint8"},
+	{"buffer", "[]byte", "uint8"},
 }
 
 // outsideThemes are those of programs about what is outside their property.
@@ -124,11 +128,14 @@ var actions = []string{
 	"if {bool} {\n{do}\n} else {\n{do}\n}", "if {bool} {\n{do}\n}", "switch {int} {\ncase 0:\n{do}\ncase 1, 2:\n{do}\ndefault:\n{do}\n}", "func() {\n{do}\n}()",
 	"if n, err := withLimit({int}, {int}); err == nil {\n{=int} += n\n} else {\n{=string} = err.Error()\n}",
 	"if n, ok := {map}[{string}]; ok {\n{=int} = n\n}", "for _, r := range {=rows} {\n{=int} += r.limit\n}",
+	"{=buffer}.WriteByte({uint8})", "{=buffer}.WriteString({string})", "{=buffer}.WriteRune(rune({uint8}) * 5)", "{=buffer}.Write({[]byte})", "{=buffer}.Reset()", "{=buffer}.Grow({int} & 3)",
+	"if {=buffer}.Len() > 1 {\n{=buffer}.Truncate(1)\n}", "if c, err := {=buffer}.ReadByte(); err == nil {\n{=int} += int(c)\n}", "{=int} += len({=buffer}.Next({int} & 1))", `fmt.Fprintf({=buffer}, "%d%s", {int8}, {string})`,
+	"{=[]byte}[0] = {uint8}", "{=[]byte} = {[]byte}", "{=[]byte} = append({=[]byte}, {uint8})",
 	"sort.Slice({=[]int}, func(i, j int) bool { return {=[]int}[i] > {=[]int}[j] })",
 }
 
 // goTypes are how Go spells the types that aren't called what they are here.
-var goTypes = map[string]string{"map": "map[string]int", "time": "time.Time", "func": "func(int) int", "array": "[2]int", "rows": "[]row", "pointers": "[]*int"}
+var goTypes = map[string]string{"map": "map[string]int", "time": "time.Time", "func": "func(int) int", "array": "[2]int", "rows": "[]row", "pointers": "[]*int", "buffer": "*bytes.Buffer"}
 
 func goType(typ string) string {
 	if spelt, ok := goTypes[typ]; ok {

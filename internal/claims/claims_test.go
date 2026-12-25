@@ -192,11 +192,13 @@ func moduleRoot(t *testing.T) string {
 const header = `package claims
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"reflect"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -206,7 +208,7 @@ import (
 
 const proofTime = 3 * time.Second
 
-var _ = []any{errors.New, fmt.Sprint, reflect.DeepEqual, slices.Sort[[]int], sort.Slice, strings.ToLower, prove.Check}
+var _ = []any{bytes.IndexByte, errors.New, fmt.Sprint, reflect.DeepEqual, slices.Sort[[]int], sort.Slice, strconv.Itoa, strings.ToLower, prove.Check}
 
 `
 

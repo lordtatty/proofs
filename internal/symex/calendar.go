@@ -36,6 +36,7 @@ const (
 // calendar is what symex has worked out about dates.
 type calendar struct {
 	sums  *sums
+	exact *exact
 	days  []daySecond
 	dates []date
 	weeks []weekday
@@ -85,11 +86,11 @@ func sourceOf(pkg *ssa.Package, names ...string) string {
 }
 
 // askedOf is something to ask about a term where another is known to hold, by
-// their numbers in sums. The answer can only be better if it is asked again later.
+// their numbers in exact. The answer can only be better if it is asked again later.
 type askedOf struct{ of, known int }
 
 func (c *calendar) asked(of, known *term.Term) askedOf {
-	return askedOf{c.sums.al.of(of), c.sums.al.of(known)}
+	return askedOf{c.exact.of(of), c.exact.of(known)}
 }
 
 // daySecond is a time in seconds, as a day and a second of that day.
@@ -115,8 +116,8 @@ type weekday struct {
 	of  *term.Term
 }
 
-func newCalendar() *calendar {
-	return &calendar{sums: newSums(), sure: map[askedOf]bool{}, gaps: map[askedOf][]int64{}}
+func newCalendar(giveUpIfLate func()) *calendar {
+	return &calendar{sums: newSums(giveUpIfLate), exact: newExact(), sure: map[askedOf]bool{}, gaps: map[askedOf][]int64{}}
 }
 
 func number(v int64) *term.Term { return term.Int(64, v) }

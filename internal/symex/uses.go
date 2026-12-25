@@ -193,6 +193,9 @@ func (u *uses) readsArg(call *ssa.CallCommon, v ssa.Value) bool {
 		return true
 	}
 	if !hasSource(callee) {
+		if callee.Pkg != nil && callee.Pkg.Pkg.Path() == "internal/bytealg" { // in assembly, to search and compare
+			return true
+		}
 		u.noSource = callee
 		return false
 	}

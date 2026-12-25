@@ -2,7 +2,6 @@ package symex
 
 import (
 	"fmt"
-	"go/constant"
 	"go/token"
 	"go/types"
 	"math"
@@ -22,6 +21,10 @@ func (ex *exec) formatCall(c modelledCall) (value, bool) {
 	switch c.name {
 	case "fmt.Sprintf":
 		return ex.sprintf(c), true
+	case "fmt.Fprintf", "fmt.Fprint", "fmt.Fprintln":
+		return ex.fprint(c), true
+	case "fmt.Appendf", "fmt.Append", "fmt.Appendln", "strconv.AppendInt", "strconv.AppendUint":
+		return ex.appendedText(c)
 	case "strconv.Itoa", "strconv.FormatInt", "strconv.FormatUint":
 		return ex.formatInt(c)
 	case "strconv.FormatFloat":
@@ -54,13 +57,13 @@ func (p *printer) unsupported(what string) { unsupported(p.ex.fn, p.in.Pos(), p.
 // sprintf is fmt.Sprintf, for a format that is a constant.
 func (ex *exec) sprintf(c modelledCall) *sliceVal {
 	p := &printer{name: c.name, ex: ex, n: c.n, in: c.in, text: newString(nil, term.Int(64, 0))}
-	format, ok := c.in.Common().Args[0].(*ssa.Const)
+	format, ok := ex.fixedText(c.n, c.args[0].(*sliceVal), c.pos())
 	if !ok {
 		p.unsupported("with a format that isn't a constant")
 	}
 	args := p.args(c.args[1].(*sliceVal))
 	next := 0
-	for _, part := range p.parts(constant.StringVal(format.Value)) {
+	for _, part := range p.parts(format) {
 		switch {
 		case part.verb == 0:
 			p.write(p.constant(part.text))
@@ -84,6 +87,106 @@ func (ex *exec) sprintf(c modelledCall) *sliceVal {
 		p.write(p.constant(")"))
 	}
 	return p.text
+}
+
+// fixedText returns s if it is the same text for every input.
+func (ex *exec) fixedText(n *node, s *sliceVal, pos token.Pos) (string, bool) {
+	if s.len.Kind() != term.KindConst {
+		return "", false
+	}
+	var text []byte
+	for _, v := range ex.elements(n, s, byteType, pos)[:s.len.Value()] {
+		b := v.(*term.Term)
+		if b.Kind() != term.KindConst {
+			return "", false
+		}
+		text = append(text, byte(b.Value()))
+	}
+	return string(text), true
+}
+
+// appendedText handles the functions that append to a slice of bytes what another
+// one returns, such as fmt.Appendf, which appends what fmt.Sprintf returns.
+func (ex *exec) appendedText(c modelledCall) (value, bool) {
+	in, ok := c.in.(*ssa.Call)
+	if !ok {
+		return nil, false
+	}
+	to := c.args[0].(*sliceVal)
+	c.args = c.args[1:]
+	var text value
+	switch c.name {
+	case "fmt.Appendf":
+		text = ex.sprintf(c)
+	case "fmt.Append", "fmt.Appendln":
+		text = ex.sprint(c, c.name == "fmt.Appendln")
+	default:
+		c.name = strings.Replace(c.name, "Append", "Format", 1)
+		if text, ok = ex.formatInt(c); !ok {
+			return nil, false
+		}
+	}
+	return ex.appended(c.n, in, to, text.(*sliceVal), byteType), true
+}
+
+// fprint is fmt.Fprintf, Fprint or Fprintln: it gives the text to the Write method
+// of the first argument, in a slice that package fmt then uses for something
+// else.
+func (ex *exec) fprint(c modelledCall) value {
+	to := c.args[0].(*interfaceVal)
+	c.args = c.args[1:]
+	var text *sliceVal
+	if c.name == "fmt.Fprintf" {
+		text = ex.sprintf(c)
+	} else {
+		text = ex.sprint(c, c.name == "fmt.Fprintln")
+	}
+	given := ex.asBytes(c.n, text, c.pos())
+	given.array.targets[0].obj.lent = true
+	write := c.callee.Signature.Params().At(0).Type().Underlying().(*types.Interface).Method(0)
+	result := ex.invoked(c.n, c.in, to, write, []value{ex.maybeNil(c, given)})
+	if keeps(c.n.mem, result, given.array) {
+		unsupported(ex.fn, c.pos(), c.name+" to something whose Write method keeps the slice it is given")
+	}
+	c.n.mem.store(given.array, c.n.mem.peek(given.array.targets[0])) // so that no goroutine may still be using it
+	return result
+}
+
+// maybeNil returns text, or nil if it is empty and package fmt has no slice left over
+// from before, which nothing says.
+func (ex *exec) maybeNil(c modelledCall, text *sliceVal) *sliceVal {
+	isEmpty := term.Eq(text.len, term.Int(64, 0))
+	if isEmpty.IsFalse() {
+		return text
+	}
+	given := *text
+	given.array = nilWhen(term.And(isEmpty, ex.t.unknown("no text")), text.array.targets[0].obj)
+	given.capIsMin = term.Not(given.array.isNil)
+	ex.out.guesses = append(ex.out.guesses, Site{
+		When:   term.And(c.n.reach, isEmpty),
+		Pos:    position(ex.fn, c.pos()),
+		Reason: "the result depends on whether " + c.name + " gives Write a nil slice when there is no text, which Go doesn't promise",
+		Remedy: "use the length of the slice",
+	})
+	return &given
+}
+
+// keeps reports whether a variable in mem, or result, may lead to the new
+// variable that p points at.
+func keeps(mem memory, result value, p *pointerVal) bool {
+	var leads func(v value) bool
+	leads = func(v value) bool {
+		if to, ok := v.(*pointerVal); ok {
+			return slices.ContainsFunc(to.targets, func(tg target) bool { return tg.obj == p.targets[0].obj })
+		}
+		return slices.ContainsFunc(inside(v), leads)
+	}
+	for _, v := range mem {
+		if leads(v) {
+			return true
+		}
+	}
+	return leads(result)
 }
 
 // sprint is fmt.Sprint, or fmt.Sprintln if line.

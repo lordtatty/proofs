@@ -1,6 +1,7 @@
 package symex
 
 import (
+	"maps"
 	"math/bits"
 	"slices"
 
@@ -22,6 +23,9 @@ type object struct {
 	// grows marks an array whose real length isn't known, so that append
 	// may find room past the elements tracked so far.
 	grows bool
+	// lent marks an array that code we don't follow will use again, so that append
+	// may not take it to be done with.
+	lent bool
 	// fixed, if set, is what the object holds when it isn't in memory. Only an
 	// input that points at it can change it, which puts it there.
 	fixed value
@@ -126,6 +130,16 @@ func (m memory) peek(tg target) value {
 		v = partOf(v, i)
 	}
 	return v
+}
+
+// without returns m with nothing at p, if p is sure to point at just one place.
+func (m memory) without(p *pointerVal) memory {
+	if p == nil || p.table != nil || len(p.targets) != 1 || !p.targets[0].when.IsTrue() {
+		return m
+	}
+	tg, left := p.targets[0], maps.Clone(m)
+	left[tg.obj] = replaced(m.peek(target{obj: tg.obj}), tg.path, term.False()) // which leads nowhere
+	return left
 }
 
 // replaced returns whole with the part at path swapped for v.

@@ -158,13 +158,25 @@ func isReadAtOnce(p *ssa.SliceToArrayPointer) bool {
 // constant but is known never to be more.
 const mostMade = 64
 
+// roomFor returns how many elements make gets room for when it is asked for capacity.
+// If inputs that a proof has to cover may ask for more, that is a limit.
+func (ex *exec) roomFor(n *node, capacity *term.Term) int {
+	least := ex.t.opts.MaxLength
+	if most := ex.t.spans.of(capacity).high; most >= 0 && most <= mostMade {
+		return int(most)
+	}
+	for _, room := range []int{least, 4 * least, mostMade} {
+		if room <= mostMade && ex.isSure(n, term.Sle(capacity, term.Int(64, int64(room)))) {
+			return room
+		}
+	}
+	return least
+}
+
 // madeSlice handles make([]T, len, cap) where len or cap isn't a constant.
 func (ex *exec) madeSlice(n *node, in *ssa.MakeSlice) *sliceVal {
 	length, capacity := ex.widened(n, in.Len), ex.widened(n, in.Cap)
-	size := ex.t.opts.MaxLength
-	if most := ex.t.spans.of(capacity).high; most >= 0 && most <= mostMade {
-		size = int(most)
-	}
+	size := ex.roomFor(n, capacity)
 	negative := term.Slt(length, term.Int(64, 0))
 	short := term.Slt(capacity, length)
 	ex.panicAt(n, negative, in.Pos(), "makeslice: len out of range")

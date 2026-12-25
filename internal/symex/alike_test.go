@@ -1,11 +1,13 @@
-package symex
+package symex_test
 
 import (
+	"fmt"
 	"math/rand/v2"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/lordtatty/proofs/internal/symex"
 	"github.com/lordtatty/proofs/internal/term"
 )
 
@@ -16,11 +18,11 @@ func TestAlikeTermsAreEqual(t *testing.T) {
 	pairs, rearranged := 0, 0
 	for seed := range uint64(300) {
 		r := &randomAlike{Rand: rand.New(rand.NewPCG(seed, 0))}
-		al := newAlike(r.reach())
+		alike := symex.NewAlike(r.reach(), func() {})
 		groups := map[int][]*term.Term{}
 		for range 60 {
 			for _, x := range []*term.Term{r.number(3), r.cond(2)} {
-				id := al.of(x)
+				id := alike(x)
 				groups[id] = append(groups[id], x)
 			}
 		}
@@ -44,9 +46,42 @@ func TestAlikeTermsAreEqual(t *testing.T) {
 func TestAlikeTellsSumsFromTheRest(t *testing.T) {
 	x, y, p := term.Var("x", term.BV(4)), term.Var("y", term.BV(4)), term.Var("p", term.Bool)
 	xor := term.Ite(p, term.BvXor(x, y), term.BvXor(y, x))
-	al := newAlike(term.True())
-	assert.Equal(t, al.of(term.BvXor(x, y)), al.of(xor))
-	assert.NotEqual(t, al.of(term.Add(term.Add(x, y), term.Int(4, 1))), al.of(term.Add(xor, term.Int(4, 1))))
+	alike := symex.NewAlike(term.True(), func() {})
+	assert.Equal(t, alike(term.BvXor(x, y)), alike(xor))
+	assert.NotEqual(t, alike(term.Add(term.Add(x, y), term.Int(4, 1))), alike(term.Add(xor, term.Int(4, 1))))
+}
+
+func TestExactTermsAreWrittenTheSameWay(t *testing.T) {
+	t.Parallel()
+	exact, written := symex.NewExact(), map[int]string{}
+	numbers := map[string]int{}
+	r := &randomAlike{Rand: rand.New(rand.NewPCG(1, 0))}
+	for range 5000 {
+		for _, x := range []*term.Term{r.number(2), r.cond(2), term.Var("p", term.Bool), term.Var("p", term.BV(4)), term.Int(4, 1), term.Int(8, 1)} {
+			id, text := exact(x), x.Sort().String()+x.String()
+			if other, ok := written[id]; ok {
+				assert.Equal(t, other, text)
+			}
+			if other, ok := numbers[text]; ok {
+				assert.Equal(t, other, id, text)
+			}
+			written[id], numbers[text] = text, id
+		}
+	}
+	assert.Greater(t, len(written), 1000)
+}
+
+// A condition may have the same parts in it more often than there is time for.
+func TestLargeConditions(t *testing.T) {
+	cond := term.Var("p", term.Bool)
+	for i := range 200 {
+		a, b := term.Var(fmt.Sprint("a", i), term.Bool), term.Var(fmt.Sprint("b", i), term.Bool)
+		cond = term.And(term.Or(cond, a), term.Or(cond, b))
+	}
+	sum := term.Ite(cond, term.Int(8, 1), term.Var("x", term.BV(8)))
+	exact := symex.NewExact()
+	assert.NotEqual(t, exact(sum), exact(cond))
+	assert.PanicsWithValue(t, "late", func() { symex.NewAlike(term.True(), func() { panic("late") })(sum) })
 }
 
 // randomAlike makes random terms out of a few parts.

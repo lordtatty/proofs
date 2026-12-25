@@ -2,7 +2,6 @@ package symex
 
 import (
 	"fmt"
-	"go/constant"
 	"go/token"
 	"go/types"
 	"strings"
@@ -58,16 +57,15 @@ func newError(e *errorVal) *interfaceVal {
 }
 
 // errorf handles fmt.Errorf(format, a...).
-func (ex *exec) errorf(n *node, in ssa.CallInstruction, a *sliceVal) value {
+func (ex *exec) errorf(n *node, in ssa.CallInstruction, format, a *sliceVal) value {
 	args := ex.interfacesIn(n, a, in.Pos())
 	for _, arg := range args {
 		ex.printsQuietly(n, "fmt.Errorf", arg, in.Pos())
 	}
-	format, ok := in.Common().Args[0].(*ssa.Const)
+	text, ok := ex.fixedText(n, format, in.Pos())
 	if !ok {
 		unsupported(ex.fn, in.Pos(), "fmt.Errorf with a format that isn't a constant")
 	}
-	text := constant.StringVal(format.Value)
 	indexes, ok := wrappedArgs(text)
 	if !ok {
 		unsupported(ex.fn, in.Pos(), "fmt.Errorf with * or [ in its format")

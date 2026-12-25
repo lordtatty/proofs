@@ -50,6 +50,9 @@ func (d *deepComparison) same(n *node, typ types.Type, a, b value) *term.Term {
 	if name := typ.String(); name == callType || name == matchType {
 		unsupported(d.ex.fn, d.pos, "comparing what is in a "+name) // which has parts that symex doesn't know
 	}
+	if isBuffer(typ) { // see bufferCall
+		unsupported(d.ex.fn, d.pos, "comparing two of bytes.Buffer; compare what their Bytes methods return")
+	}
 	a, b = d.ex.seen(n, a, typ, d.pos), d.ex.seen(n, b, typ, d.pos)
 	switch u := typ.Underlying().(type) {
 	case *types.Struct:

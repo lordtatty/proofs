@@ -333,7 +333,7 @@ func (ex *exec) takeTurns(n *node, th *thread) {
 	limit(th.isOff, "goroutines that take turns add to a variable that is also added to outside them", "wait for them first")
 
 	end, isChoice := ex.everyOrder(n, th)
-	al := newAlike(n.reach)
+	al := newAlike(n.reach, ex.t.giveUpIfLate)
 	for _, r := range v.running {
 		for _, run := range r.runs() {
 			for _, c := range slices.Concat(r.counted, run.counted) {
@@ -475,7 +475,7 @@ func (ex *exec) eitherOrder(n *node, a, b memory) (mem memory, differs bool) {
 	mem = maps.Clone(a)
 	maps.Copy(mem, b) // each may have made some
 	var first *term.Term
-	al := newAlike(n.reach)
+	al := newAlike(n.reach, ex.t.giveUpIfLate)
 	for obj := range mem {
 		x, y := a.peekIfThere(target{obj: obj}), b.peekIfThere(target{obj: obj})
 		if x == nil || y == nil || obj == threadsAt || al.sameValue(x, y) {

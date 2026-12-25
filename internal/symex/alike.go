@@ -23,6 +23,9 @@ type alike struct {
 	choices map[int]choice // each "if", by its number
 	givens  map[given][]int
 	holds   map[int]bool // what is known to hold, or not
+
+	giveUpIfLate func() // as it can take very long
+	picks        int
 }
 
 // joined is terms put together with kind, in order of their numbers.
@@ -31,10 +34,12 @@ type joined struct {
 	parts []int
 }
 
-// newAlike returns an alike for code that is only reached where reach holds.
-func newAlike(reach *term.Term) *alike {
+// newAlike returns an alike for code that is only reached where reach holds. It calls
+// giveUpIfLate now and then.
+func newAlike(reach *term.Term, giveUpIfLate func()) *alike {
 	al := &alike{
-		ids: map[string]int{}, known: map[*term.Term]int{}, parts: map[int]joined{}, zero: map[int]bool{},
+		giveUpIfLate: giveUpIfLate,
+		ids:          map[string]int{}, known: map[*term.Term]int{}, parts: map[int]joined{}, zero: map[int]bool{},
 		choices: map[int]choice{}, givens: map[given][]int{},
 	}
 	al.holds = al.follows(reach, true)
@@ -167,6 +172,9 @@ func (al *alike) choose(cond *term.Term, sort term.Sort, a, b []int) []int {
 // pick returns the parts of c. They are what its a and b both add, and then "if
 // cond then the rest of a else the rest of b".
 func (al *alike) pick(c choice) []int {
+	if al.picks++; al.picks%1000 == 0 {
+		al.giveUpIfLate()
+	}
 	if is, ok := al.holds[c.cond]; ok && is {
 		return al.given(c.a, c.cond, true)
 	} else if ok {

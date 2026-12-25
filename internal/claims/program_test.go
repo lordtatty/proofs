@@ -29,7 +29,7 @@ var outsideTypes = []string{"int", "int", "[]int", "[]int", "string", "map", "it
 var inputTypes = []string{"int", "int", "int8", "uint8", "bool", "string", "[]int", "map", "*int", "*int", "item", "tree", "*chain", "*holder", "*holder", "time", "error", "float64", "[]string", "[]item", "parcel", "parcel", "*parcel"}
 
 // localTypes are those of the variables that a property declares.
-var localTypes = []string{"int", "int", "[]int", "[]int", "string", "item", "map", "*int", "tree", "*chain", "*holder", "parcel", "*parcel"}
+var localTypes = []string{"int", "int", "[]int", "[]int", "string", "item", "map", "*int", "tree", "*chain", "*holder", "parcel", "*parcel", "buffer", "buffer", "[]byte", "[]byte"}
 
 // changes are statements that change a variable without making it any bigger, as a
 // property that is run often would then use up all memory.

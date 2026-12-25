@@ -252,6 +252,15 @@ func NoneOf() func(whens ...*term.Term) *term.Term {
 	}
 }
 
+// NewAlike returns what gives terms the numbers that alike does, for code that is only
+// reached where reach holds.
+func NewAlike(reach *term.Term, giveUpIfLate func()) func(*term.Term) int {
+	return newAlike(reach, giveUpIfLate).of
+}
+
+// NewExact returns what gives terms the numbers that exact does.
+func NewExact() func(*term.Term) int { return newExact().of }
+
 // MarchYear is what the calendar says about a day of an unknown year that starts
 // in March.
 type MarchYear struct {
@@ -265,7 +274,7 @@ type MarchYear struct {
 // NewMarchYear returns what the calendar says about day, counted from the first
 // of a year.
 func NewMarchYear(day *term.Term) MarchYear {
-	tr := &translator{dates: newCalendar()}
+	tr := &translator{dates: newCalendar(func() {})}
 	d := (&exec{t: tr}).newYear()
 	fromMarch, inMonth := month(day)
 	return MarchYear{

@@ -22,22 +22,44 @@ import (
 // s = append(s, x). Then nothing can tell the two apart, so always copying
 // covers both.
 func (ex *exec) appended(n *node, in *ssa.Call, s, t *sliceVal, elem types.Type) *sliceVal {
+	added := ex.elements(n, t, elem, in.Pos())
+	more := extension{by: t.len, with: added, room: zeroArray(ex.fn, elem, len(added), in.Pos())}
+	result := ex.extended(n, in, s, elem, more, ex.storedNext(n, in))
+	ex.write(n, result, s.len, added, t.len)
+	return result
+}
+
+// extension is how much longer to make a slice.
+type extension struct {
+	by   *term.Term
+	with []value       // the new elements, if they may hold pointers
+	room *compositeVal // at least as long
+	// keepsRoom is when a new array must hold what room does past the end of the
+	// slice. Without it, the caller must fill that.
+	keepsRoom bool
+}
+
+// extended returns s made longer, as append would make it, but without giving the
+// new elements values. The result is about to replace what is at replaced, unless
+// that is nil.
+func (ex *exec) extended(n *node, in *ssa.Call, s *sliceVal, elem types.Type, more extension, replaced *pointerVal) *sliceVal {
 	pos := in.Pos()
-	old, added := ex.elements(n, s, elem, pos), ex.elements(n, t, elem, pos)
-	length := term.Add(s.len, t.len)
-	room := zeroArray(ex.fn, elem, len(added), pos)
+	old := ex.elements(n, s, elem, pos)
+	length := term.Add(s.len, more.by)
 	array := &object{name: "append", grows: true}
-	n.mem[array] = &compositeVal{parts: slices.Concat(old, room.parts)}
+	n.mem[array] = &compositeVal{parts: slices.Concat(old, more.room.parts)}
 	copied := &sliceVal{array: pointerTo(array), off: term.Int(64, 0), len: length, cap: length, capIsMin: term.True()}
+	if more.keepsRoom {
+		ex.write(n, copied, s.len, more.room.parts, more.by)
+	}
 
 	for _, tg := range s.array.targets {
 		tg.obj.touched.writes(tg) // so that an input that may point into it counts as sharing it
 	}
-	if !ex.shared(n, in, s, slices.Concat(old, added)) {
+	if !ex.shared(n, in, s, replaced, slices.Concat(old, more.with)) {
 		// Appending nothing to a nil slice leaves it nil.
 		copied.array = nilWhen(term.And(s.array.isNil, term.Eq(length, term.Int(64, 0))), array)
 		copied.capIsMin = term.Not(copied.array.isNil) // a nil slice never has spare room
-		ex.write(n, copied, s.len, added, t.len)
 		return copied
 	}
 
@@ -46,7 +68,7 @@ func (ex *exec) appended(n *node, in *ssa.Call, s, t *sliceVal, elem types.Type)
 	inPlace := fits
 	if !mayFit.IsFalse() {
 		inPlace = term.Or(fits, term.And(mayFit, ex.t.unknown("append")))
-		n.mem.makeRoom(s.array, room)
+		n.mem.makeRoom(s.array, more.room)
 		ex.out.guesses = append(ex.out.guesses, Site{
 			When:   term.And(n.reach, mayFit),
 			Pos:    position(ex.fn, pos),
@@ -55,20 +77,59 @@ func (ex *exec) appended(n *node, in *ssa.Call, s, t *sliceVal, elem types.Type)
 		})
 	}
 
-	result := iteSlice(inPlace,
+	return iteSlice(inPlace,
 		&sliceVal{array: s.array, off: s.off, len: length, cap: term.Ite(fits, s.cap, length), capIsMin: s.capIsMin},
 		copied)
-	ex.write(n, result, s.len, added, t.len)
-	return result
+}
+
+// storedNext returns where the result of the call in is stored straight after it,
+// as in b.buf = append(b.buf, x). It is nil if it isn't, or that is hard to tell.
+func (ex *exec) storedNext(n *node, in *ssa.Call) *pointerVal {
+	instrs := in.Block().Instrs
+	var next []ssa.Instruction // what env has for these, if anything, is from an earlier round of a loop
+	for _, instr := range instrs[slices.Index(instrs, ssa.Instruction(in))+1:] {
+		switch instr := instr.(type) {
+		case *ssa.DebugRef:
+		case *ssa.FieldAddr: // works out where to
+			next = append(next, instr)
+		case *ssa.Store:
+			if instr.Val != in {
+				return nil
+			}
+			return ex.knownAddr(n, instr.Addr, next)
+		default:
+			return nil
+		}
+	}
+	return nil
+}
+
+// knownAddr returns what addr will be once next have run, or nil if that is hard
+// to tell.
+func (ex *exec) knownAddr(n *node, addr ssa.Value, next []ssa.Instruction) *pointerVal {
+	isNext := func(v ssa.Value) bool {
+		in, ok := v.(ssa.Instruction)
+		return ok && slices.Contains(next, in)
+	}
+	if !isNext(addr) {
+		at, _ := n.env[addr].(*pointerVal)
+		return at
+	}
+	field := addr.(*ssa.FieldAddr)
+	if whole, ok := n.env[field.X].(*pointerVal); ok && !isNext(field.X) && whole.isNil.IsFalse() {
+		return whole.field(field.Field)
+	}
+	return nil
 }
 
 // shared reports whether anything used after the call in may refer to the
 // array behind s. That may be by way of elems, the elements that the result
-// of in will hold, as when one points at another.
-func (ex *exec) shared(n *node, in *ssa.Call, s *sliceVal, elems []value) bool {
-	used := inUse(append(slices.Clone(ex.t.callers), frame{ex, n, in}), n.mem, elems...)
+// of in will hold, as when one points at another. What is at replaced doesn't
+// count, as it is about to change.
+func (ex *exec) shared(n *node, in *ssa.Call, s *sliceVal, replaced *pointerVal, elems []value) bool {
+	used := inUse(append(slices.Clone(ex.t.callers), frame{ex, n, in}), n.mem.without(replaced), elems...)
 	return slices.ContainsFunc(s.array.targets, func(tg target) bool {
-		return used[tg.obj] || n.mem.threads() != nil && n.mem.mayBeInUse(tg.obj)
+		return tg.obj.lent || used[tg.obj] || n.mem.threads() != nil && n.mem.mayBeInUse(tg.obj)
 	})
 }
 

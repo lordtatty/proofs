@@ -306,11 +306,12 @@ func newTranslator(opts Options) *translator {
 		opts.MaxLength, deepest = DefaultMaxLength, DefaultMaxNested
 	}
 	t := &translator{
-		opts: opts, deepest: deepest, began: time.Now(), zones: newZones(), dates: newCalendar(), shared: map[*ssa.Global]*object{}, spans: newSpans(), products: map[*term.Term]bool{}, shares: map[*term.Term]share{}, tables: map[place]*table{},
+		opts: opts, deepest: deepest, began: time.Now(), zones: newZones(), shared: map[*ssa.Global]*object{}, spans: newSpans(), products: map[*term.Term]bool{}, shares: map[*term.Term]share{}, tables: map[place]*table{},
 		outside: &node{reach: term.True(), env: env{}, mem: memory{}}, outsideDone: map[ssa.Instruction]bool{},
 		seen: map[*ssa.Alloc]*object{}, seenMem: memory{}, links: newLinks(),
 		readings: map[ast.Node]readings{}, beforeCalls: map[*ssa.Function]map[token.Pos]bool{}, earlyReads: map[*ssa.Call][]earlyRead{},
 	}
+	t.dates = newCalendar(t.giveUpIfLate)
 	if opts.Arrivals {
 		t.arrivals = newArrivals()
 	}

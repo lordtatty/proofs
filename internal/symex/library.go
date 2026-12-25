@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"go/token"
 	"go/types"
+	"slices"
+	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/tools/go/ssa"
 
@@ -19,7 +22,7 @@ func (ex *exec) modelled(n *node, in ssa.CallInstruction, callee *ssa.Function, 
 		callee = generic
 	}
 	c := modelledCall{n: n, in: in, callee: callee, name: callee.String(), args: args}
-	for _, model := range []func(modelledCall) (value, bool){ex.textCall, ex.foldCall, ex.builderCall, ex.mathCall, ex.timeCall, ex.calendarCall, ex.errorCall, ex.formatCall, ex.sortCall, ex.reflectCall, ex.threadCall, ex.mutexCall, ex.atomicCall, ex.mockCall} {
+	for _, model := range []func(modelledCall) (value, bool){ex.textCall, ex.foldCall, ex.builderCall, ex.bufferCall, ex.mathCall, ex.timeCall, ex.calendarCall, ex.errorCall, ex.formatCall, ex.sortCall, ex.reflectCall, ex.threadCall, ex.mutexCall, ex.atomicCall, ex.mockCall} {
 		if v, ok := model(c); ok {
 			return v, true
 		}
@@ -51,7 +54,7 @@ func (ex *exec) textCall(c modelledCall) (value, bool) {
 		return ex.clonedMap(n, args[0].(*interfaceVal), c.pos()), true
 	case "internal/bytealg.IndexByteString", "internal/bytealg.IndexByte":
 		return ex.indexOf(n, args[0].(*sliceVal), oneByte(args[1]), c.pos()), true
-	case "internal/stringslite.Index", "bytes.Index": // behind strings.Index and more
+	case "internal/stringslite.Index", "bytes.Index", "internal/bytealg.IndexString", "internal/bytealg.Index": // behind strings.Index and more
 		return ex.indexOf(n, args[0].(*sliceVal), args[1].(*sliceVal), c.pos()), true
 	case "internal/bytealg.CompareString", "internal/bytealg.Compare": // behind strings.Compare and bytes.Compare
 		return ex.order(n, args[0].(*sliceVal), args[1].(*sliceVal), c.pos()), true
@@ -59,6 +62,8 @@ func (ex *exec) textCall(c modelledCall) (value, bool) {
 		return ex.countOf(n, args[0].(*sliceVal), args[1].(*term.Term), c.pos()), true
 	case "internal/stringslite.Clone": // behind strings.Clone
 		return args[0], true // nothing can tell a copy of a string apart
+	case "strings.IndexRune", "bytes.IndexRune":
+		return ex.indexRune(n, args[0].(*sliceVal), args[1].(*term.Term), c.pos())
 	case "strings.Repeat":
 		return ex.repeated(n, args[0].(*sliceVal), args[1].(*term.Term), c.pos()), true
 	}
@@ -68,6 +73,13 @@ func (ex *exec) textCall(c modelledCall) (value, bool) {
 // builderCall models the methods of strings.Builder that need it.
 func (ex *exec) builderCall(c modelledCall) (value, bool) {
 	n, pos := c.n, c.pos()
+	if !strings.HasPrefix(c.name, "(*strings.Builder).") {
+		return nil, false
+	}
+	if b := c.args[0].(*pointerVal); len(b.targets) == 0 { // it is always nil
+		ex.panicAt(n, b.isNil, pos, "nil pointer dereference")
+		return zeroResult(ex.fn, c.callee.Signature, pos), true
+	}
 	switch c.name {
 	case "(*strings.Builder).copyCheck":
 		ex.builderInUse(n, c.args[0].(*pointerVal), pos)
@@ -87,6 +99,55 @@ func (ex *exec) builderCall(c modelledCall) (value, bool) {
 		return newString(ex.elements(n, built, byteType, pos), built.len), true
 	}
 	return nil, false
+}
+
+// bufferCall models how a bytes.Buffer makes room, which is all it does with its
+// spare capacity. Whether it finds enough there, or makes more, can only be
+// seen in another slice of the same array, or with Cap or Available. So this does what
+// append does, and never needs to know. What is in the room it makes isn't
+// promised: it may be left over from before a Truncate or Reset.
+func (ex *exec) bufferCall(c modelledCall) (value, bool) {
+	in, ok := c.in.(*ssa.Call)
+	if c.name != "(*bytes.Buffer).tryGrowByReslice" || !ok {
+		return nil, false
+	}
+	b, size := c.args[0].(*pointerVal), c.args[1].(*term.Term)
+	if len(b.targets) == 0 { // it is always nil, and following Go's code finds the panic
+		return nil, false
+	}
+	least := term.Int(64, 0)
+	if !ex.isSure(c.n, term.Sle(least, size), term.Sle(size, term.Int(64, mostMade))) {
+		return nil, false
+	}
+	at, bytesType := b.field(bufferBuf), types.NewSlice(byteType)
+	buf := ex.seen(c.n, c.n.mem.load(at), bytesType, c.pos()).(*sliceVal)
+	start := ex.seen(c.n, c.n.mem.load(b.field(bufferOff)), types.Typ[types.Int], c.pos()).(*term.Term)
+	if start.Kind() != term.KindConst || start.Value() != 0 {
+		// It may slide what is unread to the start of the array. Another slice of the
+		// array sees that, and so does UnreadByte, which still works after Grow.
+		if ex.fn.Name() == "grow" || ex.shared(c.n, in, buf, at, nil) {
+			return nil, false
+		}
+	}
+	most := mostMade
+	if known := ex.t.spans.of(size).high; known >= 0 && known < mostMade {
+		most = int(known)
+	}
+	more := extension{by: size, room: zeroArray(ex.fn, byteType, most, c.pos())}
+	if !slices.Contains([]string{"Write", "WriteString", "WriteByte"}, ex.fn.Name()) { // which fill it all straight away
+		more.keepsRoom = true
+		for i := range more.room.parts {
+			more.room.parts[i] = ex.t.unknownOf("spare", term.BV(8))
+		}
+		ex.out.guesses = append(ex.out.guesses, Site{
+			When:   c.n.reach,
+			Pos:    position(ex.fn, c.pos()),
+			Reason: "the result depends on what is in the spare capacity of a bytes.Buffer, which Go doesn't promise",
+			Remedy: "use only what was written to it",
+		})
+	}
+	c.n.mem.store(at, ex.extended(c.n, in, buf, byteType, more, at))
+	return &compositeVal{parts: []value{buf.len, term.True()}}, true
 }
 
 // mathCall models functions of package math.
@@ -125,7 +186,7 @@ func (ex *exec) errorCall(c modelledCall) (value, bool) {
 	case "errors.New":
 		return newError(&errorVal{text: args[0].(*sliceVal)}), true
 	case "fmt.Errorf":
-		return ex.errorf(n, in, args[1].(*sliceVal)), true
+		return ex.errorf(n, in, args[0].(*sliceVal), args[1].(*sliceVal)), true
 	case "errors.Join":
 		return ex.joinedErrors(n, in, args[0].(*sliceVal)), true
 	case "errors.Is":
@@ -170,6 +231,31 @@ func (ex *exec) indexOf(n *node, s, sub *sliceVal, pos token.Pos) *term.Term {
 	return index
 }
 
+// indexRune returns where r first is in s, or -1. It is false if r may be U+FFFD,
+// which is found where s isn't valid UTF-8 too, unless s is fixed ASCII text. Then
+// Go's own code is followed.
+func (ex *exec) indexRune(n *node, s *sliceVal, r *term.Term, pos token.Pos) (value, bool) {
+	index := term.Int(64, -1)
+	if text, ok := ex.fixedText(n, s, pos); ok && isASCII(text) {
+		for i := len(text) - 1; i >= 0; i-- {
+			index = term.Ite(term.Eq(r, term.Int(32, int64(text[i]))), term.Int(64, int64(i)), index)
+		}
+		return index, true
+	}
+	if r.Kind() != term.KindConst || r.Value() == utf8.RuneError {
+		return nil, false
+	}
+	known := rune(term.Signed(r.Value(), 32))
+	if !utf8.ValidRune(known) {
+		return index, true
+	}
+	return ex.indexOf(n, s, constantString(ex.fn, string(known), pos), pos), true
+}
+
+func isASCII(text string) bool {
+	return !strings.ContainsFunc(text, func(r rune) bool { return r >= utf8.RuneSelf })
+}
+
 // countOf returns how many bytes of s are b.
 func (ex *exec) countOf(n *node, s *sliceVal, b *term.Term, pos token.Pos) *term.Term {
 	count := term.Int(64, 0)
@@ -205,6 +291,15 @@ const builderAddr, builderBuf = 0, 1
 // builderBuf returns what the strings.Builder b holds.
 func (ex *exec) builderBuf(n *node, b *pointerVal, pos token.Pos) *sliceVal {
 	return ex.seen(n, n.mem.load(b.field(builderBuf)), types.NewSlice(byteType), pos).(*sliceVal)
+}
+
+// The fields of bytes.Buffer.
+const bufferBuf, bufferOff = 0, 1
+
+// isBuffer reports whether typ is bytes.Buffer, or a type made from it.
+func isBuffer(typ types.Type) bool {
+	s, ok := typ.Underlying().(*types.Struct)
+	return ok && s.NumFields() > 0 && s.Field(bufferBuf).Name() == "buf" && s.Field(bufferBuf).Pkg().Path() == "bytes"
 }
 
 // builderInUse handles writing to the strings.Builder b, which panics if it is

@@ -328,7 +328,8 @@ module, the message names the line of your code that calls it:
 - **Calls to other packages** are followed, including into the standard
   library and other modules, but only work if everything they use is
   supported. `math/bits`, `cmp`, `maps`, `slices` (including sorting short
-  lists), `strings` (including `strings.Builder`), `strconv`'s functions for
+  lists), `strings` (including `strings.Builder`), `bytes`
+  (including `bytes.Buffer`), `strconv`'s functions for
   integers, `unicode` and `unicode/utf8` mostly are. So are the simpler
   functions in `math`, such as `Abs`, `Floor`, `Round`, `Sqrt`, `Max` and
   `IsNaN`. `math.Exp`, `math.Log` and `math.Hypot` aren't
@@ -341,7 +342,8 @@ module, the message names the line of your code that calls it:
   rule that depends on how it orders equal elements is proved only for the
   Go version you run; use `slices.SortStableFunc` if that order matters.
 - **`fmt.Sprintf`, `fmt.Sprint` and `fmt.Sprintln`** work when the format
-  is a constant and the arguments are bools, integers, floats and strings, or nil.
+  is the same for every input, though it may come through functions of your
+  own, and the arguments are bools, integers, floats and strings, or nil.
   The verbs `%v`, `%d`, `%s`, `%t`, `%x`, `%X` and `%T` work, with a width and
   the `-`, `+`, ` ` and `0` flags, and so do Go's own messages for mistakes,
   such as `%!d(string=hi)`. Floats work with `%f`, or `%.2f` and the like, up to
@@ -356,6 +358,12 @@ module, the message names the line of your code that calls it:
   `strconv.FormatFloat` works with `'f'` and a fixed number of places. Reading
   text back as a number, as in `strconv.Atoi(strconv.Itoa(x))`, takes about half a
   minute for an `int16` and too long for an `int32`.
+- **`fmt.Fprintf`, `fmt.Fprint` and `fmt.Fprintln`** work the same way, to a
+  `strings.Builder`, a `bytes.Buffer`, `io.Discard` or a type of your own whose
+  `Write` method doesn't keep the slice that it is given. So do `fmt.Appendf`,
+  `strconv.AppendInt` and the like. A rule about how much spare capacity a
+  `bytes.Buffer` has, or what is in it, isn't proved, as Go doesn't promise
+  either.
 - **`sort.Slice` and `sort.SliceStable`** are worked out from what Go
   promises of them: the result is in order by `less`, and `SliceStable`
   keeps equal elements as they were. `sort.Slice` may leave equal elements

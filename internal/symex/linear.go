@@ -20,7 +20,9 @@ type sums struct {
 	terms map[int]*term.Term // one with each number
 }
 
-func newSums() *sums { return &sums{al: newAlike(term.True()), terms: map[int]*term.Term{}} }
+func newSums(giveUpIfLate func()) *sums {
+	return &sums{al: newAlike(term.True(), giveUpIfLate), terms: map[int]*term.Term{}}
+}
 
 func fixedSum(v int64) linear { return linear{fixed: uint64(v), times: map[int]uint64{}} }
 

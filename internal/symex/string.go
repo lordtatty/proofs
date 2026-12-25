@@ -152,10 +152,7 @@ func (ex *exec) convertString(n *node, in *ssa.Convert) value {
 		return newString(ex.elements(n, b, byteType, in.Pos()), b.len)
 	}
 	if isString(in.X.Type()) && isBytes(in.Type()) {
-		s := ex.value(n, in.X).(*sliceVal)
-		array := &object{name: "bytes", grows: true}
-		n.mem[array] = &compositeVal{parts: ex.elements(n, s, byteType, in.Pos())}
-		return &sliceVal{array: pointerTo(array), off: term.Int(64, 0), len: s.len, cap: s.len, capIsMin: term.True()}
+		return ex.asBytes(n, ex.value(n, in.X).(*sliceVal), in.Pos())
 	}
 	if isString(in.X.Type()) && isRunes(in.Type()) {
 		return ex.runesOf(n, ex.value(n, in.X).(*sliceVal), in.Pos())
@@ -169,6 +166,13 @@ func (ex *exec) convertString(n *node, in *ssa.Convert) value {
 	}
 	unsupported(ex.fn, in.Pos(), fmt.Sprintf("conversion from %v to %v", in.X.Type(), in.Type()))
 	return nil
+}
+
+// asBytes is []byte(s), for a string s.
+func (ex *exec) asBytes(n *node, s *sliceVal, pos token.Pos) *sliceVal {
+	array := &object{name: "bytes", grows: true}
+	n.mem[array] = &compositeVal{parts: ex.elements(n, s, byteType, pos)}
+	return &sliceVal{array: pointerTo(array), off: term.Int(64, 0), len: s.len, cap: s.len, capIsMin: term.True()}
 }
 
 func isRunes(typ types.Type) bool {
