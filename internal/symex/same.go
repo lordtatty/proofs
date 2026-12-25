@@ -21,7 +21,7 @@ func TranslateSame(f, g *ssa.Function, opts Options) (tr *Translation, err error
 		}
 	}
 
-	return linked(opts, func(t *translator) (*Translation, []*inputs) { return t.same(f, g, opts) }), nil
+	return linked(opts, func(t *translator) (*Translation, []*inputs) { return t.same(f, g, opts) }, f, g), nil
 }
 
 // same is TranslateSame, with only the links between inputs that t has.

@@ -97,10 +97,7 @@ func (s *shower) shown(v value, typ types.Type) Shown {
 		return leftOut()
 	}
 	if u, ok := v.(*unseenVal); ok {
-		if u.since == nil || s.is(u.when) {
-			return leftOut()
-		}
-		v = u.since
+		return s.unseen(u, typ)
 	}
 	if isTime(typ) {
 		return s.time(v.(*compositeVal))
@@ -127,6 +124,16 @@ func (s *shower) shown(v value, typ types.Type) Shown {
 			return shownNil()
 		}
 		return Shown{Text: "a function"}
+	}
+	return leftOut()
+}
+
+func (s *shower) unseen(u *unseenVal, typ types.Type) Shown {
+	switch {
+	case u.since != nil && !s.is(u.when):
+		return s.shown(u.since, typ)
+	case len(u.fields) > 0:
+		return shownNil() // as it is when the code is run
 	}
 	return leftOut()
 }

@@ -52,7 +52,7 @@ func TestAnInputMayPointInsideAnother(t *testing.T) {
 				return g.Cells[1] == 1
 			})
 		},
-		"counterexample: h = &{N:-1 P:&0}, fee = &h.N": func(t testing.TB) {
+		"counterexample: h = &{N:-1}, fee = &h.N": func(t testing.TB) {
 			prove.ForAll(t, func(h *countedHolder, fee *int) bool {
 				prove.Given(h != nil && fee != nil && *fee < 0)
 				want := h.N - *fee
@@ -366,7 +366,7 @@ func raised(h *countedHolder, x *int) int {
 func TestSameKeepsPointersInsideWhatTheyPointInto(t *testing.T) {
 	t.Parallel()
 	findsAll(t, map[string]func(testing.TB){
-		"counterexample: h = &{P:&0}, x = &h.N": func(t testing.TB) {
+		"counterexample: h = &{}, x = &h.N": func(t testing.TB) {
 			prove.Same(t, func(h *countedHolder, x *int) int {
 				if h == nil || x == nil {
 					return 0

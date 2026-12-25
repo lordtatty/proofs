@@ -37,12 +37,15 @@ type links struct {
 	changesOutside bool // whether it changes anything that isn't in the inputs
 
 	within map[[2]types.Type][][]int // see partsOfType
+
+	readFields map[*types.Var]bool // see unread.go
 }
 
 func newLinks() *links {
 	return &links{
 		spots: map[string]int{}, compared: map[string]bool{},
 		read: map[string]parts{}, written: map[string]parts{}, within: map[[2]types.Type][][]int{},
+		readFields: map[*types.Var]bool{},
 	}
 }
 
@@ -116,11 +119,22 @@ const spotBits = 16
 
 // linked translates a property with every link between its inputs that the code
 // could tell.
-func linked(opts Options, translate func(*translator) (*Translation, []*inputs)) *Translation {
+//
+// It also makes every field that the code reads. props are what is being proved.
+func linked(opts Options, translate func(*translator) (*Translation, []*inputs), props ...*ssa.Function) *Translation {
 	t := newTranslator(opts)
+	for _, fn := range props {
+		t.links.readsIn(fn)
+	}
 	for {
-		tr, ins := translate(t)
-		if !t.learn(ins) {
+		known := len(t.links.readFields)
+		tr, ins, err := attempt(func() (*Translation, []*inputs) { return translate(t) })
+		switch {
+		case len(t.links.readFields) > known:
+			clear(t.links.spots) // as there will be more to point at
+		case err != nil:
+			panic(err)
+		case !t.learn(ins):
 			return tr
 		}
 		next := newTranslator(opts)

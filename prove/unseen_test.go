@@ -226,7 +226,7 @@ func TestFailuresShowWhatTheProofCannotSee(t *testing.T) {
 		"counterexample: e = nil": func(t testing.TB) {
 			prove.ForAll(t, func(e ast.Expr) bool { return e != nil })
 		},
-		"counterexample: s = &{Log:some io.Writer OnDone:some func Client:&{}}": func(t testing.TB) {
+		"counterexample: s = &{Log:some io.Writer OnDone:some func}": func(t testing.TB) {
 			prove.Same(t, func(s *service) bool { return s != nil && s.retry() }, func(*service) bool { return false }, prove.MaxLength(1))
 		},
 	})

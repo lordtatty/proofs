@@ -159,6 +159,10 @@ prove.ForAll(t, func(orders []Order) {
 The result then says "proved for all inputs up to length 3, with text up to
 length 8". That is much quicker than lists of 8.
 
+Fields of a struct that the code never reads cost nothing, however much they lead
+to, and don't count towards a length. So a function that takes an `*http.Request`
+and only reads its `Method` is quick to prove.
+
 ## Rewriting a function
 
 When you replace a function with a faster or simpler one, keep the old one in

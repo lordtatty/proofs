@@ -172,10 +172,10 @@ func TestStructsWithUnexportedFieldsCanBeInputs(t *testing.T) {
 		},
 	})
 	findsAll(t, map[string]func(testing.TB){
-		"counterexample: v = {code:-1 inner:{owner:&{}}}": func(t testing.TB) {
+		"counterexample: v = {code:-1}": func(t testing.TB) {
 			prove.ForAll(t, func(v vault) bool { return v.code >= 0 })
 		},
-		`counterexample: v = {marks:map["":-1] inner:{owner:&{}}}`: func(t testing.TB) {
+		`counterexample: v = {marks:map["":-1]}`: func(t testing.TB) {
 			prove.ForAll(t, func(v vault) bool { return v.marks[""] == 0 }, prove.MaxLength(1))
 		},
 		"counterexample: v = {inner:{owner:&{}}}": func(t testing.TB) {

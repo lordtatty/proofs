@@ -253,7 +253,7 @@ func Translate(fn *ssa.Function, opts Options) (tr *Translation, err error) {
 	if !hasSource(fn) {
 		return nil, noSource(fn, fn, fn.Pos())
 	}
-	return linked(opts, func(t *translator) (*Translation, []*inputs) { return t.property(fn, opts) }), nil
+	return linked(opts, func(t *translator) (*Translation, []*inputs) { return t.property(fn, opts) }, fn), nil
 }
 
 // property is Translate, with only the links between inputs that t has.

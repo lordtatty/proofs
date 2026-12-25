@@ -1800,7 +1800,7 @@ type Order struct {
 	Tags []string
 }
 
-func Property(o Order, pair [2]int8) bool { return true }
+func Property(o Order, pair [2]int8) bool { return len(o.Tags) >= 0 }
 `
 
 func TestParametersAreDescribedByTheVariablesThatMakeThemUp(t *testing.T) {

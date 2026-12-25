@@ -44,7 +44,7 @@ func TestGivingUpSaysHowLongAnInputIsProved(t *testing.T) {
 			prove.Same(t, func(m map[int8]bool) int { return len(m) }, func(m map[int8]bool) int { return len(m) + 0 }, outOfTime(3))
 		}, gaveUp + ", but it is proved up to length 2 of 3; longer inputs may still break it: " + remedy + ", or leave them unproved with prove.MaxLength(2)"},
 		"list": {func(t testing.TB) {
-			prove.ForAll(t, func(b *branch) bool { return b == nil || b != nil }, outOfTime(2))
+			prove.ForAll(t, func(b *branch) bool { return b == nil || b.Left != b.Right || b.Left == b.Right }, outOfTime(2))
 		}, gaveUp + ", but it is proved up to length 1 of 2; longer inputs may still break it: " + remedy + ", or leave them unproved with prove.MaxLength(1)"},
 		"tree": {func(t testing.TB) {
 			prove.ForAll(t, func(root tree) bool { return countTrees(root) > 0 }, outOfTime(3))

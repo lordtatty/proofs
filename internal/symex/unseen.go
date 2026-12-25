@@ -30,6 +30,10 @@ type unseenVal struct {
 	// For a message: what it is, why it can't be known, to follow the name, and what
 	// the user can do about it.
 	name, why, remedy string
+
+	// fields is set if that is only because the code hasn't been seen to read those
+	// fields. See unread.go.
+	fields []*types.Var
 }
 
 // unseenHeld is the type of whatever an interface in the inputs holds, unless
@@ -182,6 +186,12 @@ func iteUnseen(cond *term.Term, a, b value) value {
 		v = *y
 	}
 	v.when = term.Ite(cond, x.when, y.when)
+	v.fields = slices.Clone(x.fields)
+	for _, f := range y.fields {
+		if !slices.Contains(v.fields, f) { // or many swaps in a row would make a very long list
+			v.fields = append(v.fields, f)
+		}
+	}
 	switch {
 	case x.since == nil:
 		v.since = y.since
@@ -266,6 +276,7 @@ func (ex *exec) seen(n *node, v value, typ types.Type, pos token.Pos) value {
 			return inParts(u)
 		}
 	}
+	ex.t.links.reads(u)
 	ex.limitAt(n, u.when, Site{
 		Pos:    ex.nearest(n, pos),
 		Reason: "the code looks at " + u.name + u.why,

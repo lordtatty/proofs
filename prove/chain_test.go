@@ -154,7 +154,7 @@ func TestChainsLongerThanAreCovered(t *testing.T) {
 	const tooLong = "an input may have more than 8 of prove_test.step in a row, each leading to the next; say how long to cover with prove.MaxLength, or limit the length with prove.Given"
 	findsAll(t, map[string]func(testing.TB){
 		tooLong: func(t testing.TB) {
-			prove.ForAll(t, func(s *step) bool { return s == nil || s.Cost == s.Cost+0 })
+			prove.ForAll(t, func(s *step) bool { return s == nil || s.Next == nil || s.Next.Cost|1 != 0 })
 		},
 		tooLong[:len(tooLong)-1]: func(t testing.TB) {
 			// Only a chain longer than is covered breaks this.
@@ -174,7 +174,7 @@ func TestChainsLongerThanAreCovered(t *testing.T) {
 
 func TestTreeTooBigToCoverStopsInTime(t *testing.T) {
 	r := newRecorder(t)
-	prove.ForAll(r, func(b *branch) bool { return b == nil || b != nil }, prove.MaxLength(20), prove.Timeout(100*time.Millisecond))
+	prove.ForAll(r, func(b *branch) bool { return b == nil || b.Left != b.Right || b.Left == b.Right }, prove.MaxLength(20), prove.Timeout(100*time.Millisecond))
 	if assert.Len(t, r.errors, 1) {
 		assert.Contains(t, r.errors[0], "gave up after 0.1 s")
 	}

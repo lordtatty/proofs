@@ -321,6 +321,9 @@ func (in *inputs) field(name string, f *types.Var, pos token.Pos) (value, Input)
 	if in.hides(f) {
 		return in.unseen(name, f.Type(), hiddenWhy)
 	}
+	if in.isUnread(f) {
+		return in.unread(name, f)
+	}
 	return in.value(name, f.Type(), pos)
 }
 
@@ -537,7 +540,7 @@ func (in *inputs) mapping(name string, typ *types.Map, pos token.Pos) (*pointerV
 // out inputs with parts that are too long, as those aren't known in full.
 func (in *inputs) assumeDifferentKeys(m *mapVal, typ *types.Map, pos token.Pos) {
 	allKept := in.covered()
-	ex := &exec{fn: in.fn, t: &translator{spans: in.spans}}
+	ex := &exec{fn: in.fn, t: &translator{spans: in.spans, links: in.links}}
 	n := &node{reach: term.True(), mem: in.mem}
 	for i, s := range m.slots {
 		for _, earlier := range m.slots[:i] {

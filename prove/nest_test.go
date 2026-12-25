@@ -267,8 +267,8 @@ func TestTreesCanBeComparedWithDeepEqual(t *testing.T) {
 	prove.ForAll(r, func(d drawers) { prove.Check(reflect.DeepEqual(d, maps.Clone(d))) }, prove.MaxLength(2))
 	prove.ForAll(r, func(m *member) { prove.Check(reflect.DeepEqual(m, m)) }, prove.MaxLength(2))
 	assert.Empty(t, r.errors)
-	upTo2, upTo3 := "proved for all inputs up to length 2", "proved for all inputs up to length 3"
-	assert.Equal(t, []string{upTo3, upTo2, upTo2, upTo2, upTo2}, r.logs)
+	anyLength, upTo2, upTo3 := "proved for all inputs", "proved for all inputs up to length 2", "proved for all inputs up to length 3"
+	assert.Equal(t, []string{upTo3, upTo2, upTo2, upTo2, anyLength}, r.logs)
 	findsAll(t, map[string]func(testing.TB){
 		"copiedTree(root).Below is []": func(t testing.TB) {
 			prove.ForAll(t, func(root tree) { prove.Check(reflect.DeepEqual(root, copiedTree(root))) }, prove.MaxLength(2))

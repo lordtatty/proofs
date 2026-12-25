@@ -20,7 +20,7 @@ func (ex *exec) printsQuietly(n *node, by string, v *interfaceVal, pos token.Pos
 	}
 	var outer types.Type
 	reachableFrom(n.mem, func(inner value) {
-		if u, ok := inner.(*unseenVal); ok && mayHoldAny(u.typ) {
+		if u, ok := inner.(*unseenVal); ok && (len(u.fields) > 0 || mayHoldAny(u.typ)) {
 			ex.seen(n, u, types.Typ[types.Int], pos)
 		}
 		x, ok := inner.(*interfaceVal)

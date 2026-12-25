@@ -203,6 +203,9 @@ func (m *innerModel) number(in symex.Input, v int8) { m.set(in.Var, uint64(uint8
 // pointer sets the variables for a pointer to at, which has type typ. It calls
 // hold if the pointer has a variable of its own.
 func (m *innerModel) pointer(in symex.Input, at unsafe.Pointer, typ string, hold func(in symex.Input)) {
+	if in.Unseen { // nothing reads it
+		return
+	}
 	m.set(in.IsNil, 0)
 	for _, same := range in.SameAs {
 		m.set(same.When, 0)
@@ -334,6 +337,9 @@ func modelOf(tr *symex.Translation, w *innerWorld) term.Env {
 }
 
 func (m *innerModel) addRoom(in symex.Input, p *innerPair) {
+	if in.Unseen {
+		return
+	}
 	spot := uint64(0)
 	if in.Inside != nil {
 		spot = m.env[in.Inside.Spot.Name()]
