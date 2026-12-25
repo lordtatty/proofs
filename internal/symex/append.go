@@ -33,7 +33,7 @@ func (ex *exec) appended(n *node, in *ssa.Call, s, t *sliceVal, elem types.Type)
 	for _, tg := range s.array.targets {
 		tg.obj.touched.writes(tg) // so that an input that may point into it counts as sharing it
 	}
-	if !ex.shared(n, in, s) {
+	if !ex.shared(n, in, s, slices.Concat(old, added)) {
 		// Appending nothing to a nil slice leaves it nil.
 		copied.array = nilWhen(term.And(s.array.isNil, term.Eq(length, term.Int(64, 0))), array)
 		copied.capIsMin = term.Not(copied.array.isNil) // a nil slice never has spare room
@@ -63,9 +63,10 @@ func (ex *exec) appended(n *node, in *ssa.Call, s, t *sliceVal, elem types.Type)
 }
 
 // shared reports whether anything used after the call in may refer to the
-// array behind s.
-func (ex *exec) shared(n *node, in *ssa.Call, s *sliceVal) bool {
-	used := inUse(append(slices.Clone(ex.t.callers), frame{ex, n, in}), n.mem)
+// array behind s. That may be by way of elems, the elements that the result
+// of in will hold, as when one points at another.
+func (ex *exec) shared(n *node, in *ssa.Call, s *sliceVal, elems []value) bool {
+	used := inUse(append(slices.Clone(ex.t.callers), frame{ex, n, in}), n.mem, elems...)
 	return slices.ContainsFunc(s.array.targets, func(tg target) bool {
 		return used[tg.obj] || n.mem.threads() != nil && n.mem.mayBeInUse(tg.obj)
 	})

@@ -15,9 +15,9 @@ type frame struct {
 }
 
 // inUse returns every variable the code may still read or write once each of
-// frames carries on, starting with mem.
-func inUse(frames []frame, mem memory) map[*object]bool {
-	var vals []value
+// frames carries on, starting with mem, and what others lead to.
+func inUse(frames []frame, mem memory, others ...value) map[*object]bool {
+	vals := slices.Clone(others)
 	for _, f := range frames {
 		if f.ex.stoppable != nil { // recover may return what the panic holds
 			vals = append(vals, pointerTo(f.ex.stoppable))
