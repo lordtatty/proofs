@@ -3,6 +3,7 @@ package symex
 import (
 	"go/token"
 	"go/types"
+	"maps"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -39,22 +40,31 @@ func (ex *exec) sharedVar(g *ssa.Global, pos token.Pos) *pointerVal {
 			unsupported(ex.fn, pos, what+", whose first value takes a decision to work out")
 		}
 	}
-	obj, changeable := ex.t.firstValue(start, g, steps, what)
+	obj, others, changeable := ex.t.firstValue(start, g, steps, what)
 	uses := &uses{throughLoads: changeable, seen: map[ssa.Value]bool{}, copies: map[ssa.Value]bool{}}
-	if !uses.onlyRead(g, steps) {
+	if !uses.onlyRead(g, steps) || slices.ContainsFunc(others, func(v ssa.Value) bool { return !uses.readOnly(v) }) {
 		if uses.noSource != nil {
 			panic(noSource(uses.noSource, ex.fn, pos))
 		}
 		unsupported(ex.fn, pos, what+", which other code may change")
 	}
-	if info, ok := debug.ReadBuildInfo(); ok && setByLinker(g.Pkg.Pkg.Path()+"."+g.Name(), info.Settings) {
-		unsupported(ex.fn, pos, what+", which -ldflags -X sets")
-	}
+	ex.refuseSetByLinker(g, pos, what)
 	if len(steps) == 0 && setElsewhere(g) {
 		unsupported(ex.fn, pos, what+", which may be set by something other than Go code")
 	}
 	ex.t.shared[g] = obj
 	return pointerTo(obj)
+}
+
+// refuseSetByLinker gives up on g if the linker gave it another first value than
+// its Go code does.
+func (ex *exec) refuseSetByLinker(g *ssa.Global, pos token.Pos, what string) {
+	if g.String() == "testing.testBinary" { // go test sets it
+		unsupported(ex.fn, pos, "testing.Testing, as code that calls it may do something else outside tests")
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && setByLinker(g.Pkg.Pkg.Path()+"."+g.Name(), info.Settings) {
+		unsupported(ex.fn, pos, what+", which -ldflags -X sets")
+	}
 }
 
 // setBefore reports whether a has its first value before the package starts on
@@ -158,8 +168,10 @@ func setByLinker(name string, settings []debug.BuildSetting) bool {
 
 // firstValue carries out steps, which set up g. It returns a variable that
 // always holds the result, and whether that leads to anything else that could
-// be changed, such as the elements of a slice.
-func (t *translator) firstValue(start *ssa.Function, g *ssa.Global, steps []ssa.Instruction, what string) (obj *object, changeable bool) {
+// be changed, such as the elements of a slice. It also returns the others that a
+// function gave along with g's first value, as in var g, other = f(), if they lead
+// to some of the same variables.
+func (t *translator) firstValue(start *ssa.Function, g *ssa.Global, steps []ssa.Instruction, what string) (obj *object, others []ssa.Value, changeable bool) {
 	obj = &object{name: g.Name()}
 	n := &node{
 		reach: term.True(),
@@ -167,7 +179,41 @@ func (t *translator) firstValue(start *ssa.Function, g *ssa.Global, steps []ssa.
 		mem:   memory{obj: zeroValue(start, g.Type().(*types.Pointer).Elem(), g.Pos())},
 	}
 	t.carryOut(steps, n, g, what)
-	return obj, settled(start, g.Pos(), n.mem, n.mem[obj], what)
+	others = givenAlong(start, g.Pos(), n, steps, n.mem[obj], what)
+	return obj, others, settled(start, g.Pos(), n.mem, n.mem[obj], what)
+}
+
+// givenAlong returns the results of calls in steps, carried out in n, that steps
+// don't use themselves and that lead to a variable that made leads to as well.
+// It gives up on one that is a function, as calling that may change the variable.
+func givenAlong(start *ssa.Function, pos token.Pos, n *node, steps []ssa.Instruction, made value, what string) []ssa.Value {
+	leadsTo := reachableFrom(n.mem, func(value) {}, made)
+	var others []ssa.Value
+	for _, instr := range steps {
+		call, ok := instr.(*ssa.Call)
+		if !ok {
+			continue
+		}
+		for _, use := range *call.Referrers() {
+			other, ok := use.(*ssa.Extract)
+			if !ok || slices.Contains(steps, use) {
+				continue
+			}
+			keepsState := false
+			found := reachableFrom(n.mem, func(v value) {
+				f, ok := v.(*funcVal)
+				keepsState = keepsState || ok && slices.ContainsFunc(f.funcs, func(c closure) bool { return len(c.free) > 0 })
+			}, n.env[call].(*compositeVal).parts[other.Index])
+			if !slices.ContainsFunc(slices.Collect(maps.Keys(found)), func(o *object) bool { return leadsTo[o] && o.fixed == nil }) {
+				continue
+			}
+			if keepsState {
+				unsupported(start, pos, what+", which a function made along with it may change")
+			}
+			others = append(others, other)
+		}
+	}
+	return others
 }
 
 // carryOut runs steps, which work out what, in n. It gives up if they could go
