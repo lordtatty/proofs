@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -303,6 +304,76 @@ func newMockPeople(t interface {
 	m.Test(t)
 	t.Cleanup(func() { m.AssertExpectations(t) })
 	return m
+}
+
+type entry struct {
+	Room  int8
+	At    time.Time
+	Left  *time.Time
+	Takes time.Duration
+}
+
+type mockDiary struct{ mock.Mock }
+
+func (m *mockDiary) Now() time.Time { return m.Called().Get(0).(time.Time) }
+
+func (m *mockDiary) Remind(at time.Time, before time.Duration) error {
+	return m.Called(at, before).Error(0) //nolint:wrapcheck // as mockery writes it
+}
+
+func (m *mockDiary) Add(v entry) error { return m.Called(v).Error(0) } //nolint:wrapcheck // as mockery writes it
+
+func remindTomorrow(d *mockDiary, before time.Duration) error {
+	return d.Remind(d.Now().Add(24*time.Hour), before)
+}
+
+func TestMocksGivenTimes(t *testing.T) {
+	t.Parallel()
+	r := newRecorder(t)
+	prove.ForAll(r, func(now time.Time, before time.Duration) {
+		d := &mockDiary{}
+		d.On("Now").Return(now)
+		d.On("Remind", now.Add(24*time.Hour), before).Return(errSaving)
+		prove.Check(errors.Is(remindTomorrow(d, before), errSaving))
+	})
+	prove.ForAll(r, func(v entry) {
+		d := &mockDiary{}
+		d.On("Add", v).Return(nil).Once()
+		d.On("Add", mock.AnythingOfType("prove_test.entry")).Return(errSaving)
+		prove.Check(d.Add(v) == nil)
+		prove.Check(errors.Is(d.Add(v), errSaving))
+	})
+	prove.ForAll(r, func(at time.Time) { // the same moment, in another zone
+		d := &mockDiary{}
+		d.On("Remind", mock.MatchedBy(at.Equal), mock.Anything).Return(nil)
+		prove.Check(d.Remind(at.UTC(), time.Hour) == nil)
+	})
+	assert.Empty(t, r.errors)
+}
+
+func TestMocksGivenTheWrongTime(t *testing.T) {
+	t.Parallel()
+	r := newRecorder(t)
+	prove.ForAll(r, func(at time.Time, before time.Duration) { // another moment
+		d := &mockDiary{}
+		d.On("Remind", at, before).Return(nil)
+		prove.Check(d.Remind(at.Add(1), before) == nil)
+	})
+	prove.ForAll(r, func(at time.Time, before time.Duration) { // another zone
+		d := &mockDiary{}
+		d.On("Remind", at, before).Return(nil)
+		prove.Check(d.Remind(at.UTC(), before) == nil)
+	})
+	prove.ForAll(r, func(at time.Time, before time.Duration) { // another duration
+		d := &mockDiary{}
+		d.On("Remind", at, before).Return(nil)
+		prove.Check(d.Remind(at, before/time.Second*time.Second) == nil)
+	})
+	assert.Empty(t, r.logs)
+	require.Len(t, r.errors, 3)
+	for _, text := range r.errors {
+		assert.Contains(t, text, "mock: Remind is called in a way that no On allows")
+	}
 }
 
 type printCounter struct{ n *int }

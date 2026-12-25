@@ -310,7 +310,9 @@ It never passes without a proof.
   mockery's `EXPECT()` are supported. `mock.IsType`, `mock.FunctionalOptions`
   and `WaitUntil` aren't. Instead of `AssertExpectations(t)`, check what `Calls`
   holds, such as `len(store.Calls) == 1`. A call that no `On` allows is a panic,
-  so it fails the proof. A function given to `mock.MatchedBy` can't change
+  so it fails the proof. Mocks can be given times and durations. As in a test, a
+  `time.Time` only matches one in the same zone, so give `On` a time worked out
+  the way the code does it, or use `mock.MatchedBy(at.Equal)`. A function given to `mock.MatchedBy` can't change
   anything. Goroutines can't share a mock, as it unlocks its mutex halfway
   through a call; give each its own, or use a stand-in written by hand, such as a
   struct with a field for each function.

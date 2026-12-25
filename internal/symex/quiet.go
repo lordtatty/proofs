@@ -93,6 +93,9 @@ func isQuiet(fn *ssa.Function, callers []*ssa.Function) bool {
 	if slices.Contains(callers, fn) {
 		return true // being decided already
 	}
+	if printsTime(fn) {
+		return true
+	}
 	if !hasSource(fn) {
 		return false
 	}
@@ -118,6 +121,15 @@ func isQuiet(fn *ssa.Function, callers []*ssa.Function) bool {
 		}
 	}
 	return true
+}
+
+// printsTime reports whether fn is a method of package time's own types, such as
+// Time and Duration, that package fmt may call. They change nothing that code can
+// see, though they do more than isQuiet can follow.
+func printsTime(fn *ssa.Function) bool {
+	method := fn.Object() // the same one if fn only passes a call on to it, as for a *Time
+	return method != nil && method.Pkg() != nil && method.Pkg().Path() == "time" && fn.Signature.Recv() != nil &&
+		slices.Contains([]string{"Error", "Format", "GoString", "String"}, fn.Name())
 }
 
 func callsQuietly(in *ssa.Call, callers []*ssa.Function) bool {

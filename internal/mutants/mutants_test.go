@@ -511,6 +511,9 @@ var mutants = []mutant{
 		"term.False()", "-run=^TestGoroutinesAreCoveredInEveryOrder$ ./internal/symex"},
 
 	// Mocks and mutexes.
+	{"any type's String method is taken to change nothing, as time.Time's does", "internal/symex/quiet.go",
+		`method.Pkg().Path() == "time" && fn.Signature.Recv() != nil`,
+		`fn.Signature.Recv() != nil`, "-run=^TestUsesOfMocksThatAreNotSupported$ ./prove"},
 	{"a mock takes any function for a matching one", "internal/symex/mocks.go",
 		"term.Or(accepts, term.And(when, ex.asked(",
 		"term.Or(accepts, term.Or(when, ex.asked(", "-run=^TestMocksDoWhatTestifyDoes$ ./prove"},
