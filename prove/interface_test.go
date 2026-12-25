@@ -69,7 +69,7 @@ func TestMistakesWithInterfacesAreFound(t *testing.T) {
 					return !errors.As(err, target)
 				})
 			},
-			`^panics with x = 5: errors\.As needs a target that isn't nil`,
+			`^panics with x = 5: errors: target must be a non-nil pointer`,
 		},
 	}
 	for name, c := range cases {

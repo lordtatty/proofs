@@ -283,6 +283,9 @@ func (s *shower) pointer(v *pointerVal, elem types.Type) Shown {
 	if _, ok := at.obj.fixed.(zoneVal); ok {
 		return whole(at.obj.name)
 	}
+	if re, ok := at.obj.fixed.(*regexpVal); ok {
+		return whole("regexp.MustCompile(" + strconv.Quote(re.text) + ")")
+	}
 	s.in = append(s.in, at)
 	to := s.shown(s.mem.at(at), elem)
 	s.in = s.in[:len(s.in)-1]

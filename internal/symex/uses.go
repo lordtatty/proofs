@@ -4,6 +4,7 @@ import (
 	"go/token"
 	"go/types"
 	"slices"
+	"strings"
 
 	"golang.org/x/tools/go/ssa"
 )
@@ -35,16 +36,27 @@ func (u *uses) onlyRead(g *ssa.Global, settingUp []ssa.Instruction) bool {
 // isPartOfInit reports whether instr only writes to g, in a function that carrying out
 // what callsInitThatSets finds has followed.
 func isPartOfInit(instr ssa.Instruction, g *ssa.Global) bool {
-	if !isInitOf(instr.Parent(), g.Pkg) || holdsReference(g.Type().(*types.Pointer).Elem()) {
+	if !isInitOf(instr.Parent(), g.Pkg) || !isSettableByInit(g) {
 		return false
 	}
 	switch in := instr.(type) {
 	case *ssa.Store:
-		return in.Addr == g
+		return in.Addr == g && (!holdsReference(in.Val.Type()) || isNewExpression(in.Val))
 	case *ssa.IndexAddr, *ssa.FieldAddr:
 		return isOnlyWritten(in.(ssa.Value))
 	}
 	return false
+}
+
+// isNewExpression reports whether v is one that regexp.MustCompile has just made, and that is
+// used only once.
+func isNewExpression(v ssa.Value) bool {
+	call, ok := v.(*ssa.Call)
+	if !ok || call.Call.StaticCallee() == nil || call.Call.StaticCallee().String() != "regexp.MustCompile" {
+		return false
+	}
+	uses := slices.DeleteFunc(slices.Clone(*v.Referrers()), func(instr ssa.Instruction) bool { _, ok := instr.(*ssa.DebugRef); return ok })
+	return len(uses) == 1
 }
 
 // isOnlyWritten reports whether everything done with the address at reads what is there
@@ -220,7 +232,7 @@ func (u *uses) readsArg(call *ssa.CallCommon, v ssa.Value) bool {
 	if callee == nil {
 		return false
 	}
-	if callee.String() == "reflect.DeepEqual" { // too hard to follow, but it only reads
+	if callee.String() == "reflect.DeepEqual" || keepsExpression(callee) { // too hard to follow, but they only read
 		return true
 	}
 	if !hasSource(callee) {
@@ -236,6 +248,16 @@ func (u *uses) readsArg(call *ssa.CallCommon, v ssa.Value) bool {
 		}
 	}
 	return true
+}
+
+// keepsExpression reports whether fn is a method of a regexp.Regexp that doesn't change it
+// or return anything that leads to it.
+func keepsExpression(fn *ssa.Function) bool {
+	name, isMethod := strings.CutPrefix(fn.String(), "(*regexp.Regexp).")
+	return isMethod && slices.Contains([]string{
+		"FindString", "FindStringIndex", "FindStringSubmatch", "FindStringSubmatchIndex", "FindAllString",
+		"Match", "MatchString", "NumSubexp", "ReplaceAllString", "ReplaceAllLiteralString", "Split", "String",
+	}, name)
 }
 
 // holdsReference reports whether a value of type typ may lead to a variable

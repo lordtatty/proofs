@@ -181,12 +181,17 @@ func (ex *exec) errorAs(n *node, in ssa.CallInstruction, err, target *interfaceV
 		unsupported(ex.fn, in.Pos(), "errors.As with a target that isn't simply a pointer to a variable")
 	}
 	pointer, ok := target.held[0].typ.Underlying().(*types.Pointer)
-	if !ok || !types.IsInterface(pointer.Elem()) && !types.Implements(pointer.Elem(), errorType.Underlying().(*types.Interface)) {
-		ex.panicAt(n, term.Not(err.isNil), in.Pos(), "errors.As needs a pointer to an interface, or to a type that implements error")
+	needsPointer := "errors: target must be a non-nil pointer"
+	if !ok {
+		ex.panicSaying(n, term.Not(err.isNil), in.Pos(), needsPointer)
 		return term.False()
 	}
 	p := target.held[0].val.(*pointerVal)
-	ex.panicAt(n, term.And(term.Not(err.isNil), p.isNil), in.Pos(), "errors.As needs a target that isn't nil")
+	ex.panicSaying(n, term.And(term.Not(err.isNil), p.isNil), in.Pos(), needsPointer)
+	if !types.IsInterface(pointer.Elem()) && !types.Implements(pointer.Elem(), errorType.Underlying().(*types.Interface)) {
+		ex.panicSaying(n, term.Not(term.Or(err.isNil, p.isNil)), in.Pos(), "errors: *target must be interface or implement error")
+		return term.False()
+	}
 	return ex.assignedTo(n, in, err, p, pointer.Elem())
 }
 

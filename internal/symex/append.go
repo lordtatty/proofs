@@ -180,10 +180,14 @@ func (ex *exec) write(n *node, s *sliceVal, start *term.Term, vals []value, coun
 }
 
 // follow records that the code at pos uses what p points at. That goes past a
-// limit where it isn't known, and gives up if it may be inside a time zone.
+// limit where it isn't known, and gives up if it may be inside a time zone or a
+// regular expression.
 func (ex *exec) follow(n *node, p *pointerVal, pos token.Pos) {
 	ex.refuseZone(p, pos)
 	for _, tg := range p.targets {
+		if isExpression(tg.obj) {
+			unsupported(ex.fn, pos, "looking inside a regexp.Regexp, or changing or copying one")
+		}
 		if tg.obj.tooFar {
 			ex.limitAt(n, tg.when, Site{
 				Pos:    position(ex.fn, pos),

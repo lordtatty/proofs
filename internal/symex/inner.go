@@ -393,7 +393,9 @@ func (s *surroundings) variable(at target, typ types.Type, name, pointer string)
 	s.seen[at.obj][key] = true
 	at.when = term.True()
 	s.found = append(s.found, region{at: at, typ: typ, name: name, pointer: pointer})
-	s.leads(s.mem.at(at), typ, name)
+	if !isExpression(at.obj) { // no input can lead inside one
+		s.leads(s.mem.at(at), typ, name)
+	}
 }
 
 // leads adds the variables that v, of type typ and written as name, leads to.

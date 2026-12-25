@@ -175,12 +175,19 @@ func setsAny[V ssa.Value](instr ssa.Instruction, made []V) bool {
 func callsInitThatSets(instr ssa.Instruction, made ssa.Value) bool {
 	call, ok := instr.(*ssa.Call)
 	g, isGlobal := made.(*ssa.Global)
-	if !ok || !isGlobal || holdsReference(g.Type().(*types.Pointer).Elem()) {
+	if !ok || !isGlobal || !isSettableByInit(g) {
 		return false
 	}
 	fn := call.Call.StaticCallee()
 	return fn != nil && isInitOf(fn, g.Pkg) &&
 		slices.ContainsFunc(instrsOf(fn), func(in ssa.Instruction) bool { return writesTo(in) == made })
+}
+
+// isSettableByInit reports whether g holds nothing that leads to other variables, but for
+// an expression, which isPartOfInit sees to.
+func isSettableByInit(g *ssa.Global) bool {
+	typ := g.Type().(*types.Pointer).Elem()
+	return !holdsReference(typ) || typ.String() == "*regexp.Regexp"
 }
 
 // isInitOf reports whether fn is one of the functions called init that pkg declares.
@@ -342,7 +349,7 @@ func settled(fn *ssa.Function, pos token.Pos, mem memory, made value, what strin
 	reachableFrom(mem, func(v value) {
 		switch v := v.(type) {
 		case *pointerVal:
-			leadsToMore = leadsToMore || slices.ContainsFunc(v.targets, func(tg target) bool { return tg.obj.fixed == nil })
+			leadsToMore = leadsToMore || slices.ContainsFunc(v.targets, func(tg target) bool { return tg.obj.fixed == nil || isExpression(tg.obj) })
 		case *funcVal:
 			if slices.ContainsFunc(v.funcs, func(c closure) bool { return len(c.free) > 0 }) {
 				unsupported(fn, pos, what+", which holds a function with variables of its own")

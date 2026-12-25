@@ -120,7 +120,7 @@ func (c *captures) checkOnlyRead(steps []ssa.Instruction, n *node, name string) 
 // context.Background returns, say, doesn't, so nothing can change it.
 func leadsToVariable(n *node, v ssa.Value) bool {
 	for obj := range reachableFrom(n.mem, func(value) {}, n.env[v]) {
-		if _, ok := n.mem[obj]; ok {
+		if _, ok := n.mem[obj]; ok || isExpression(obj) {
 			return true
 		}
 	}

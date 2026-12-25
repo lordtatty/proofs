@@ -278,7 +278,7 @@ module, the message names the line of your code that calls it:
   unless you set `prove.MaxIterations`).
 - **Package-level variables** work if nothing changes them once the program has
   started, like most tables, settings and errors. A table of numbers, bools or
-  text may be filled in by a function called `init`. What variables lead to counts
+  text, or a regular expression, may be set by a function called `init`. What variables lead to counts
   too, such as the elements of a slice. If any code might change one, a proof
   that reads it can't pass. Nor can it if the first value isn't certain, such
   as one that depends on map order.
@@ -370,6 +370,11 @@ module, the message names the line of your code that calls it:
   `strconv.AppendInt` and the like. A rule about how much spare capacity a
   `bytes.Buffer` has, or what is in it, isn't proved, as Go doesn't promise
   either.
+- **Regular expressions** work when the expression is a constant, as in
+  `regexp.MustCompile("^[a-z]+$")`. That covers `MatchString`, `Match`,
+  `FindString`, `FindStringSubmatch`, the `Index` forms of those two, and
+  `ReplaceAllString` with a constant that has no `$` in it. Finding all matches,
+  splitting and `Longest` don't work yet.
 - **Errors that record the call stack** with `runtime.Callers` work. A proof stands
   wherever the code is called from, so a rule about the stack itself gives "cannot
   prove".
