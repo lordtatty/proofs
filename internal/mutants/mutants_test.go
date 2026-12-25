@@ -10,13 +10,18 @@
 package mutants_test
 
 import (
+	"context"
 	"flag"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -773,7 +778,8 @@ var (
 func TestEveryPlantedBugIsCaught(t *testing.T) {
 	t.Parallel()
 	require.True(t, 0 <= *part && *part < *parts, "-mutants.part must be from 0 to one less than -mutants.parts")
-	root := moduleRoot(t)
+	root, ctx := moduleRoot(t), untilStopped(t)
+	env := slices.Clip(append(os.Environ(), ownCache(t)...))
 	// Copies are used again, as Go then only compiles what a bug changes.
 	copies := make(chan string, runtime.GOMAXPROCS(0))
 	for range cap(copies) {
@@ -790,13 +796,54 @@ func TestEveryPlantedBugIsCaught(t *testing.T) {
 			plant(t, dir, m)
 
 			args := append([]string{"test", "-count=1", "-failfast", "-vet=off"}, strings.Fields(m.tests)...)
-			cmd := exec.Command("go", args...)
+			cmd := exec.CommandContext(ctx, "go", args...)
+			cmd.WaitDelay = time.Second // for what it started itself
 			cmd.Dir = dir
+			cmd.Env = append(env, "TMPDIR="+t.TempDir()) // for files left by a test that crashes
 			out, err := cmd.CombinedOutput()
+			require.NoError(t, ctx.Err(), "stopped before the end")
 			require.Error(t, err, "no test catches it")
 			require.NotRegexp(t, `\[(build|setup) failed\]`, string(out))
 		})
 	}
+}
+
+// untilStopped returns a context that ends if the run is interrupted or about to run out
+// of time, so that the test still gets to remove what it made.
+func untilStopped(t *testing.T) context.Context {
+	t.Helper()
+	ctx, stop := signal.NotifyContext(t.Context(), os.Interrupt, syscall.SIGTERM)
+	t.Cleanup(stop)
+	if deadline, ok := t.Deadline(); ok {
+		ctx, stop = context.WithDeadline(ctx, deadline.Add(-20*time.Second))
+		t.Cleanup(stop)
+	}
+	return ctx
+}
+
+// ownCache returns the setting that gives the go command a build cache for this run
+// alone, which is removed after it. Every bug makes Go compile much of the module
+// again, which would add some 2 GB to the user's own cache each time. GitHub's machines
+// are thrown away, and their cache starts with Go's library in it, so they use that.
+func ownCache(t *testing.T) []string {
+	t.Helper()
+	if os.Getenv("CI") != "" {
+		return nil
+	}
+	parent, err := os.UserCacheDir()
+	require.NoError(t, err)
+	const name = "proofs-mutants-*"
+	left, err := filepath.Glob(filepath.Join(parent, name)) // by runs that were killed
+	require.NoError(t, err)
+	for _, dir := range left {
+		if info, err := os.Stat(dir); err == nil && time.Since(info.ModTime()) > time.Hour {
+			assert.NoError(t, os.RemoveAll(dir))
+		}
+	}
+	dir, err := os.MkdirTemp(parent, name)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(dir)) })
+	return []string{"GOCACHE=" + dir}
 }
 
 // copyOf returns a copy of the module at root.
