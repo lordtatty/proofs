@@ -19,7 +19,7 @@ func (ex *exec) modelled(n *node, in ssa.CallInstruction, callee *ssa.Function, 
 		callee = generic
 	}
 	c := modelledCall{n: n, in: in, callee: callee, name: callee.String(), args: args}
-	for _, model := range []func(modelledCall) (value, bool){ex.textCall, ex.foldCall, ex.builderCall, ex.mathCall, ex.timeCall, ex.errorCall, ex.formatCall, ex.sortCall, ex.reflectCall, ex.threadCall, ex.mutexCall, ex.atomicCall, ex.mockCall} {
+	for _, model := range []func(modelledCall) (value, bool){ex.textCall, ex.foldCall, ex.builderCall, ex.mathCall, ex.timeCall, ex.calendarCall, ex.errorCall, ex.formatCall, ex.sortCall, ex.reflectCall, ex.threadCall, ex.mutexCall, ex.atomicCall, ex.mockCall} {
 		if v, ok := model(c); ok {
 			return v, true
 		}

@@ -47,6 +47,21 @@ jobs:
             go test ./internal/symex -run '^(TestTranslatedProgramsDoWhatCompiledGoDoes|TestGoroutinesAreCoveredInEveryOrder)$' -programs.seed "$RUN$i" -programs.count 1000
           done
 
+  dates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: compare random sums with dates with Go
+        env:
+          RUN: ${{ github.run_id }}
+        run: go test ./internal/symex -run '^TestSumsWithDatesEndWhereGoSays$' -dates.seed "$RUN" -dates.count 120 -dates.steps 3 -timeout 25m
+
   claims:
     runs-on: ubuntu-latest
     timeout-minutes: 30

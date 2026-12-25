@@ -411,7 +411,11 @@ type question struct {
 // conds true, and as many of prefer as it can. It gives a value to every
 // variable, relevant or not.
 func (q question) solution(prefer []*term.Term, conds ...*term.Term) (term.Env, bool, error) {
-	model, found, err := solve.Simplest(q.deadline, prefer, append(conds, q.tr.Assumptions)...)
+	conds = append(slices.Clone(conds), q.tr.Assumptions)
+	if len(q.tr.Meanings) > 0 && solve.IsImpossible(q.deadline, append(conds, q.tr.Meanings.Ranges())...) {
+		return nil, false, nil // whatever else they mean, which can be much harder to work with
+	}
+	model, found, err := solve.Simplest(q.deadline, prefer, append(conds, q.tr.Meanings.For(slices.Concat(prefer, conds)...))...)
 	if !found {
 		return nil, false, err
 	}

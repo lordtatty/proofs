@@ -223,9 +223,6 @@ func TestLessThatReadsTheClockIsUnsupported(t *testing.T) {
 func TestCodeThatLooksInsideATimeZoneIsUnsupported(t *testing.T) {
 	t.Parallel()
 	findsAll(t, map[string]func(testing.TB){
-		"looking up a time zone, as for the date or hour of a time": func(t testing.TB) {
-			prove.ForAll(t, func(a time.Time) bool { return a.Year() > 0 })
-		},
 		"looking up a time zone": func(t testing.TB) {
 			prove.ForAll(t, func(a time.Time) bool { return a.Location().String() != "" })
 		},

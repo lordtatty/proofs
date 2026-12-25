@@ -54,7 +54,7 @@ are the checks against each.
 | **The solver is tested against brute force.** Small random problems are solved and the answers compared with trying every value. Each logic gate is tried on every choice of inputs. | Mistakes in the SAT solver and the circuits. |
 | **The function proved is the one being run.** The source found for a proof must be where the running program says the property's code is. If not, the test fails with "cannot prove". | A proof of some other property, when the call isn't written plainly, as with `defer prove.ForAll(...)`. |
 | **The source read is what the test was built from.** The version of Go, the versions of modules and the build tags must be the same, and no file may have changed since. Flags that swap source or change what code means, such as `-overlay` and `-gcflags=-lang=go1.21`, fail with "cannot prove". | A proof about other code than the test runs. |
-| **Planted bugs must be caught.** `go test -tags mutants ./internal/mutants` puts 161 known bugs into the translation, pointers inside other inputs, goroutines, mutexes, mocks, text, formatted text, sorting, times, types that contain themselves, variables from outside the property, `reflect.DeepEqual`, `prove.Check`, circuits, SAT solver, checker, recheck, giving up, the limit on memory, coverage and the check of how the test was built, one at a time, and fails if the tests miss any. CI runs it on every push. | Tests that have quietly stopped checking what they should. |
+| **Planted bugs must be caught.** `go test -tags mutants ./internal/mutants` puts 174 known bugs into the translation, pointers inside other inputs, goroutines, mutexes, mocks, text, formatted text, sorting, times, dates, types that contain themselves, variables from outside the property, `reflect.DeepEqual`, `prove.Check`, circuits, SAT solver, checker, recheck, giving up, the limit on memory, coverage and the check of how the test was built, one at a time, and fails if the tests miss any. CI runs it on every push. | Tests that have quietly stopped checking what they should. |
 | **The prover proves parts of itself.** Some of its own functions (literals, signed values, bit masks and division in the formulas, adding, subtracting, shifting and resizing constants of every width, what `term.Eval` gives for 64-bit sums, shifts and comparisons, simplifying conditions, the span of numbers that sums, conversions and comparisons can be in, the restart sequence of the SAT solver, its queue of variables and the clauses it is given, and the checker, for small sets of unit clauses) are proved with `prove.ForAll`, each beside a broken twin that must fail. | Bugs in that code, checked a second way. |
 
 ## What is still trusted
@@ -135,6 +135,14 @@ These have tests but no independent check on every answer:
   works from types while the program runs. Tests compare it with Go on
   thousands of pairs of values, with nil and empty slices, NaN, shared memory,
   circles of pointers and slices that hold themselves among them.
+- Dates are worked out from seconds by hand-written rules, not by following
+  package time, which would take too long. The year, day and weekday are unknowns
+  that the formulas tie to the seconds. A mistake there could rule some times out.
+  Tests compare the rules with Go for every day of 400 years, after which the
+  calendar starts again, and random sums with dates for a few times each. If a
+  later Go changes the code that these rules stand for, proofs follow that code
+  instead. A time zone other than UTC may have any offset at any time, so a rule is
+  proved only if it holds in all of them.
 - Goroutines are followed one at a time, each in full, where it starts. That
   stands for every order as long as none uses a variable that another may be
   changing, which the prover checks for each use. Those that share a variable

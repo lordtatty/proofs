@@ -42,7 +42,7 @@ func (ex *exec) canHappen(n *node) bool {
 	for _, f := range append(slices.Clone(ex.t.callers), frame{ex: ex, n: n}) {
 		conds = append(conds, f.ex.arrivesAt(f.n), f.ex.out.assume)
 	}
-	_, found, err := solve.Check(ex.t.opts.Deadline, conds...)
+	_, found, err := solve.Check(ex.t.opts.Deadline, append(conds, ex.t.dates.means.For(conds...))...)
 	switch {
 	case errors.Is(err, solve.ErrOutOfMemory):
 		ex.t.giveUp(solve.ErrOutOfMemory)

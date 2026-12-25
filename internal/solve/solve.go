@@ -91,12 +91,8 @@ func Simplest(deadline time.Time, prefer []*term.Term, assertions ...*term.Term)
 	case sat.Unknown:
 		return nil, false, b.tooHard()
 	case sat.Unsatisfiable:
-		given, learnt := b.s.Steps()
-		switch err := refute.FlawUnless(b.s.Late, given, learnt); {
-		case errors.Is(err, refute.ErrLate):
+		if !b.isChecked() {
 			return nil, false, b.tooHard()
-		case err != nil:
-			panic(fmt.Sprintf("solve: internal error: the SAT solver's answer doesn't check: %v", err))
 		}
 		return nil, false, nil
 	}
@@ -107,6 +103,12 @@ func Simplest(deadline time.Time, prefer []*term.Term, assertions ...*term.Term)
 	}
 	b.s.Simplify(lits, maxSimplifyConflicts, until)
 
+	return b.model(assertions), true, nil
+}
+
+// model returns the values that the solver found, once they are checked against
+// the assertions.
+func (b *blaster) model(assertions []*term.Term) term.Env {
 	model := term.Env{}
 	for name, bits := range b.vars {
 		var v uint64
@@ -122,7 +124,74 @@ func Simplest(deadline time.Time, prefer []*term.Term, assertions ...*term.Term)
 			panic(fmt.Sprintf("solve: internal error: model %v does not satisfy %v", model, a))
 		}
 	}
-	return model, true, nil
+	return model
+}
+
+// isChecked checks the solver's answer that nothing satisfies what it was given. It
+// reports false if there is no time left for that.
+func (b *blaster) isChecked() bool {
+	given, learnt := b.s.Steps()
+	err := refute.FlawUnless(b.s.Late, given, learnt)
+	if err != nil && !errors.Is(err, refute.ErrLate) {
+		panic(fmt.Sprintf("solve: internal error: the SAT solver's answer doesn't check: %v", err))
+	}
+	return err == nil
+}
+
+// maxQuickConflicts limits the work of one quick question, to a fraction of a second.
+const maxQuickConflicts = 2000
+
+// maxValueConflicts is that for Values, once it has found one. That there are only a
+// few is worth more work.
+const maxValueConflicts = 20_000
+
+// quick is Check for a question that may as well go without an answer. It gives up
+// soon, and then returns sat.Unknown. The values it returns include those that
+// also use.
+func quick(deadline time.Time, maxConflicts int, assertions []*term.Term, also ...*term.Term) (term.Env, sat.Result) {
+	b := newBlaster()
+	b.s.Deadline = deadline
+	for _, a := range assertions {
+		b.s.AddClause(b.blast(a)[0])
+	}
+	for _, x := range also {
+		b.blast(x)
+	}
+	if b.s.Late() {
+		return nil, sat.Unknown
+	}
+	switch answer := b.s.SolveWithin(maxConflicts); {
+	case answer == sat.Satisfiable:
+		return b.model(assertions), answer
+	case answer == sat.Unsatisfiable && b.isChecked():
+		return nil, answer
+	}
+	return nil, sat.Unknown
+}
+
+// IsImpossible reports whether the assertions contradict each other, for every
+// possible value. It gives up soon, and then reports false.
+func IsImpossible(deadline time.Time, assertions ...*term.Term) bool {
+	_, answer := quick(deadline, maxQuickConflicts, assertions)
+	return answer == sat.Unsatisfiable
+}
+
+// Values returns all that x can be if the assertions hold, if there are no more
+// than most of them. Otherwise, or if that is hard to tell, it reports false.
+func Values(deadline time.Time, most int, x *term.Term, assertions ...*term.Term) ([]uint64, bool) {
+	var values []uint64
+	maxConflicts := maxQuickConflicts
+	asked := slices.Clone(assertions)
+	for {
+		model, answer := quick(deadline, maxConflicts, asked, x)
+		if answer != sat.Satisfiable || len(values) == most {
+			return values, answer == sat.Unsatisfiable
+		}
+		maxConflicts = maxValueConflicts
+		value := term.Eval(x, model)
+		values = append(values, value)
+		asked = append(asked, term.Not(term.Eq(x, term.Const(x.Sort(), value))))
+	}
 }
 
 // blaster turns terms into circuits of SAT literals. Every term becomes a

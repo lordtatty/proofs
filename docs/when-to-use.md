@@ -255,8 +255,12 @@ It never passes without a proof.
 - **Times:** `time.Now`, `time.Since` and `time.Until` work. The clock may read
   any time from 1885 on, and needn't move forwards, so a rule that depends on
   what it reads can't be proved. Take the time as a parameter for that.
-  Comparing times, adding to them and `time.Unix` work too, but not what needs
-  a time zone, such as `Year`, `Format` and `time.Date`.
+  Comparing times and adding to them work too, and so do dates, such as
+  `time.Date`, `AddDate`, `Weekday`, `Truncate` and `Format`. A time that is an
+  input can be in any time zone, where clocks may change at any time. So a rule
+  about its date often needs `t.UTC()` first. The name of a zone other than UTC
+  isn't known, so nor is a time as text there. Rules about dates are quickest
+  with a `prove.Given` that says which years they are for.
 - **Up to a limit:** slices, strings and maps (say how long to cover with
   `prove.MaxLength`, and `prove.MaxTextLength` for strings alone), and loops and
   recursion (16 rounds, or 16 calls deep,

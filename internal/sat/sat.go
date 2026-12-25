@@ -13,6 +13,7 @@ package sat
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"time"
 
@@ -213,7 +214,11 @@ func (s *Solver) AddClause(lits ...Lit) {
 
 // Solve searches for an assignment that satisfies every clause. It returns
 // Unknown if it is Late first.
-func (s *Solver) Solve() Result {
+func (s *Solver) Solve() Result { return s.SolveWithin(math.MaxInt) }
+
+// SolveWithin is Solve, but also returns Unknown once about maxConflicts guesses
+// have turned out wrong. Unlike a deadline, that is after the same work each time.
+func (s *Solver) SolveWithin(maxConflicts int) Result {
 	s.model = nil
 	if s.unsat {
 		return Unsatisfiable
@@ -235,7 +240,8 @@ func (s *Solver) Solve() Result {
 			return Unsatisfiable
 		}
 		s.backtrack(0) // restart
-		if s.Late() {
+		maxConflicts -= budget
+		if maxConflicts <= 0 || s.Late() {
 			return Unknown
 		}
 	}

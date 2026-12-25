@@ -67,9 +67,13 @@ func endingsIn(tr *symex.Translation) []*term.Term {
 	whens[isFalse] = term.And(goesOn, term.Not(tr.Result))
 	whens[failsCheck], whens[panics] = checks, others
 	for i := range whens[:isLeftOut] {
-		whens[i] = term.Or(unclear, term.And(tr.Assumptions, whens[i]))
+		whens[i] = term.And(tr.Assumptions, whens[i])
 	}
-	whens[isLeftOut] = term.Or(unclear, term.Not(tr.Assumptions))
+	whens[isLeftOut] = term.Not(tr.Assumptions)
+	means := tr.Meanings.For(tr.Choices...)
+	for i := range whens {
+		whens[i] = term.Or(unclear, term.And(means, whens[i]))
+	}
 	return whens
 }
 

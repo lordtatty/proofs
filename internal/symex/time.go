@@ -3,6 +3,7 @@ package symex
 import (
 	"go/token"
 	"go/types"
+	"slices"
 
 	"golang.org/x/tools/go/ssa"
 
@@ -17,7 +18,10 @@ import (
 type zoneVal struct{}
 
 // zones are the time zones that a time may be in.
-type zones struct{ known []zone }
+type zones struct {
+	known   []zone
+	lookups []zoneTime // those outside UTC
+}
 
 type zone struct {
 	name string // the variable that points at it, or the input it belongs to
@@ -124,8 +128,14 @@ func (ex *exec) timeCall(c modelledCall) (value, bool) {
 		return ex.now(c), true
 	case "time.Since":
 		return ex.timeBetween(c, ex.now(c), c.args[0]), true
-	case "(*time.Location).get", "(*time.Location).lookup":
-		refuseZones(ex.fn, c.pos())
+	case "(*time.Location).get":
+		return ex.t.zones.orUTC(c.args[0].(*pointerVal)), true
+	case "(*time.Location).lookup":
+		if l := ex.t.zones.orUTC(c.args[0].(*pointerVal)); hasZone(l) {
+			return ex.zoneLookup(c, l, c.args[1].(*term.Term)), true
+		}
+	case "(time.Time).absSec", "(time.Time).locabs":
+		return ex.absolute(c)
 	case "time.Until":
 		return ex.timeBetween(c, c.args[0], ex.now(c)), true
 	case "time.Sleep":
@@ -186,6 +196,150 @@ func (ex *exec) anyZone() *pointerVal {
 	}
 	t.zones.known = append(t.zones.known, zone{name: own.name, obj: own})
 	return points
+}
+
+// orUTC returns l, or where that is nil, what stands for the same time zone.
+func (z *zones) orUTC(l *pointerVal) *pointerVal {
+	if l.isNil.IsFalse() {
+		return l
+	}
+	return itePointer(l.isNil, pointerTo(z.named(UTCZone)), l)
+}
+
+// hasZone reports whether l may point at a zone that symex can't look inside.
+// Those that code makes, such as with time.FixedZone, are like any other struct.
+func hasZone(l *pointerVal) bool {
+	return slices.ContainsFunc(l.targets, func(tg target) bool {
+		_, ok := tg.obj.fixed.(zoneVal)
+		return ok && !tg.when.IsFalse()
+	})
+}
+
+// zoneTime is what looking up the time second in zone gave.
+type zoneTime struct {
+	zone                       *object
+	second, offset, start, end *term.Term
+	isDST                      *term.Term
+}
+
+// The first and last second that time.Location's lookup returns.
+const (
+	alpha = -1 << 63
+	omega = 1<<63 - 1
+)
+
+// inZone returns what looking up second in l gives. In UTC, that is known.
+// Another zone may have any offset at any time, but the same one if it is looked
+// up again before it next changes. When that is may be any time too, as package
+// time only says it roughly: it can be before second, or differ from what it said
+// for a time just before.
+func (ex *exec) inZone(n *node, l *pointerVal, second *term.Term, pos token.Pos) zoneTime {
+	t := ex.t
+	number := func(v int64) *term.Term { return term.Int(64, v) }
+	either := func(cond *term.Term, a, b zoneTime) zoneTime {
+		return zoneTime{
+			offset: term.Ite(cond, a.offset, b.offset), isDST: term.Ite(cond, a.isDST, b.isDST),
+			start: term.Ite(cond, a.start, b.start), end: term.Ite(cond, a.end, b.end),
+		}
+	}
+	utc := zoneTime{offset: number(0), start: number(alpha), end: number(omega), isDST: term.False()}
+	got, isKnown := utc, true
+	for _, tg := range l.targets {
+		if tg.obj == t.zones.named(UTCZone) {
+			got = either(tg.when, utc, got)
+			continue
+		}
+		isKnown = false
+		found := zoneTime{
+			zone: tg.obj, second: second, offset: t.unknownOf("zone offset", term.BV(64)), isDST: t.unknown("is DST"),
+			start: t.unknownOf("zone start", term.BV(64)), end: t.unknownOf("zone end", term.BV(64)),
+		}
+		for _, before := range t.zones.lookups {
+			if before.zone == tg.obj {
+				isAgain := term.Eq(second, before.second)
+				isSame := term.Or(isAgain, term.And(term.Sle(before.start, second), term.Slt(second, before.end)))
+				found.offset, found.isDST = term.Ite(isSame, before.offset, found.offset), term.Ite(isSame, before.isDST, found.isDST)
+				found.start, found.end = term.Ite(isAgain, before.start, found.start), term.Ite(isAgain, before.end, found.end)
+			}
+		}
+		t.zones.lookups = append(t.zones.lookups, found)
+		got = either(tg.when, found, got)
+	}
+	if !isKnown {
+		ex.out.guesses = append(ex.out.guesses, Site{
+			When:   term.And(n.reach, term.Not(zoneIs(l, t.zones.named(UTCZone)))),
+			Pos:    position(ex.fn, pos),
+			Reason: "the result depends on the time zone, which could be any",
+			Remedy: "use UTC() first, or make the rule the same in every zone",
+		})
+	}
+	return got
+}
+
+// zoneIs is when l points at obj.
+func zoneIs(l *pointerVal, obj *object) *term.Term {
+	is := term.False()
+	for _, tg := range l.targets {
+		if tg.obj == obj {
+			is = term.Or(is, tg.when)
+		}
+	}
+	return is
+}
+
+// zoneLookup handles the lookup method of a time.Location, l, which says what the
+// time is there at second.
+func (ex *exec) zoneLookup(c modelledCall, l *pointerVal, second *term.Term) value {
+	z := ex.inZone(c.n, l, second, c.pos())
+	return &compositeVal{parts: []value{ex.zoneName(c, l), z.offset, z.start, z.end, z.isDST}}
+}
+
+// zoneName returns the short name of the zone l, as the first of what c returns.
+func (ex *exec) zoneName(c modelledCall, l *pointerVal) value {
+	if zoneIs(l, ex.t.zones.named(UTCZone)).IsTrue() {
+		return constantString(ex.fn, "UTC", c.pos())
+	}
+	for _, user := range *c.in.Value().Referrers() {
+		if e, ok := user.(*ssa.Extract); !ok || e.Index == 0 && len(*e.Referrers()) > 0 {
+			unsupported(ex.fn, c.pos(), "the name of a time zone other than UTC, as for writing a time as text; use UTC() first")
+		}
+	}
+	return constantString(ex.fn, "", c.pos()) // nothing looks at it
+}
+
+// absolute handles the methods of time.Time that turn it into seconds, as a clock
+// on the wall in its time zone would count them: absSec, and locabs, which also
+// returns the zone's name and its offset. That is what it is in UTC, plus the
+// offset.
+func (ex *exec) absolute(c modelledCall) (value, bool) {
+	t := c.args[0].(*compositeVal)
+	l := ex.t.zones.orUTC(t.parts[2].(*pointerVal))
+	if !hasZone(l) || zoneIs(l, ex.t.zones.named(UTCZone)).IsTrue() {
+		return nil, false
+	}
+	inUTC := replaced(t, []int{2}, &pointerVal{isNil: term.True()})
+	at := &object{name: "t"}
+	c.n.mem[at] = inUTC
+	second := ex.result(c.n, c.in, closure{fn: ex.timeMethod(c, "unixSec")}, []value{pointerTo(at)}).(*term.Term)
+	z := ex.inZone(c.n, l, second, c.pos())
+	abs := ex.result(c.n, c.in, closure{fn: c.callee}, []value{inUTC})
+	if parts, ok := abs.(*compositeVal); ok {
+		return &compositeVal{parts: []value{ex.zoneName(c, l), z.offset, term.Add(parts.parts[2].(*term.Term), z.offset)}}, true
+	}
+	return term.Add(abs.(*term.Term), z.offset), true
+}
+
+// timeMethod returns the method called name of time.Time, or of a pointer to one,
+// given a call to another.
+func (ex *exec) timeMethod(c modelledCall, name string) *ssa.Function {
+	recv := c.callee.Signature.Recv().Type()
+	for _, typ := range []types.Type{recv, types.NewPointer(recv)} {
+		if m := ex.fn.Prog.MethodSets.MethodSet(typ).Lookup(c.callee.Pkg.Pkg, name); m != nil {
+			return ex.fn.Prog.MethodValue(m)
+		}
+	}
+	unsupported(ex.fn, c.pos(), "this version of package time")
+	return nil
 }
 
 // refuseZone gives up if p may point into a time zone, before code uses what is

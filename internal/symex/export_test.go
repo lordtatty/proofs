@@ -246,3 +246,27 @@ func NoneOf() func(whens ...*term.Term) *term.Term {
 		return none.of(sites)
 	}
 }
+
+// MarchYear is what the calendar says about a day of an unknown year that starts
+// in March.
+type MarchYear struct {
+	Century, OfCentury *term.Term // the unknowns
+	First              *term.Term // the first day
+	Number             *term.Term
+	Has, HasNext       *term.Term // whether the year has the day, and the one after it
+	Month, OfMonth     *term.Term // of the day
+}
+
+// NewMarchYear returns what the calendar says about day, counted from the first
+// of a year.
+func NewMarchYear(day *term.Term) MarchYear {
+	tr := &translator{dates: newCalendar()}
+	d := (&exec{t: tr}).newYear()
+	fromMarch, inMonth := month(day)
+	return MarchYear{
+		Century: d.unknowns[0], OfCentury: d.unknowns[1],
+		First: tr.dates.sums.term(d.first), Number: d.year(),
+		Has: d.has(day), HasNext: d.has(term.Add(day, number(1))),
+		Month: fromMarch, OfMonth: inMonth,
+	}
+}

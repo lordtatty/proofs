@@ -329,3 +329,28 @@ func simplest(prefer []*term.Term, assertions ...*term.Term) (term.Env, bool) {
 	}
 	return model, found
 }
+
+func TestValuesAreAllThatATermCanBe(t *testing.T) {
+	x := term.Var("x", term.BV(8))
+	below := func(limit int64) *term.Term { return term.Ult(x, term.Int(8, limit)) }
+	twice := term.Mul(x, term.Int(8, 2))
+	tests := map[string]struct {
+		given *term.Term
+		want  []uint64
+	}{
+		"none":        {below(0), nil},
+		"one":         {below(1), []uint64{0}},
+		"as many":     {below(3), []uint64{0, 2, 4}},
+		"one more":    {below(4), nil},
+		"any of them": {term.True(), nil},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			got, ok := solve.Values(time.Time{}, 3, twice, tt.given)
+			assert.Equal(t, name == "none" || tt.want != nil, ok)
+			if ok {
+				assert.ElementsMatch(t, tt.want, got)
+			}
+		})
+	}
+}

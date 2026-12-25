@@ -96,6 +96,8 @@ type Translation struct {
 	// Assumptions holds when every prove.Given the code reached was
 	// given true. Inputs that break an assumption are not counted.
 	Assumptions *term.Term
+	// Meanings says what those of Choices that stand for something do.
+	Meanings Meanings
 	// Panics lists every place the code can panic, each with the formula
 	// for when it does.
 	Panics []Site
@@ -293,7 +295,7 @@ func newTranslator(opts Options) *translator {
 		opts.MaxLength, deepest = DefaultMaxLength, DefaultMaxNested
 	}
 	t := &translator{
-		opts: opts, deepest: deepest, began: time.Now(), zones: newZones(), shared: map[*ssa.Global]*object{}, spans: newSpans(), products: map[*term.Term]bool{}, tables: map[place]*table{},
+		opts: opts, deepest: deepest, began: time.Now(), zones: newZones(), dates: newCalendar(), shared: map[*ssa.Global]*object{}, spans: newSpans(), products: map[*term.Term]bool{}, tables: map[place]*table{},
 		outside: &node{reach: term.True(), env: env{}, mem: memory{}}, outsideDone: map[ssa.Instruction]bool{},
 		seen: map[*ssa.Alloc]*object{}, seenMem: memory{}, links: newLinks(),
 		readings: map[ast.Node]readings{}, beforeCalls: map[*ssa.Function]map[token.Pos]bool{}, earlyReads: map[*ssa.Call][]earlyRead{},
@@ -336,6 +338,7 @@ func (t *translator) translation(params []Input, in *inputs, out outcome, result
 		Choices:       t.vars,
 		Result:        result,
 		Assumptions:   term.And(in.assume, out.assume),
+		Meanings:      t.dates.means,
 		Panics:        out.panics,
 		Checks:        out.checks,
 		Limits:        out.limits,
@@ -362,6 +365,7 @@ type translator struct {
 	setting   *ssa.Global             // the package-level variable whose first value this works out, if any
 	spans     *spans                  // which numbers each term can be
 	zones     *zones                  // the time zones that times may be in
+	dates     *calendar               // what is known of days and years
 	defers    int                     // how many functions in stack use defer
 	covered   *term.Term              // which inputs a proof has to cover, before any prove.Given
 	tables    map[place]*table        // those that the property uses a row of
