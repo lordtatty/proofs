@@ -280,7 +280,7 @@ func (b *blaster) build(t *term.Term) []sat.Lit {
 		return b.constant(t)
 	case term.KindEq, term.KindUlt, term.KindSlt:
 		x, y := t.Args()[0], t.Args()[1]
-		if len(choices(x))*len(choices(y)) <= maxComparisons {
+		if isWorthSplitting(x, y) {
 			return []sat.Lit{b.compared(t.Kind(), x, y, map[[2]*term.Term]sat.Lit{})}
 		}
 	}
@@ -312,8 +312,7 @@ var circuits = [...]func(b *blaster, t *term.Term, args [][]sat.Lit) []sat.Lit{
 	},
 	term.KindIte: func(b *blaster, _ *term.Term, args [][]sat.Lit) []sat.Lit { return b.ite(args[0][0], args[1], args[2]) },
 	term.KindAdd: func(b *blaster, _ *term.Term, args [][]sat.Lit) []sat.Lit {
-		sum, _ := b.add(args[0], args[1], b.low())
-		return sum
+		return b.add(args[0], args[1], b.low())
 	},
 	term.KindSub: func(b *blaster, _ *term.Term, args [][]sat.Lit) []sat.Lit { return b.sub(args[0], args[1]) },
 	term.KindNeg: func(b *blaster, _ *term.Term, args [][]sat.Lit) []sat.Lit {
@@ -370,8 +369,34 @@ var circuits = [...]func(b *blaster, t *term.Term, args [][]sat.Lit) []sat.Lit{
 	term.KindTrunc: func(_ *blaster, t *term.Term, args [][]sat.Lit) []sat.Lit { return args[0][:t.Sort().Width()] },
 }
 
-// maxComparisons limits how many comparisons one is split into.
-const maxComparisons = 256
+// These limit how many comparisons one is split into. Between plain values, such as
+// the elements of a list being sorted, most are likely to have been made already.
+const (
+	maxComparisons      = 32
+	maxPlainComparisons = 256
+)
+
+// isWorthSplitting reports whether to compare x and y one choice at a time.
+func isWorthSplitting(x, y *term.Term) bool {
+	ofX, ofY := choices(x), choices(y)
+	pairs := len(ofX) * len(ofY)
+	if pairs > maxComparisons && pairs <= maxPlainComparisons {
+		return areAllPlain(ofX) && areAllPlain(ofY)
+	}
+	return pairs <= maxComparisons
+}
+
+func areAllPlain(ts map[*term.Term]bool) bool {
+	for t := range ts {
+		for t.Kind() == term.KindZeroExt || t.Kind() == term.KindSignExt {
+			t = t.Args()[0]
+		}
+		if t.Kind() != term.KindVar && t.Kind() != term.KindConst {
+			return false
+		}
+	}
+	return true
+}
 
 // choices returns the values t may take: itself, or if it is an ite, those
 // of its branches.
@@ -484,26 +509,29 @@ func (b *blaster) ite(c sat.Lit, x, y []sat.Lit) []sat.Lit {
 
 // add is a ripple-carry adder: one full adder per bit, each passing its
 // carry to the next, exactly as written out by hand in school arithmetic.
-func (b *blaster) add(x, y []sat.Lit, carry sat.Lit) (sum []sat.Lit, carryOut sat.Lit) {
-	sum = make([]sat.Lit, len(x))
+func (b *blaster) add(x, y []sat.Lit, carry sat.Lit) []sat.Lit {
+	sum := make([]sat.Lit, len(x))
 	for i := range x {
 		half := b.xor(x[i], y[i])
 		sum[i] = b.xor(half, carry)
-		carry = b.or(b.and(x[i], y[i]), b.and(half, carry))
+		carry = b.most(x[i], y[i], carry)
 	}
-	return sum, carry
+	return sum
 }
 
 // sub computes x - y as x + ^y + 1, the two's complement trick CPUs use.
 func (b *blaster) sub(x, y []sat.Lit) []sat.Lit {
-	diff, _ := b.add(x, invert(y), b.high)
-	return diff
+	return b.add(x, invert(y), b.high)
 }
 
 // ult is x < y for unsigned values. Computing x + ^y + 1 carries out of the
-// top bit exactly when x >= y, so "less than" is "no carry".
+// top bit exactly when x >= y, so "less than" is "no carry". The sum itself isn't
+// needed.
 func (b *blaster) ult(x, y []sat.Lit) sat.Lit {
-	_, carry := b.add(x, invert(y), b.high)
+	carry := b.high
+	for i := range x {
+		carry = b.most(x[i], y[i].Not(), carry)
+	}
 	return carry.Not()
 }
 
@@ -534,7 +562,7 @@ func (b *blaster) mul(x, y []sat.Lit) []sat.Lit {
 		for j := i; j < n; j++ {
 			partial[j] = b.and(x[j-i], y[i])
 		}
-		acc, _ = b.add(acc, partial, b.low())
+		acc = b.add(acc, partial, b.low())
 	}
 	return acc
 }
@@ -565,7 +593,7 @@ func (b *blaster) udivrem(x, y []sat.Lit) (q, r []sat.Lit) {
 	b.divs[key] = division{q, r}
 
 	wide := func(bits []sat.Lit) []sat.Lit { return b.extend(bits, 2*n, b.low()) }
-	sum, _ := b.add(b.mul(wide(q), wide(y)), wide(r), b.low())
+	sum := b.add(b.mul(wide(q), wide(y)), wide(r), b.low())
 	divided := b.and(b.equal(sum, wide(x)), b.ult(r, y))
 	// These already follow, but are slow for the solver to work out.
 	divided = b.and(divided, b.and(b.ult(x, q).Not(), b.ult(x, r).Not()))
@@ -586,7 +614,7 @@ func (b *blaster) sdivrem(x, y []sat.Lit) (q, r []sat.Lit) {
 	q = b.ite(b.xor(xNeg, yNeg), b.negate(uq), uq)
 	r = b.ite(xNeg, b.negate(ur), ur)
 	// This already follows, but is slow for the solver to work out.
-	sum, _ := b.add(b.mul(q, y), r, b.low())
+	sum := b.add(b.mul(q, y), r, b.low())
 	b.s.AddClause(b.equal(y, b.zeros(len(y))), b.equal(sum, x))
 	return q, r
 }
@@ -721,6 +749,35 @@ func (b *blaster) xor(x, y sat.Lit) sat.Lit {
 	b.s.AddClause(g.Not(), x.Not(), y.Not())
 	b.s.AddClause(g, x.Not(), y)
 	b.s.AddClause(g, x, y.Not())
+	return g
+}
+
+// most returns a literal that is true when at least two of x, y and z are, as the
+// carry of a sum is.
+func (b *blaster) most(x, y, z sat.Lit) sat.Lit {
+	in := []sat.Lit{x, y, z}
+	slices.Sort(in) // which puts a literal next to its negation
+	x, y, z = in[0], in[1], in[2]
+	switch {
+	case x == y || y == z:
+		return y
+	case x == y.Not():
+		return z
+	case y == z.Not():
+		return x
+	case x == b.high:
+		return b.or(y, z)
+	case x == b.low():
+		return b.and(y, z)
+	}
+	g, built := b.gate("most", x, y, z)
+	if built {
+		return g
+	}
+	for _, two := range [][2]sat.Lit{{x, y}, {x, z}, {y, z}} {
+		b.s.AddClause(g, two[0].Not(), two[1].Not()) // two that are true imply g
+		b.s.AddClause(g.Not(), two[0], two[1])       // two that are false imply not g
+	}
 	return g
 }
 

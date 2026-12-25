@@ -368,6 +368,9 @@ module, the message names the line of your code that calls it:
   `strconv.AppendInt` and the like. A rule about how much spare capacity a
   `bytes.Buffer` has, or what is in it, isn't proved, as Go doesn't promise
   either.
+- **Errors that record the call stack** with `runtime.Callers` work. A proof stands
+  wherever the code is called from, so a rule about the stack itself gives "cannot
+  prove".
 - **`sort.Slice` and `sort.SliceStable`** are worked out from what Go
   promises of them: the result is in order by `less`, and `SliceStable`
   keeps equal elements as they were. `sort.Slice` may leave equal elements

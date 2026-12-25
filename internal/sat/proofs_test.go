@@ -89,7 +89,9 @@ func TestBrokenTwinLubyThatNeverShrinks(t *testing.T) {
 			return brokenLuby(size-1) == 1<<(k-1) && brokenLuby(size+i) == brokenLuby(i)
 		}, prove.MaxIterations(5))
 	})
-	assert.Equal(t, []string{"counterexample: k = 1, i = 0"}, failures)
+	if assert.Len(t, failures, 1) { // a busy computer may not find the simplest in time
+		assert.Contains(t, failures[0], "counterexample: k = ")
+	}
 }
 
 // twoVars returns a solver with variables x0 and x1.

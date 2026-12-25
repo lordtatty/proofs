@@ -22,7 +22,7 @@ func (ex *exec) modelled(n *node, in ssa.CallInstruction, callee *ssa.Function, 
 		callee = generic
 	}
 	c := modelledCall{n: n, in: in, callee: callee, name: callee.String(), args: args}
-	for _, model := range []func(modelledCall) (value, bool){ex.textCall, ex.foldCall, ex.builderCall, ex.bufferCall, ex.mathCall, ex.timeCall, ex.calendarCall, ex.errorCall, ex.formatCall, ex.sortCall, ex.reflectCall, ex.threadCall, ex.mutexCall, ex.atomicCall, ex.mockCall} {
+	for _, model := range []func(modelledCall) (value, bool){ex.textCall, ex.foldCall, ex.builderCall, ex.bufferCall, ex.stackCall, ex.mathCall, ex.timeCall, ex.calendarCall, ex.errorCall, ex.formatCall, ex.sortCall, ex.reflectCall, ex.threadCall, ex.mutexCall, ex.atomicCall, ex.mockCall} {
 		if v, ok := model(c); ok {
 			return v, true
 		}
@@ -148,6 +148,31 @@ func (ex *exec) bufferCall(c modelledCall) (value, bool) {
 	}
 	c.n.mem.store(at, ex.extended(c.n, in, buf, byteType, more, at))
 	return &compositeVal{parts: []value{buf.len, term.True()}}, true
+}
+
+// stackCall models runtime.Callers, which errors that record where they were made
+// use. What it finds may be anything, as a proof stands wherever the code is called
+// from.
+func (ex *exec) stackCall(c modelledCall) (value, bool) {
+	if c.name != "runtime.Callers" {
+		return nil, false
+	}
+	into := c.args[1].(*sliceVal)
+	elem := c.callee.Signature.Params().At(1).Type().Underlying().(*types.Slice).Elem()
+	callers := make([]value, len(ex.elements(c.n, into, elem, c.pos())))
+	for i := range callers {
+		callers[i] = ex.t.unknownOf("caller", term.BV(64))
+	}
+	count := ex.t.unknownOf("callers", term.BV(64))
+	count = term.Ite(term.Ule(count, into.len), count, into.len)
+	ex.write(c.n, into, term.Int(64, 0), callers, count)
+	ex.out.guesses = append(ex.out.guesses, Site{
+		When:   c.n.reach,
+		Pos:    position(ex.fn, c.pos()),
+		Reason: "the result depends on what called the code, which runtime.Callers finds",
+		Remedy: "leave the call stack out of the rule",
+	})
+	return count, true
 }
 
 // mathCall models functions of package math.

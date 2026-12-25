@@ -25,6 +25,9 @@ func (g Gates) Xor(x, y sat.Lit) sat.Lit { return g.b.xor(x, y) }
 // Mux is blaster.mux.
 func (g Gates) Mux(c, x, y sat.Lit) sat.Lit { return g.b.mux(c, x, y) }
 
+// Most is blaster.most.
+func (g Gates) Most(x, y, z sat.Lit) sat.Lit { return g.b.most(x, y, z) }
+
 // Clauses returns what the solver has been told of the gates built.
 func (g Gates) Clauses() [][]sat.Lit {
 	given, _ := g.b.s.Steps()

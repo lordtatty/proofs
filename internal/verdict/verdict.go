@@ -123,29 +123,10 @@ func Of(prop reflect.Value, tr *symex.Translation, deadline time.Time) (Verdict,
 		}
 	}
 
-	// First: within the limits, is there an input that panics or makes the
-	// property false?
-	panics := anyOf(tr.Panics)
-	pastLimit := anyOf(tr.Limits)
-	tooLong := anyOf(tr.LongInputs)
-	breaks := []*term.Term{term.Not(tooLong), term.Not(pastLimit), term.Or(panics, term.Not(tr.Result))}
-	model, found, err := q.solution(prefer, breaks...)
-	if err != nil {
-		return Verdict{}, err
-	}
-	if found {
-		return q.brokenOnSomeRow(prop, model, prefer, breaks)
-	}
-
-	// Then: is there an input past the limits?
-	model, found, err = q.solution(prefer, term.Not(tooLong), pastLimit)
-	if err != nil {
-		return Verdict{}, err
-	}
-	if found {
-		v := cannotProve(firing(tr.Limits, model))
-		v.Inputs = q.inputsIn(prop, model)
-		return v, nil
+	pastLimit, tooLong := anyOf(tr.Limits), anyOf(tr.LongInputs)
+	isBroken := term.Or(anyOf(tr.Panics), term.Not(tr.Result))
+	if v, decided, err := q.notProved(prop, prefer, pastLimit, tooLong, isBroken); decided || err != nil {
+		return v, err
 	}
 
 	proved, err := q.proved(tooLong)
@@ -156,6 +137,39 @@ func Of(prop reflect.Value, tr *symex.Translation, deadline time.Time) (Verdict,
 		proved.Remedy = "it calls no prove.Check, so this only says that it never panics"
 	}
 	return q.covering(proved, tooLong)
+}
+
+// notProved is the verdict on prop if some input that isn't tooLong breaks it or is
+// past a limit, and whether one does.
+func (q question) notProved(prop reflect.Value, prefer []*term.Term, pastLimit, tooLong, isBroken *term.Term) (v Verdict, decided bool, err error) {
+	// Asking both at once takes half the time if the answer to both is no.
+	if !pastLimit.IsFalse() {
+		_, found, err := q.solution(nil, term.Not(tooLong), term.Or(pastLimit, isBroken))
+		if err != nil || !found {
+			return Verdict{}, false, err
+		}
+	}
+
+	// First: within the limits, is there an input that panics or makes the
+	// property false?
+	breaks := []*term.Term{term.Not(tooLong), term.Not(pastLimit), isBroken}
+	model, found, err := q.solution(prefer, breaks...)
+	if err != nil {
+		return Verdict{}, false, err
+	}
+	if found {
+		v, err := q.brokenOnSomeRow(prop, model, prefer, breaks)
+		return v, true, err
+	}
+
+	// Then: is there an input past the limits?
+	model, found, err = q.solution(prefer, term.Not(tooLong), pastLimit)
+	if err != nil || !found {
+		return Verdict{}, false, err
+	}
+	v = cannotProve(firing(q.tr.Limits, model))
+	v.Inputs = q.inputsIn(prop, model)
+	return v, true, nil
 }
 
 // proved is the verdict, Proved or CannotProve, when nothing within the

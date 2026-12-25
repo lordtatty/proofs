@@ -49,6 +49,10 @@ func TestGateIsWhatItsClausesSay(t *testing.T) {
 			func(g solve.Gates, _, x, y sat.Lit) sat.Lit { return g.Xor(x, y) },
 			func(_, x, y bool) bool { return x != y },
 		},
+		"most": {
+			func(g solve.Gates, c, x, y sat.Lit) sat.Lit { return g.Most(c, x, y) },
+			func(c, x, y bool) bool { return c && x || c && y || x && y },
+		},
 		"mux": {
 			func(g solve.Gates, c, x, y sat.Lit) sat.Lit { return g.Mux(c, x, y) },
 			func(c, x, y bool) bool { return c && x || !c && y },

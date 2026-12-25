@@ -91,18 +91,50 @@ const (
 	lFalse int8 = -1
 )
 
-const noReason = -1
+// clauses holds each clause as its length and then its literals, one after another
+// in one slice. The solver spends most of its time reading them, which is several
+// times quicker when they are close together.
+type clauses []int32
+
+// clauseID is where a clause starts in clauses.
+type clauseID int32
+
+const noReason clauseID = -1
+
+func (cs *clauses) add(c []Lit) clauseID {
+	id := clauseID(len(*cs))
+	*cs = append(*cs, int32(len(c)))
+	for _, l := range c {
+		*cs = append(*cs, int32(l))
+	}
+	return id
+}
+
+// of returns the literals of the clause id. Changing them changes the clause.
+func (cs clauses) of(id clauseID) []int32 {
+	start := int(id) + 1
+	return cs[start : start+int(cs[id])]
+}
+
+// watch is a clause that watches a literal. Most often other, another of its
+// literals, is true, and then there is no need to look at the clause. If isPair, the
+// clause has no more than those two.
+type watch struct {
+	other  int32
+	clause clauseID
+	isPair bool
+}
 
 // Solver holds clauses and searches for a satisfying assignment.
 // The zero value is not usable; call New.
 type Solver struct {
-	clauses [][]Lit // original and learnt clauses; index is the clause id
-	watches [][]int // watches[l] lists clauses watching l; visited when l becomes false
+	clauses clauses   // those with two or more literals, given and learnt
+	watches [][]watch // watches[l] lists clauses watching l; visited when l becomes false
 
-	assign []int8 // per variable: lUndef, lTrue or lFalse
-	level  []int  // decision level at which each variable was assigned
-	reason []int  // clause that forced each variable, or noReason
-	phase  []bool // last value each variable had, reused on the next decision
+	assign []int8     // per literal: lUndef, lTrue or lFalse
+	level  []int32    // decision level at which each variable was assigned
+	reason []clauseID // clause that forced each variable, or noReason
+	phase  []bool     // last value each variable had, reused on the next decision
 
 	trail    []Lit // assigned literals in assignment order
 	trailLim []int // trail length at the start of each decision level
@@ -124,17 +156,31 @@ type Solver struct {
 
 	seen []bool // scratch space for analyze
 
+	conflicts int // how many there have been
+
 	unsat bool   // a conflict at level 0 was found; no further search needed
 	model []bool // assignment from the last Satisfiable result
 
-	given  [][]Lit // every clause as added
-	learnt [][]Lit // every clause learnt, in order
+	given  clauses // every clause as added
+	learnt clauses // every clause learnt, in order
 }
 
 // Steps returns the clauses as given and those learnt from them, in order.
 // After Unsatisfiable, each learnt clause follows from those before it by unit
 // propagation, and a contradiction from them all.
-func (s *Solver) Steps() (given, learnt [][]Lit) { return s.given, s.learnt }
+func (s *Solver) Steps() (given, learnt [][]Lit) { return s.given.all(), s.learnt.all() }
+
+func (cs clauses) all() [][]Lit {
+	lits, all := make([]Lit, 0, len(cs)), [][]Lit(nil)
+	for id := 0; id < len(cs); id += 1 + int(cs[id]) {
+		start := len(lits)
+		for _, l := range cs.of(clauseID(id)) {
+			lits = append(lits, Lit(l))
+		}
+		all = append(all, lits[start:len(lits):len(lits)])
+	}
+	return all
+}
 
 // New returns an empty solver.
 func New() *Solver {
@@ -145,8 +191,8 @@ func New() *Solver {
 
 // NewVar adds a fresh variable and returns it.
 func (s *Solver) NewVar() Var {
-	v := Var(len(s.assign))
-	s.assign = append(s.assign, lUndef)
+	v := Var(s.NumVars())
+	s.assign = append(s.assign, lUndef, lUndef)
 	s.level = append(s.level, 0)
 	s.reason = append(s.reason, noReason)
 	s.phase = append(s.phase, false)
@@ -159,13 +205,13 @@ func (s *Solver) NewVar() Var {
 }
 
 // NumVars returns how many variables have been created.
-func (s *Solver) NumVars() int { return len(s.assign) }
+func (s *Solver) NumVars() int { return len(s.level) }
 
 // AddClause adds the clause l1 ∨ l2 ∨ ... . An empty clause makes the
 // problem unsatisfiable. Clauses can be added before or between calls to
 // Solve. It panics if a literal refers to a variable that does not exist.
 func (s *Solver) AddClause(lits ...Lit) {
-	s.given = append(s.given, slices.Clone(lits))
+	s.given.add(lits)
 	if s.unsat {
 		return
 	}
@@ -173,7 +219,7 @@ func (s *Solver) AddClause(lits ...Lit) {
 
 	clause := make([]Lit, 0, len(lits))
 	for _, l := range lits {
-		if int(l.Var()) >= len(s.assign) || l < 0 {
+		if int(l) >= len(s.assign) || l < 0 {
 			panic(fmt.Sprintf("sat: literal %v refers to unknown variable", l))
 		}
 		switch s.value(l) {
@@ -269,11 +315,11 @@ func (s *Solver) Simplify(prefer []Lit, maxConflicts int, until time.Time) {
 		// Deciding on the preferences first, in order, means one is only ever
 		// false because the clauses and the earlier ones force it to be.
 		s.prefer, s.settled = wanted[:end], 0
-		learnt := len(s.learnt)
+		before := s.conflicts
 		if s.search(maxConflicts/2) == Satisfiable {
 			s.keepModel()
 		}
-		maxConflicts -= len(s.learnt) - learnt // one for each conflict
+		maxConflicts -= s.conflicts - before
 		s.backtrack(0)
 		for i, l := range wanted[start:end] { // so that later parts don't undo this one
 			if s.model[l.Var()] == l.IsNeg() {
@@ -287,10 +333,10 @@ func (s *Solver) Simplify(prefer []Lit, maxConflicts int, until time.Time) {
 // completeModel gives a value to the variables made since the last Solve, if the
 // clauses added since then allow it without changing any of the others.
 func (s *Solver) completeModel() bool {
-	if len(s.model) == len(s.assign) {
+	if len(s.model) == s.NumVars() {
 		return true
 	}
-	for v := range Var(len(s.assign)) { // in order, as the output of a gate is made after its inputs
+	for v := range Var(s.NumVars()) { // in order, as the output of a gate is made after its inputs
 		if s.Value(v) {
 			s.prefer = append(s.prefer, v.Pos())
 		} else {
@@ -307,9 +353,9 @@ func (s *Solver) completeModel() bool {
 }
 
 func (s *Solver) keepModel() {
-	s.model = make([]bool, len(s.assign))
-	for v, a := range s.assign {
-		s.model[v] = a == lTrue
+	s.model = make([]bool, s.NumVars())
+	for v := range s.model {
+		s.model[v] = s.value(Var(v).Pos()) == lTrue
 	}
 	s.backtrack(0)
 }
@@ -342,7 +388,8 @@ func (s *Solver) search(maxConflicts int) Result {
 				return Unsatisfiable
 			}
 			learnt, btLevel := s.analyze(confl)
-			s.learnt = append(s.learnt, slices.Clone(learnt))
+			s.learnt.add(learnt)
+			s.conflicts++
 			s.backtrack(btLevel)
 			if len(learnt) == 1 {
 				s.enqueue(learnt[0], noReason)
@@ -386,93 +433,102 @@ func (s *Solver) IsFull() bool { return s.full }
 func Passed(deadline time.Time) bool { return !deadline.IsZero() && time.Now().After(deadline) }
 
 // attach stores a clause of two or more literals and watches its first two.
-func (s *Solver) attach(c []Lit) int {
-	id := len(s.clauses)
-	s.clauses = append(s.clauses, c)
-	s.watches[c[0]] = append(s.watches[c[0]], id)
-	s.watches[c[1]] = append(s.watches[c[1]], id)
+func (s *Solver) attach(c []Lit) clauseID {
+	id, isPair := s.clauses.add(c), len(c) == 2
+	s.watches[c[0]] = append(s.watches[c[0]], watch{int32(c[1]), id, isPair})
+	s.watches[c[1]] = append(s.watches[c[1]], watch{int32(c[0]), id, isPair})
 	return id
 }
 
-func (s *Solver) value(l Lit) int8 {
-	a := s.assign[l.Var()]
-	if l.IsNeg() {
-		return -a
-	}
-	return a
-}
+func (s *Solver) value(l Lit) int8 { return s.assign[l] }
 
 func (s *Solver) decisionLevel() int { return len(s.trailLim) }
 
-func (s *Solver) enqueue(l Lit, reason int) {
+func (s *Solver) enqueue(l Lit, reason clauseID) {
 	v := l.Var()
-	if l.IsNeg() {
-		s.assign[v] = lFalse
-	} else {
-		s.assign[v] = lTrue
-	}
-	s.level[v] = s.decisionLevel()
+	s.assign[l], s.assign[l.Not()] = lTrue, lFalse
+	s.level[v] = int32(s.decisionLevel())
 	s.reason[v] = reason
 	s.trail = append(s.trail, l)
 }
 
 // propagate performs unit propagation over the trail. It returns the id of
 // a conflicting clause, or noReason if there is no conflict.
+func (s *Solver) propagate() clauseID {
+	for s.qhead < len(s.trail) {
+		falseLit := s.trail[s.qhead].Not()
+		s.qhead++
+		if conflict := s.nowFalse(falseLit); conflict != noReason {
+			s.qhead = len(s.trail)
+			return conflict
+		}
+	}
+	return noReason
+}
+
+// nowFalse visits the clauses that watch falseLit, which has become false.
 //
 // Each clause watches two of its literals, kept at positions 0 and 1. A
 // clause only needs attention when a watched literal becomes false: either
 // another non-false literal takes over the watch, or the clause has become
 // unit (forcing its other watch) or conflicting.
-func (s *Solver) propagate() int {
-	for s.qhead < len(s.trail) {
-		p := s.trail[s.qhead]
-		s.qhead++
-		falseLit := p.Not()
-
-		ws := s.watches[falseLit]
-		kept := ws[:0]
-		for i := range ws {
-			id := ws[i]
-			c := s.clauses[id]
-			if c[0] == falseLit {
-				c[0], c[1] = c[1], c[0]
-			}
-			// Now c[1] == falseLit.
-			if s.value(c[0]) == lTrue {
-				kept = append(kept, id)
-				continue
-			}
-			moved := false
-			for k := 2; k < len(c); k++ {
-				if s.value(c[k]) != lFalse {
-					c[1], c[k] = c[k], c[1]
-					s.watches[c[1]] = append(s.watches[c[1]], id)
-					moved = true
-					break
-				}
-			}
-			if moved {
-				continue
-			}
-			kept = append(kept, id)
-			if s.value(c[0]) == lFalse {
-				kept = append(kept, ws[i+1:]...)
-				s.watches[falseLit] = kept
-				s.qhead = len(s.trail)
-				return id
-			}
-			s.enqueue(c[0], id)
+func (s *Solver) nowFalse(falseLit Lit) clauseID {
+	ws := s.watches[falseLit]
+	kept := 0
+	for i, w := range ws {
+		if s.assign[w.other] == lTrue {
+			ws[kept] = w
+			kept++
+			continue
 		}
-		s.watches[falseLit] = kept
+		if !w.isPair {
+			var moved bool
+			if w.other, moved = s.rewatch(w.clause, int32(falseLit)); moved {
+				continue
+			}
+		}
+		ws[kept] = w
+		kept++
+		switch s.assign[w.other] {
+		case lFalse:
+			kept += copy(ws[kept:], ws[i+1:])
+			s.watches[falseLit] = ws[:kept]
+			return w.clause
+		case lUndef:
+			s.enqueue(Lit(w.other), w.clause)
+		}
 	}
+	s.watches[falseLit] = ws[:kept]
 	return noReason
+}
+
+// rewatch finds another literal for the clause id to watch in place of falseLit, and
+// reports whether there is one. It also returns the other one that it watches, which
+// may be true already.
+func (s *Solver) rewatch(id clauseID, falseLit int32) (other int32, moved bool) {
+	c := s.clauses.of(id)
+	if c[0] == falseLit {
+		c[0], c[1] = c[1], c[0]
+	}
+	other = c[0]
+	if s.assign[other] == lTrue {
+		return other, false
+	}
+	for k := 2; k < len(c); k++ {
+		if l := c[k]; s.assign[l] != lFalse {
+			c[1], c[k] = l, falseLit
+			s.watches[l] = append(s.watches[l], watch{other, id, false})
+			return other, true
+		}
+	}
+	return other, false
 }
 
 // analyze derives a learnt clause from a conflict using the first unique
 // implication point. learnt[0] is the literal that becomes true after
 // backtracking to the returned level; learnt[1], if any, is a literal from
 // that level, so it can be watched.
-func (s *Solver) analyze(confl int) ([]Lit, int) {
+func (s *Solver) analyze(confl clauseID) ([]Lit, int) {
 	learnt := []Lit{0} // placeholder for the asserting literal
 	pathCount := 0
 	var p Lit
@@ -480,19 +536,15 @@ func (s *Solver) analyze(confl int) ([]Lit, int) {
 	idx := len(s.trail) - 1
 
 	for {
-		c := s.clauses[confl]
-		start := 0
-		if havePivot {
-			start = 1 // c[0] is the pivot itself
-		}
-		for _, q := range c[start:] {
+		for _, l := range s.clauses.of(confl) {
+			q := Lit(l)
 			v := q.Var()
-			if s.seen[v] || s.level[v] == 0 {
+			if s.seen[v] || s.level[v] == 0 || havePivot && q == p {
 				continue
 			}
 			s.seen[v] = true
 			s.bumpActivity(v)
-			if s.level[v] >= s.decisionLevel() {
+			if int(s.level[v]) >= s.decisionLevel() {
 				pathCount++
 			} else {
 				learnt = append(learnt, q)
@@ -526,7 +578,7 @@ func (s *Solver) analyze(confl int) ([]Lit, int) {
 			}
 		}
 		learnt[1], learnt[maxI] = learnt[maxI], learnt[1]
-		btLevel = s.level[learnt[1].Var()]
+		btLevel = int(s.level[learnt[1].Var()])
 	}
 	return learnt, btLevel
 }
@@ -538,9 +590,10 @@ func (s *Solver) backtrack(level int) {
 	}
 	lim := s.trailLim[level]
 	for i := len(s.trail) - 1; i >= lim; i-- {
-		v := s.trail[i].Var()
-		s.phase[v] = s.assign[v] == lTrue
-		s.assign[v] = lUndef
+		l := s.trail[i]
+		v := l.Var()
+		s.phase[v] = !l.IsNeg()
+		s.assign[l], s.assign[l.Not()] = lUndef, lUndef
 		s.reason[v] = noReason
 		s.order.insert(v)
 	}
@@ -560,7 +613,7 @@ func (s *Solver) nextDecision() (Lit, bool) {
 	}
 	for !s.order.empty() {
 		v := s.order.removeMax()
-		if s.assign[v] != lUndef {
+		if s.value(v.Pos()) != lUndef {
 			continue
 		}
 		if s.phase[v] {

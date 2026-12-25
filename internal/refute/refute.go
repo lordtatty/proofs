@@ -61,8 +61,8 @@ func text(c []sat.Lit) string {
 type known struct {
 	clauses [][]sat.Lit // copies: each watches its first two literals
 	given   int         // how many of clauses are the clauses; the rest are lemmas
-	watches [][]int     // the clauses watching each literal, by literal
-	values  []int8      // per variable: 0 if unknown, 1 if true, -1 if false
+	watches [][]watch   // the clauses watching each literal, by literal
+	values  []int8      // per literal: 0 if unknown, 1 if true, -1 if false
 	reason  []int       // per variable set by follows, the clause that set it, or -1
 	needed  []bool      // per lemma, by clause id: a contradiction found depends on it
 	stuck   bool        // propagation alone already contradicts the clauses
@@ -70,6 +70,13 @@ type known struct {
 	// units are the lemmas with at most one literal that isn't false by the
 	// values of the clauses alone: they start propagation.
 	units []int
+}
+
+// watch is a clause that watches a literal, and another of its literals. If that is
+// true then so is the clause, and there is no need to look at the rest of it.
+type watch struct {
+	id    int
+	other sat.Lit
 }
 
 // newKnown returns nil if late says to give up.
@@ -83,8 +90,8 @@ func newKnown(late func() bool, clauses, lemmas [][]sat.Lit) *known {
 		slices.Sort(c)
 		k.clauses = append(k.clauses, slices.Compact(c))
 		for _, l := range c {
-			for int(l.Var()) >= len(k.values) {
-				k.values = append(k.values, 0)
+			for int(l.Var()) >= len(k.reason) {
+				k.values = append(k.values, 0, 0)
 				k.reason = append(k.reason, -1)
 				k.watches = append(k.watches, nil, nil)
 			}
@@ -121,8 +128,8 @@ func newKnown(late func() bool, clauses, lemmas [][]sat.Lit) *known {
 
 func (k *known) watch(id int) {
 	c := k.clauses[id]
-	k.watches[c[0]] = append(k.watches[c[0]], id)
-	k.watches[c[1]] = append(k.watches[c[1]], id)
+	k.watches[c[0]] = append(k.watches[c[0]], watch{id, c[1]})
+	k.watches[c[1]] = append(k.watches[c[1]], watch{id, c[0]})
 }
 
 // follows reports whether making every literal of c false leads, by unit
@@ -133,18 +140,13 @@ func (k *known) follows(c []sat.Lit, limit int) bool {
 	for _, l := range c {
 		assumed = append(assumed, l.Not())
 	}
-	var units []int
-	for _, id := range k.units {
-		if id < limit {
-			units = append(units, id)
-		}
-	}
-	set, conflict := k.propagate(assumed, units, limit)
+	before, _ := slices.BinarySearch(k.units, limit) // as they are in order
+	set, conflict := k.propagate(assumed, k.units[:before], limit)
 	if conflict >= 0 {
 		k.markFrom(conflict)
 	}
 	for _, l := range set {
-		k.values[l.Var()] = 0
+		k.values[l], k.values[l.Not()] = 0, 0
 		k.reason[l.Var()] = -1
 	}
 	return conflict != none
@@ -179,16 +181,12 @@ func (k *known) falseness(l sat.Lit) int {
 	return 0
 }
 
-func (k *known) value(l sat.Lit) int8 {
-	if l.IsNeg() {
-		return -k.values[l.Var()]
-	}
-	return k.values[l.Var()]
-}
+func (k *known) value(l sat.Lit) int8 { return k.values[l] }
 
 // propagate makes each of assumed true, then the one literal left of each
 // clause in units, then repeats unit propagation over the clauses with ids
-// below limit. It returns the literals it made true and a clause with every
+// below limit, which must be no higher than in the last call unless clauses were
+// added since. It returns the literals it made true and a clause with every
 // literal false. That is none if there is no contradiction, or clash if an
 // assumption contradicts what is known without a clause.
 func (k *known) propagate(assumed []sat.Lit, units []int, limit int) (set []sat.Lit, conflict int) {
@@ -210,11 +208,19 @@ func (k *known) propagate(assumed []sat.Lit, units []int, limit int) (set []sat.
 		falseLit := set[next].Not()
 		ws := k.watches[falseLit]
 		for i := 0; i < len(ws); i++ {
-			id := ws[i]
-			if id >= limit {
+			id := ws[i].id
+			if id >= limit { // no later call has a higher limit, so it's not needed again
+				ws[i] = ws[len(ws)-1]
+				ws = ws[:len(ws)-1]
+				i--
+				continue
+			}
+			if k.value(ws[i].other) == 1 {
 				continue
 			}
 			switch k.rewatch(id, falseLit) {
+			case kept:
+				ws[i].other = k.clauses[id][0]
 			case moved:
 				ws[i] = ws[len(ws)-1]
 				ws = ws[:len(ws)-1]
@@ -240,11 +246,7 @@ func (k *known) makeTrue(l sat.Lit, reason int, set *[]sat.Lit) bool {
 	case -1:
 		return false
 	}
-	if l.IsNeg() {
-		k.values[l.Var()] = -1
-	} else {
-		k.values[l.Var()] = 1
-	}
+	k.values[l], k.values[l.Not()] = 1, -1
 	k.reason[l.Var()] = reason
 	*set = append(*set, l)
 	return true
@@ -271,7 +273,7 @@ func (k *known) rewatch(id int, falseLit sat.Lit) watchChange {
 	for j := 2; j < len(c); j++ {
 		if k.value(c[j]) != -1 {
 			c[1], c[j] = c[j], c[1]
-			k.watches[c[1]] = append(k.watches[c[1]], id)
+			k.watches[c[1]] = append(k.watches[c[1]], watch{id, c[0]})
 			return moved
 		}
 	}
