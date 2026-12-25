@@ -12,6 +12,7 @@ type Gates struct{ b *blaster }
 // NewGates returns Gates with none built.
 func NewGates() Gates {
 	b := newBlaster()
+	b.notes = true
 	b.unknown(3)
 	return Gates{b}
 }
@@ -31,6 +32,12 @@ func (g Gates) Mux(c, x, y sat.Lit) sat.Lit { return g.b.mux(c, x, y) }
 // Most is blaster.most.
 func (g Gates) Most(x, y, z sat.Lit) sat.Lit { return g.b.most(x, y, z) }
 
+// Assert is blaster.assert.
+func (g Gates) Assert(l sat.Lit) { g.b.assert(l) }
+
+// Variables returns how many variables there are.
+func (g Gates) Variables() int { return len(g.b.made) }
+
 // Clauses returns what the solver has been told of the gates built.
 func (g Gates) Clauses() [][]sat.Lit {
 	given, _ := g.b.s.Steps()
@@ -38,4 +45,7 @@ func (g Gates) Clauses() [][]sat.Lit {
 }
 
 // RuleOut makes q say that t can't be true, whether or not that is right.
-func (q *Questions) RuleOut(t *term.Term) { q.ruledOut = append(q.ruledOut, q.b.blast(t)[0]) }
+func (q *Questions) RuleOut(t *term.Term) {
+	r := q.rounds[len(q.rounds)-1]
+	r.ruledOut = append(r.ruledOut, r.b.blast(t)[0])
+}

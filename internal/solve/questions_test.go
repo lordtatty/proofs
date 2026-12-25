@@ -40,6 +40,29 @@ func TestQuestionsGetTheAnswerThatEachWouldAlone(t *testing.T) {
 	assert.Greater(t, no, 200)
 }
 
+func TestQuestionsStartFromTheirFirstAssertionAndNoMore(t *testing.T) {
+	a, b, c := term.Var("a", term.Bool), term.Var("b", term.Bool), term.Var("c", term.Bool)
+	tests := map[string]struct {
+		first, second *term.Term
+		want          bool
+	}{
+		"one part of an or that is true may be false":    {term.Or(a, b), term.Not(a), true},
+		"one part of an and that is false may be true":   {term.Not(term.And(a, b)), a, true},
+		"no part of an and that is true is false":        {term.And(a, term.And(b, c)), term.Not(c), false},
+		"no part of an or that is false is true":         {term.Not(term.Or(a, term.Or(b, c))), c, false},
+		"a part that is an or may still be true by half": {term.And(c, term.Or(a, b)), term.Not(b), true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			q := solve.NewQuestions(time.Time{})
+			got, err := q.CanHold(tt.first, tt.second)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+			require.NoError(t, q.Check())
+		})
+	}
+}
+
 func TestAnAnswerThatIsWrongDoesNotCheck(t *testing.T) {
 	a, b := term.Var("a", term.BV(8)), term.Var("b", term.BV(8))
 	q := solve.NewQuestions(time.Time{})

@@ -208,6 +208,13 @@ type blaster struct {
 	gates map[gate]sat.Lit    // the output of each gate already built, so equal gates are built once
 	divs  map[string]division // likewise for divisions, by their inputs
 
+	// made is the gate that each of the solver's variables is the output of, if any, so that
+	// gates on it can be simpler. It is only noted for those that share a round of Questions.
+	// Simplest does better without at finding readable examples.
+	made  []gate
+	notes bool
+	fixed map[sat.Lit]bool // the literals that assert noted as true
+
 	building *term.Term   // the term whose circuit is being built
 	builtFor []*term.Term // what each of the solver's variables is part of, in order
 }
@@ -220,6 +227,14 @@ type gate struct {
 	x, y, z sat.Lit
 }
 
+// has reports whether l, or its opposite if isOpposite, is an input of g.
+func (g gate) has(l sat.Lit, isOpposite bool) bool {
+	if isOpposite {
+		l = l.Not()
+	}
+	return l == g.x || l == g.y || l == g.z
+}
+
 func newBlaster() *blaster {
 	b := &blaster{
 		s:     sat.New(),
@@ -227,6 +242,7 @@ func newBlaster() *blaster {
 		vars:  map[string][]sat.Lit{},
 		sorts: map[string]term.Sort{},
 		gates: map[gate]sat.Lit{},
+		fixed: map[sat.Lit]bool{},
 		divs:  map[string]division{},
 	}
 	b.high = b.newVar()
@@ -237,6 +253,7 @@ func newBlaster() *blaster {
 // newVar returns a new unknown bit for the term being built.
 func (b *blaster) newVar() sat.Lit {
 	b.builtFor = append(b.builtFor, b.building)
+	b.made = append(b.made, gate{})
 	return b.s.NewVar().Pos()
 }
 
@@ -255,6 +272,34 @@ func (b *blaster) tooHard() error {
 }
 
 func (b *blaster) low() sat.Lit { return b.high.Not() }
+
+// assert makes l true from now on. It then notes that, and which inputs of the gates behind
+// l have to be true, so that gates built later are simpler. An assertion that a number is
+// small, say, leaves no circuits to build for its high bits.
+func (b *blaster) assert(l sat.Lit) {
+	b.s.AddClause(l)
+	for todo := []sat.Lit{l}; len(todo) > 0; {
+		l, todo = todo[len(todo)-1], todo[:len(todo)-1]
+		if b.fixed[l] {
+			continue
+		}
+		b.fixed[l] = true
+		if made := b.made[l.Var()]; made.op == "and" && !l.IsNeg() {
+			todo = append(todo, made.x, made.y)
+		}
+	}
+}
+
+// simplest returns the constant that l has to equal, if assert noted one, or else l.
+func (b *blaster) simplest(l sat.Lit) sat.Lit {
+	switch {
+	case b.fixed[l]:
+		return b.high
+	case b.fixed[l.Not()]:
+		return b.low()
+	}
+	return l
+}
 
 func (b *blaster) litValue(l sat.Lit) bool { return b.s.Value(l.Var()) != l.IsNeg() }
 
@@ -695,12 +740,16 @@ func (b *blaster) gate(op string, x, y, z sat.Lit) (out sat.Lit, built bool) {
 	if out, built = b.gates[g]; !built {
 		out = b.newVar()
 		b.gates[g] = out
+		if b.notes {
+			b.made[out.Var()] = g
+		}
 	}
 	return out, built
 }
 
 // and returns a literal that is true exactly when x and y are both true.
 func (b *blaster) and(x, y sat.Lit) sat.Lit {
+	x, y = b.simplest(x), b.simplest(y)
 	switch {
 	case x == b.low() || y == b.low() || x == y.Not():
 		return b.low()
@@ -708,6 +757,12 @@ func (b *blaster) and(x, y sat.Lit) sat.Lit {
 		return y
 	case y == b.high || x == y:
 		return x
+	}
+	if out, ok := b.andWithin(x, y); ok {
+		return out
+	}
+	if out, ok := b.andWithin(y, x); ok {
+		return out
 	}
 	g, built := b.gate("and", min(x, y), max(x, y), 0)
 	if built {
@@ -719,6 +774,32 @@ func (b *blaster) and(x, y sat.Lit) sat.Lit {
 	return g
 }
 
+// andWithin returns x and y where x is itself the output of an and gate, or the opposite
+// of one, that has y or its opposite as an input.
+//
+// Rules like this keep numbers cheap that are small but may be negative, as lengths and
+// positions are. Their top bits are all the same, and so what is worked out from each of
+// those soon is too.
+func (b *blaster) andWithin(x, y sat.Lit) (out sat.Lit, ok bool) {
+	in := b.made[x.Var()]
+	if in.op != "and" || y.Var() != in.x.Var() && y.Var() != in.y.Var() {
+		return 0, false
+	}
+	same, other := in.x, in.y
+	if y.Var() == other.Var() {
+		same, other = other, same
+	}
+	switch {
+	case !x.IsNeg() && y == same:
+		return x, true
+	case !x.IsNeg():
+		return b.low(), true
+	case y == same:
+		return 0, false
+	}
+	return y, true
+}
+
 // or returns a literal that is true when x or y is true.
 func (b *blaster) or(x, y sat.Lit) sat.Lit {
 	return b.and(x.Not(), y.Not()).Not()
@@ -726,6 +807,7 @@ func (b *blaster) or(x, y sat.Lit) sat.Lit {
 
 // xor returns a literal that is true when exactly one of x and y is true.
 func (b *blaster) xor(x, y sat.Lit) sat.Lit {
+	x, y = b.simplest(x), b.simplest(y)
 	switch {
 	case x == b.low():
 		return y
@@ -744,6 +826,14 @@ func (b *blaster) xor(x, y sat.Lit) sat.Lit {
 	case y.IsNeg():
 		return b.xor(x, y.Not()).Not()
 	}
+	for _, in := range []gate{{x: x, y: y}, {x: y, y: x}} {
+		switch made := b.made[in.x.Var()]; {
+		case made.op == "xor" && made.x == in.y:
+			return made.y
+		case made.op == "xor" && made.y == in.y:
+			return made.x
+		}
+	}
 	g, built := b.gate("xor", min(x, y), max(x, y), 0)
 	if built {
 		return g
@@ -758,7 +848,7 @@ func (b *blaster) xor(x, y sat.Lit) sat.Lit {
 // most returns a literal that is true when at least two of x, y and z are, as the
 // carry of a sum is.
 func (b *blaster) most(x, y, z sat.Lit) sat.Lit {
-	in := []sat.Lit{x, y, z}
+	in := []sat.Lit{b.simplest(x), b.simplest(y), b.simplest(z)}
 	slices.Sort(in) // which puts a literal next to its negation
 	x, y, z = in[0], in[1], in[2]
 	switch {
@@ -773,6 +863,11 @@ func (b *blaster) most(x, y, z sat.Lit) sat.Lit {
 	case x == b.low():
 		return b.and(y, z)
 	}
+	for i, l := range in { // see andWithin
+		if made := b.made[l.Var()]; made.op == "most" && made.has(in[(i+1)%3], l.IsNeg()) && made.has(in[(i+2)%3], l.IsNeg()) {
+			return l
+		}
+	}
 	g, built := b.gate("most", x, y, z)
 	if built {
 		return g
@@ -786,6 +881,7 @@ func (b *blaster) most(x, y, z sat.Lit) sat.Lit {
 
 // mux returns a literal equal to x when c is true, and to y otherwise.
 func (b *blaster) mux(c, x, y sat.Lit) sat.Lit {
+	c, x, y = b.simplest(c), b.simplest(x), b.simplest(y)
 	switch {
 	case c == b.high || x == y:
 		return x
