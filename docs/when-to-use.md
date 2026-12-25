@@ -235,9 +235,8 @@ module, the message names the line of your code that calls it:
 - **Partly supported:** errors and other interfaces. You can compare them, call
   their methods, and use type assertions and type switches. `errors.New`,
   `fmt.Errorf`, `errors.Is`, `errors.As` and `errors.Join` work, but reading
-  the text of an error made by `fmt.Errorf` doesn't yet. A property can
-  take an `error` as a parameter, but no other interface, so build those from
-  simpler ones. Nor can an interface be the key of a map.
+  the text of an error made by `fmt.Errorf` doesn't yet. An interface can't be
+  the key of a map.
 - **Parameters** can be of a type that contains itself, such as a linked list, a
   tree with a left and a right, or a tree from JSON with a slice of children.
   `prove.MaxLength` says how many can come in a row. For a tree with a slice of
@@ -246,8 +245,14 @@ module, the message names the line of your code that calls it:
   any of those may be equal. A proof covers pointers that go round in a circle
   too, so code that follows them, `[]*Node` included, needs a `prove.Given` that
   says they end. A slice or map never leads back to itself.
-  A type can't have unexported fields from another package, such as `sync.Mutex`.
-  `time.Time` is the exception to that.
+- **Parts of a parameter that a proof can't see into** are fine as long as the
+  code only copies them, or compares them with nil: what an interface other than
+  `error` holds, functions, channels, complex numbers, and fields that another
+  package keeps to itself, such as those of a `sync.Mutex` or a `big.Int`. So a
+  proof can take a `*Server` that has a logger and a mutex. If the code calls such
+  a function, locks the mutex, or prints or compares what the interface holds, the
+  proof fails with "cannot prove", and says which part it was and where. Set that
+  part in the property to go on, as in `s.Log = io.Discard`.
 - **Pointers in the inputs** may be nil, equal, or point inside something else,
   as `h.P = &h.N` or `x = &xs[0]` do, or at a package-level variable that the
   code uses. A proof covers all of these. If callers never do that, say so with

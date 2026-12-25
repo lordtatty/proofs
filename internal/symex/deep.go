@@ -50,6 +50,7 @@ func (d *deepComparison) same(n *node, typ types.Type, a, b value) *term.Term {
 	if name := typ.String(); name == callType || name == matchType {
 		unsupported(d.ex.fn, d.pos, "comparing what is in a "+name) // which has parts that symex doesn't know
 	}
+	a, b = d.ex.seen(n, a, typ, d.pos), d.ex.seen(n, b, typ, d.pos)
 	switch u := typ.Underlying().(type) {
 	case *types.Struct:
 		return d.sameParts(n, a, b, func(i int) types.Type { return u.Field(i).Type() })
@@ -139,7 +140,7 @@ func (d *deepComparison) samePointers(n *node, elem types.Type, a, b *pointerVal
 
 // sameVariables compares what is in two variables of type elem.
 func (d *deepComparison) sameVariables(n *node, elem types.Type, a, b target) *term.Term {
-	if _, ok := a.obj.fixed.(zoneVal); ok {
+	if isZone(a.obj) || isZone(b.obj) {
 		d.limitAt(n, term.True(), "compares what is in two time zones", "compare the times with their Equal method")
 		return term.True()
 	}
@@ -164,12 +165,14 @@ func (d *deepComparison) isWithin(a, b target) bool {
 func (d *deepComparison) sameHeld(n *node, a, b *interfaceVal) *term.Term {
 	same := term.And(a.isNil, b.isNil)
 	d.ex.refuseMockFailure(a, b, d.pos)
+	d.ex.looksInside(n, a, term.Not(b.isNil), d.pos)
+	d.ex.looksInside(n, b, term.Not(a.isNil), d.pos)
 	for _, h := range a.held {
 		for _, other := range b.held {
 			looks := n.when(term.And(h.when, other.when))
 			var equal *term.Term
 			switch {
-			case looks.reach.IsFalse():
+			case looks.reach.IsFalse(), h.typ == unseenHeld, other.typ == unseenHeld:
 				continue
 			case isError(h.typ) && isError(other.typ) && (isUnseen(h.typ) || isUnseen(other.typ)):
 				equal = d.sameErrors(looks, h, other)

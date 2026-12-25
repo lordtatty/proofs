@@ -66,6 +66,9 @@ func (ex *exec) calledValue(n *node, in ssa.CallInstruction, f *funcVal, args []
 		conds = append(conds, c.when)
 	}
 	return ex.eachPath(n, in, conds, func(path *node, i int) value {
+		if f.funcs[i].fn == unseenFunc {
+			return ex.callsUnseen(path, in, "a function that is an input")
+		}
 		return ex.applied(path, in, f.funcs[i], args)
 	})
 }

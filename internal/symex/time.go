@@ -103,8 +103,27 @@ func (in *inputs) time(name string) (value, Input) {
 	in.assume = term.And(in.assume, term.Ult(nanoseconds, term.Int(64, perSecond)))
 	in.assume = term.And(in.assume, term.Or(term.Slt(wall, term.Int(64, 0)), term.Eq(wall, nanoseconds)))
 
-	loc := Input{Name: name + ".loc", IsNil: in.variable(name+".loc is nil", term.Bool)}
-	own := name + ".loc"
+	points, loc := in.zone(name + ".loc")
+	return &compositeVal{parts: []value{wall, ext, points}},
+		Input{Name: name, Parts: []Input{{Name: name + ".wall", Var: wall}, {Name: name + ".ext", Var: ext}, loc}}
+}
+
+// isZonePointer reports whether typ is a pointer to a time.Location, or to a type
+// made from it.
+func isZonePointer(typ types.Type) bool {
+	ptr, ok := typ.Underlying().(*types.Pointer)
+	if !ok {
+		return false
+	}
+	s, ok := ptr.Elem().Underlying().(*types.Struct)
+	return ok && s.NumFields() > 1 && s.Field(0).Pkg() != nil && s.Field(0).Pkg().Path() == "time" &&
+		s.Field(0).Name() == "name" && s.Field(1).Name() == "zone"
+}
+
+// zone returns an unknown pointer to a time zone. It may be nil, one that Go has, or
+// that of any time or pointer before it.
+func (in *inputs) zone(own string) (*pointerVal, Input) {
+	loc := Input{Name: own, IsNil: in.variable(own+" is nil", term.Bool)}
 	others := in.zones.known
 	points := pointerTo(in.zones.named(own))
 	for _, other := range others {
@@ -115,9 +134,7 @@ func (in *inputs) time(name string) (value, Input) {
 		loc.SameAs = append(loc.SameAs, SameAs{When: same, Name: other.name})
 		points = itePointer(same, pointerTo(other.obj), points)
 	}
-	points = itePointer(loc.IsNil, &pointerVal{isNil: term.True()}, points)
-	return &compositeVal{parts: []value{wall, ext, points}},
-		Input{Name: name, Parts: []Input{{Name: name + ".wall", Var: wall}, {Name: name + ".ext", Var: ext}, loc}}
+	return itePointer(loc.IsNil, &pointerVal{isNil: term.True()}, points), loc
 }
 
 // timeCall models functions of package time that read the clock, and gives up on
@@ -204,6 +221,30 @@ func (z *zones) orUTC(l *pointerVal) *pointerVal {
 		return l
 	}
 	return itePointer(l.isNil, pointerTo(z.named(UTCZone)), l)
+}
+
+// comparesZones records that the code asks whether a and b are the same where one is
+// a time zone that is an input, or of one, and the other was made before the
+// property starts, such as by time.FixedZone for a package-level variable. The input
+// may be that one.
+func (ex *exec) comparesZones(n *node, a, b *pointerVal, pos token.Pos) {
+	may := term.False()
+	for _, pair := range [][2]*pointerVal{{a, b}, {b, a}} {
+		for _, zone := range pair[0].targets {
+			for _, made := range pair[1].targets {
+				_, wasThere := ex.t.seenMem[made.obj]
+				wasThere = wasThere || made.obj.fixed != nil && !isZone(made.obj)
+				if isZone(zone.obj) && wasThere {
+					may = term.Or(may, term.And(zone.when, made.when))
+				}
+			}
+		}
+	}
+	ex.limitAt(n, may, Site{
+		Pos:    position(ex.fn, pos),
+		Reason: "the code asks whether a time zone is one made outside the property",
+		Remedy: "compare the names or times instead",
+	})
 }
 
 // hasZone reports whether l may point at a zone that symex can't look inside.

@@ -154,6 +154,9 @@ func eachTerm(v value, f func(*term.Term)) {
 				f(tg.when)
 			}
 		}
+	case *unseenVal:
+		f(v.when)
+		eachTerm(v.since, f)
 	case *interfaceVal:
 		f(v.isNil)
 		for _, h := range v.held {

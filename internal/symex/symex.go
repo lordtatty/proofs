@@ -67,6 +67,9 @@ type Options struct {
 	// MaxTextLength is MaxLength for the bytes of strings. Zero means the same
 	// as MaxLength.
 	MaxTextLength int
+	// Package is the path of the package that the proof is in, if that isn't the
+	// function's own. Fields that it can't use aren't covered.
+	Package string
 	// Deadline is when to give up, with a *TooSlowError. Zero means never.
 	Deadline time.Time
 	// MayFuse says that Go may work out x*y + z for floats as if with one
@@ -125,7 +128,8 @@ type Translation struct {
 	// way, so what they say may not be what running the code does.
 	Guesses []Site
 	// Elsewhere lists when each pointer in Params points at something that isn't
-	// in the inputs, such as a package-level variable.
+	// in the inputs, such as a package-level variable, and when each interface
+	// holds something that only its own package can make.
 	Elsewhere []Site
 
 	// Arrivals says when each piece of code is reached, if Options.Arrivals is set.
@@ -151,7 +155,10 @@ type Input struct {
 	// room for, of which the first Len are real.
 	Keys  []Input
 	Len   *term.Term // a slice's, string's or map's length
-	IsNil *term.Term // whether a slice, map, pointer or error is nil
+	IsNil *term.Term // whether a slice, map, pointer, interface or function is nil
+	// Unseen says that nothing else is known of the value, as the code doesn't look
+	// at it. Then IsNil is only set for an interface or a function.
+	Unseen bool
 	// SameAs is for a pointer. The last that holds says which other pointer it
 	// is equal to, if any does.
 	SameAs []SameAs
@@ -316,7 +323,11 @@ func (t *translator) inputs(fn *ssa.Function) *inputs {
 	if t.opts.MaxTextLength > 0 {
 		text.most, text.remedy = t.opts.MaxTextLength, longTextRemedy
 	}
-	return &inputs{fn: fn, maxLength: t.opts.MaxLength, maxNested: t.deepest, texts: text, mem: memory{}, exists: term.True(), assume: term.True(), spans: t.spans, zones: t.zones, links: t.links, branching: map[types.Type]bool{}, giveUpIfLate: t.giveUpIfLate}
+	pkg := t.opts.Package
+	if pkg == "" && fn.Pkg != nil {
+		pkg = fn.Pkg.Pkg.Path()
+	}
+	return &inputs{fn: fn, pkg: pkg, maxLength: t.opts.MaxLength, maxNested: t.deepest, texts: text, mem: memory{}, exists: term.True(), assume: term.True(), spans: t.spans, zones: t.zones, links: t.links, branching: map[types.Type]bool{}, giveUpIfLate: t.giveUpIfLate}
 }
 
 // translation describes result, which out led to when called with in.
@@ -763,7 +774,7 @@ func (ex *exec) memory(n *node, instr ssa.Instruction) (value, bool) {
 		}
 		return ex.elementAddr(n, in), true
 	case *ssa.Field:
-		return ex.value(n, in.X).(*compositeVal).parts[in.Field], true
+		return ex.seen(n, ex.value(n, in.X).(*compositeVal).parts[in.Field], in.Type(), in.Pos()), true
 	case *ssa.Extract:
 		return ex.value(n, in.Tuple).(*compositeVal).parts[in.Index], true
 	case *ssa.Index:
@@ -856,7 +867,7 @@ func (ex *exec) element(n *node, in *ssa.Index) value {
 	for k := range conds {
 		conds[k] = term.Eq(i, term.Int(64, int64(k)))
 	}
-	return firstWhere(conds, array.parts)
+	return ex.seen(n, firstWhere(conds, array.parts), in.Type(), in.Pos())
 }
 
 func instrPos(instr ssa.Instruction) token.Pos {

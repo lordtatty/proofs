@@ -56,8 +56,11 @@ func (s *simplicity) add(typ reflect.Type, in symex.Input, depth int, isField bo
 	if in.IsNil != nil {
 		s.addNil(typ, in.IsNil, isField)
 	}
-	if typ == timeType {
-		s.addTime(in)
+	if in.Unseen {
+		return
+	}
+	if isMadeWhole(typ) {
+		s.addWhole(typ, in)
 		return
 	}
 	switch typ.Kind() {
@@ -66,9 +69,7 @@ func (s *simplicity) add(typ reflect.Type, in symex.Input, depth int, isField bo
 			s.add(typ.Field(i).Type, p, depth, true)
 		}
 	case reflect.Pointer:
-		for _, same := range in.SameAs {
-			s.flags = append(s.flags, same.When)
-		}
+		s.addSame(in)
 		if in.Inside != nil {
 			s.spots = append(s.spots, in.Inside.Spot)
 		}
@@ -101,8 +102,18 @@ func (s *simplicity) addLength(length *term.Term, depth int) {
 
 // addNil adds whether a value of type typ is nil. An empty slice or map is
 // plainer than a nil one, except in a field, which needn't be shown if it is nil.
+// So is an interface or function.
 func (s *simplicity) addNil(typ reflect.Type, isNil *term.Term, isField bool) {
-	if isField && (typ.Kind() == reflect.Slice || typ.Kind() == reflect.Map) {
+	switch typ.Kind() {
+	case reflect.Slice, reflect.Map, reflect.Func:
+	case reflect.Interface:
+		isField = isField && typ != errorType
+	case reflect.Pointer:
+		isField = isZonePointer(typ)
+	default:
+		isField = false
+	}
+	if isField {
 		isNil = term.Not(isNil)
 	}
 	s.flags = append(s.flags, isNil)

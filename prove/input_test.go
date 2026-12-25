@@ -184,13 +184,12 @@ func TestStructsWithUnexportedFieldsCanBeInputs(t *testing.T) {
 	})
 }
 
-func TestStructsWithUnexportedFieldsOfAnotherPackageAreRefused(t *testing.T) {
-	want := "parameter 1 is time.Location, whose field name is unexported in another package; " +
-		"take simpler parameters and build it in the property"
+func TestATimeZoneByItselfIsRefused(t *testing.T) {
+	const want = "cannot prove: unsupported: an input with a time.Location in it; use a pointer to one"
 	r := newRecorder(t)
 	prove.ForAll(r, func(zone time.Location) bool { return true })
 	prove.Same(r, func(time.Location) bool { return true }, func(time.Location) bool { return true })
-	assert.Equal(t, []string{"prove.ForAll: property " + want, "prove.Same: " + want}, r.errors)
+	assert.Equal(t, []string{want, want}, r.errors)
 }
 
 type codeError int
@@ -255,10 +254,7 @@ func TestErrorsCanBeInputs(t *testing.T) {
 		"string err.Error() may have more than 8 bytes; say": func(t testing.TB) {
 			prove.Same(t, func(err error) bool { return false }, func(err error) bool { return err != nil && len(err.Error()) > 20 })
 		},
-		"parameter 1 is interface {}; ": func(t testing.TB) {
-			prove.ForAll(t, func(x any) bool { return x == nil })
-		},
-		"whose keys are error; keys can't hold pointers or errors": func(t testing.TB) {
+		"whose keys are error; keys can't hold pointers or interfaces": func(t testing.TB) {
 			prove.ForAll(t, func(m map[error]int) bool { return len(m) >= 0 })
 		},
 		"can't compare results of type prove_test.order": func(t testing.TB) {

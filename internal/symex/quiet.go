@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"golang.org/x/tools/go/ssa"
+
+	"github.com/lordtatty/proofs/internal/term"
 )
 
 // printsQuietly gives up if by, which prints v with package fmt, may change something
@@ -18,12 +20,16 @@ func (ex *exec) printsQuietly(n *node, by string, v *interfaceVal, pos token.Pos
 	}
 	var outer types.Type
 	reachableFrom(n.mem, func(inner value) {
+		if u, ok := inner.(*unseenVal); ok && mayHoldAny(u.typ) {
+			ex.seen(n, u, types.Typ[types.Int], pos)
+		}
 		x, ok := inner.(*interfaceVal)
 		if !ok {
 			return
 		}
+		ex.looksInside(n, x, term.True(), pos)
 		for _, h := range x.held {
-			if h.typ == modelledError || h.when.IsFalse() {
+			if h.typ == modelledError || h.typ == unseenHeld || h.when.IsFalse() {
 				continue
 			}
 			what := by + " with a "

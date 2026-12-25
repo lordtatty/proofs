@@ -221,6 +221,9 @@ func differs(a, b value) *term.Term {
 	if a == b {
 		return term.False()
 	}
+	if eitherUnseen(a, b) {
+		return term.True()
+	}
 	switch a := a.(type) {
 	case *term.Term:
 		return term.Not(term.Eq(a, b.(*term.Term)))

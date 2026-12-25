@@ -1,6 +1,7 @@
 package verdict
 
 import (
+	"fmt"
 	"reflect"
 	"time"
 
@@ -8,7 +9,17 @@ import (
 	"github.com/lordtatty/proofs/internal/term"
 )
 
-var timeType = reflect.TypeFor[time.Time]()
+var timeType, zoneType = reflect.TypeFor[time.Time](), reflect.TypeFor[time.Location]()
+
+// isZonePointer reports whether typ is a pointer to a time.Location, or to a type
+// made from it.
+func isZonePointer(typ reflect.Type) bool {
+	return typ.Kind() == reflect.Pointer && typ.Elem().ConvertibleTo(zoneType)
+}
+
+// isMadeWhole reports whether typ is a time or a pointer to a time zone, which
+// aren't made one part at a time.
+func isMadeWhole(typ reflect.Type) bool { return typ == timeType || isZonePointer(typ) }
 
 // The fields of a time.Time. symex makes no time as an input unless they are
 // these.
@@ -57,12 +68,34 @@ func shownTime(v reflect.Value) string {
 	}
 }
 
-// addTime adds a time.Time. The plainest is the zero one.
-func (s *simplicity) addTime(in symex.Input) {
-	wall, ext, loc := in.Parts[timeWall].Var, in.Parts[timeExt].Var, in.Parts[timeLoc]
-	s.flags = append(s.flags, term.Slt(wall, term.Int(64, 0)), term.Not(loc.IsNil))
-	for _, same := range loc.SameAs {
+// shownZone formats a time zone.
+func shownZone(loc *time.Location) string {
+	switch loc {
+	case time.UTC:
+		return symex.UTCZone
+	case time.Local:
+		return symex.LocalZone
+	}
+	return fmt.Sprintf("time.FixedZone(%q, 0)", loc)
+}
+
+// addWhole adds a time.Time or a pointer to a time zone. The plainest are the zero
+// ones.
+func (s *simplicity) addWhole(typ reflect.Type, in symex.Input) {
+	if typ != timeType {
+		s.addSame(in)
+		return
+	}
+	wall, ext := in.Parts[timeWall].Var, in.Parts[timeExt].Var
+	s.flags = append(s.flags, term.Slt(wall, term.Int(64, 0)))
+	s.flags = append(s.flags, term.Not(in.Parts[timeLoc].IsNil))
+	s.addSame(in.Parts[timeLoc])
+	s.sizes = append(s.sizes, wall, ext)
+}
+
+// addSame adds whether in, a pointer, is equal to others.
+func (s *simplicity) addSame(in symex.Input) {
+	for _, same := range in.SameAs {
 		s.flags = append(s.flags, same.When)
 	}
-	s.sizes = append(s.sizes, wall, ext)
 }

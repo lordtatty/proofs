@@ -122,6 +122,7 @@ func (ex *exec) lookup(n *node, in *ssa.Lookup) value {
 		here := ex.holds(n, s, key, typ, in.Pos())
 		found, val = term.Or(found, here), ite(here, s.val, val)
 	}
+	val = ex.seen(n.when(found), val, typ.Elem(), in.Pos())
 	if in.CommaOk {
 		return &compositeVal{parts: []value{val, found}}
 	}
@@ -301,6 +302,7 @@ func (ex *exec) nextEntry(n *node, in *ssa.Next, it *mapIterator) value {
 		next = append(next, term.Or(was, picked[i]))
 	}
 	n.mem[it.at] = &compositeVal{parts: next}
+	val = ex.seen(n.when(more), val, it.typ.Elem(), it.pos)
 	return &compositeVal{parts: []value{term.And(more, inTime), key, val}}
 }
 

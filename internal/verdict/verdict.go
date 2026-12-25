@@ -254,7 +254,7 @@ func (q question) covering(proved Verdict, tooLong *term.Term) (Verdict, error) 
 // inputsIn describes the inputs in model, and any rows of tables that it has.
 func (q question) inputsIn(prop reflect.Value, model term.Env) string {
 	var parts []string
-	if args, inside := goArgs(q.tr, prop, model); len(args) > 0 {
+	if args, inside, isWhole := builtArgs(q.tr, prop, model); len(args) > 0 && isWhole {
 		parts = append(parts, described(q.tr.Params, args, inside))
 	}
 	for _, r := range q.tr.Rows {

@@ -147,6 +147,7 @@ func (ex *exec) textOf(p *pointerVal, pos token.Pos) value {
 // errorIs handles errors.Is(err, target).
 func (ex *exec) errorIs(n *node, in ssa.CallInstruction, err, target *interfaceVal) value {
 	bothNil := term.And(err.isNil, target.isNil)
+	ex.looksInside(n, target, term.Not(err.isNil), in.Pos())
 	start := n.when(term.Not(target.isNil))
 	found := ex.firstError(start, in, err, 0, func(path *node, h held) *term.Term {
 		same := term.False()
@@ -224,10 +225,11 @@ func (ex *exec) firstError(n *node, in ssa.CallInstruction, err *interfaceVal, d
 		})
 		return term.False()
 	}
+	ex.looksInside(n, err, term.True(), in.Pos())
 	found := term.False()
 	conds, mems := []*term.Term{err.isNil}, []memory{n.mem}
 	for _, h := range err.held {
-		if h.when.IsFalse() {
+		if h.when.IsFalse() || h.typ == unseenHeld {
 			continue
 		}
 		path := n.when(h.when)

@@ -26,6 +26,22 @@ type branch struct {
 	Below []branch
 }
 
+// hidden stands for what another package keeps to itself.
+type hidden struct {
+	Number int8
+	Text   string
+	Real   float32
+	Is     bool
+	List   []uint16
+	At     *hidden
+	Two    [2]complex64
+	Made   time.Time
+	Do     func()
+	Any    any
+}
+
+type sealed interface{ secret() }
+
 // describer describes inputs as symex does, with room for two of everything and
 // for two values in a row in a type that contains itself.
 type describer struct {
@@ -56,6 +72,13 @@ func (d describer) variable(name string, width int) *term.Term {
 
 func (d describer) input(name string, typ reflect.Type, deep int) symex.Input {
 	in := symex.Input{Name: name}
+	if typ == reflect.TypeFor[hidden]() || typ.Kind() == reflect.Func || typ.Kind() == reflect.Interface && typ != reflect.TypeFor[error]() {
+		in.Unseen = true
+		if typ.Kind() != reflect.Struct {
+			in.IsNil = d.variable(name+" is nil", 0)
+		}
+		return in
+	}
 	part := func(name string, typ reflect.Type, deep int) { in.Parts = append(in.Parts, d.input(name, typ, deep)) }
 	switch typ.Kind() {
 	case reflect.Struct:
@@ -250,4 +273,75 @@ func TestPointersInsideOtherInputsAreTried(t *testing.T) {
 
 	assert.Regexp(t, `^a = \[.+ .+\], b = &a\[1\]$`, inSlice.Inputs)
 	assert.Regexp(t, `^a = &b\.B, b = &{`, inLater.Inputs)
+}
+
+// A proof that is wrong to think that the code never looks at these.
+func TestProofsAreRunWithJunkInWhatTheyCannotSee(t *testing.T) {
+	for name, prop := range map[string]any{
+		"a number":            func(h hidden) bool { return h.Number == 0 },
+		"text":                func(h hidden) bool { return h.Text == "" },
+		"a float":             func(h hidden) bool { return h.Real == 0 },
+		"a bool":              func(h hidden) bool { return !h.Is },
+		"a list":              func(h hidden) bool { return h.List == nil },
+		"in a list":           func(h hidden) bool { return len(h.List) == 0 || h.List[0] == 0 },
+		"what a pointer has":  func(h hidden) bool { return h.At == nil || h.At.Number == 0 },
+		"a complex number":    func(h hidden) bool { return h.Two[1] == 0 },
+		"a time":              func(h hidden) bool { return h.Made.IsZero() },
+		"beside other inputs": func(x int, h *struct{ In []hidden }) bool { return h == nil || len(h.In) < 2 || !h.In[1].Is || x != 3 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := onSmall(prop, wronglyProved(prop), time.Time{})
+			assert.Equal(t, verdict.InternalError, v.Outcome)
+			assert.Equal(t, "returns false", v.Reason)
+		})
+	}
+}
+
+func TestInterfacesAndFunctionsThatAProofCannotSeePanicWhenCalled(t *testing.T) {
+	for name, tt := range map[string]struct {
+		prop           any
+		inputs, reason string
+	}{
+		"a function": {
+			func(f func(int) int) bool { return f == nil || f(1) == 1 },
+			"a = some func", "panics: a function that is an input was called",
+		},
+		"an interface": {
+			func(s fmt.Stringer) bool { return s == nil || s.String() == "" },
+			"a = some fmt.Stringer", "panics: reflect: StructOf does not support methods of embedded interfaces",
+		},
+		"not nil": {func(x any) bool { return x == nil }, "a = some value", "returns false"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := onSmall(tt.prop, wronglyProved(tt.prop), time.Time{})
+			assert.Equal(t, tt.inputs, v.Inputs)
+			assert.Equal(t, tt.reason, v.Reason)
+		})
+	}
+}
+
+func TestAnInterfaceThatOnlyItsOwnPackageCanFillIsNilInARecheck(t *testing.T) {
+	prop := func(s sealed) bool { return s == nil }
+	assert.Equal(t, verdict.Proved, onSmall(prop, wronglyProved(prop), time.Time{}).Outcome)
+	prop = func(s sealed) bool { return s != nil }
+	assert.Equal(t, "a = nil", onSmall(prop, wronglyProved(prop), time.Time{}).Inputs)
+}
+
+func TestTimeZonesAreTried(t *testing.T) {
+	for want, prop := range map[string]any{
+		"a = nil":                    func(loc *time.Location) bool { return loc != nil },
+		"a = time.UTC":               func(loc *time.Location) bool { return loc != time.UTC },
+		"a = time.Local":             func(loc *time.Location) bool { return loc != time.Local },
+		`a = time.FixedZone("a", 0)`: func(loc *time.Location) bool { return loc == nil || loc == time.UTC || loc == time.Local },
+	} {
+		tr := wronglyProved(prop)
+		tr.Params[0].Parts = nil
+		tr.Params[0].SameAs = nil
+		for _, name := range []string{symex.UTCZone, symex.LocalZone} {
+			when := term.Var("a is "+name, term.Bool)
+			tr.Vars = append(tr.Vars, when)
+			tr.Params[0].SameAs = append(tr.Params[0].SameAs, symex.SameAs{Name: name, When: when})
+		}
+		assert.Equal(t, want, onSmall(prop, tr, time.Time{}).Inputs)
+	}
 }

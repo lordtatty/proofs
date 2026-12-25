@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"unsafe"
 
 	"github.com/stretchr/testify/assert"
 
@@ -24,9 +25,9 @@ func TestTypeNamesAreThoseThatGoPrints(t *testing.T) {
 	r := newRecorder(t)
 	names := func(x int) string {
 		b := byte(x)
-		return fmt.Sprintf("%T %T %T %T %T %T", b, []byte{b}, map[string]any{}, [2]rune{}, &x, []error{})
+		return fmt.Sprintf("%T %T %T %T %T %T %T", b, []byte{b}, map[string]any{}, [2]rune{}, &x, []error{}, []unsafe.Pointer{})
 	}
-	const want = "uint8 []uint8 map[string]interface {} [2]int32 *int []error"
+	const want = "uint8 []uint8 map[string]interface {} [2]int32 *int []error []unsafe.Pointer"
 	assert.Equal(t, want, names(1))
 	prove.ForAll(r, func(x int) { prove.Check(names(x) == want) })
 	assert.Equal(t, []string{"proved for all inputs"}, r.logs)

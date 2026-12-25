@@ -38,11 +38,11 @@ func Same(t testing.TB, f, g any, opts ...Option) {
 		t.Fatalf("prove.Same: cannot find the calling test")
 		return
 	}
-	if err := whyNotComparable(fv, gv, packageOf(pc)); err != nil {
+	if err := whyNotComparable(fv, gv); err != nil {
 		t.Fatalf("prove.Same: %v", err)
 		return
 	}
-	report(t, file, verdictOn(agreement(fv, gv), configured(t, opts), func(finder *locate.Finder) (verdict.Translator, error) {
+	report(t, file, verdictOn(agreement(fv, gv), configured(t, packageOf(pc), opts), func(finder *locate.Finder) (verdict.Translator, error) {
 		first, second, err := finder.Pair(file, line)
 		if err == nil {
 			err = errors.Join(locate.Confirm(first, fv), locate.Confirm(second, gv))
@@ -53,9 +53,8 @@ func Same(t testing.TB, f, g any, opts ...Option) {
 	}))
 }
 
-// whyNotComparable returns why Same can't take f and g, called from package
-// pkg, or nil if it can.
-func whyNotComparable(f, g reflect.Value, pkg string) error {
+// whyNotComparable returns why Same can't take f and g, or nil if it can.
+func whyNotComparable(f, g reflect.Value) error {
 	if f.Kind() != reflect.Func || g.Kind() != reflect.Func {
 		return fmt.Errorf("needs two functions, got %v and %v", typeName(f), typeName(g))
 	}
@@ -71,7 +70,7 @@ func whyNotComparable(f, g reflect.Value, pkg string) error {
 			return fmt.Errorf("can't compare results of type %v; use ForAll and compare them there", out)
 		}
 	}
-	return unsupportedParameter(typ, pkg)
+	return unsupportedParameter(typ)
 }
 
 func typeName(v reflect.Value) string {
@@ -94,10 +93,8 @@ func isPlainData(typ reflect.Type) bool {
 		return true
 	case reflect.Array:
 		return isPlainData(typ.Elem())
-	case reflect.Slice, reflect.Map, reflect.Pointer, reflect.Interface:
-		return false
 	}
-	return unsupportedInput(typ, "") == ""
+	return isScalar(typ)
 }
 
 // agreement returns the property that f and g return the same results.

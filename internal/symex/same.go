@@ -67,6 +67,7 @@ func (t *translator) same(f, g *ssa.Function, opts Options) (*Translation, []*in
 // agree is a == b for two results of type typ, except that a NaN agrees with
 // any other.
 func (ex *exec) agree(n *node, typ types.Type, a, b value) *term.Term {
+	a, b = ex.seen(n, a, typ, ex.fn.Pos()), ex.seen(n, b, typ, ex.fn.Pos())
 	same := term.True()
 	switch u := typ.Underlying().(type) {
 	case *types.Struct:

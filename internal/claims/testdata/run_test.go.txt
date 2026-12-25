@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"math/rand/v2"
+	"net/netip"
 	"os"
 	"reflect"
 	"testing"
@@ -111,6 +113,10 @@ func (m maker) fill(v reflect.Value, deep int, isShared bool) {
 	if isShared {
 		m.made[reflect.PointerTo(typ)] = append(m.made[reflect.PointerTo(typ)], v.Addr())
 	}
+	if typ == reflect.TypeFor[parcel]() {
+		m.fillParcel(v.Addr().Interface().(*parcel), deep, isShared)
+		return
+	}
 	switch typ.Kind() {
 	case reflect.Bool:
 		v.SetBool(m.IntN(2) == 0)
@@ -164,6 +170,18 @@ func (m maker) fill(v reflect.Value, deep int, isShared bool) {
 	default:
 		panic("no values of type " + typ.String())
 	}
+}
+
+func (m maker) fillParcel(p *parcel, deep int, isShared bool) {
+	m.fill(reflect.ValueOf(&p.ID).Elem(), deep, isShared)
+	m.fill(reflect.ValueOf(&p.Next).Elem(), deep, isShared)
+	p.Any = []any{nil, 1, 2, "a", 2.5, []int{1}, errKnown, p.Next}[m.IntN(8)]
+	p.Fn = []func(int) int{nil, double, minus, func(n int) int { p.ID++; return n + 7 }, func(int) int { panic("no") }}[m.IntN(5)]
+	p.Says = []fmt.Stringer{nil, time.Second, big.NewInt(12), noon}[m.IntN(4)]
+	p.Big.SetInt64(int64(m.IntN(3) - 1))
+	p.Addr = []netip.Addr{{}, netip.IPv4Unspecified(), netip.IPv6Unspecified()}[m.IntN(3)]
+	p.Loc = []*time.Location{nil, time.UTC, time.Local, home, time.FixedZone("x", 60)}[m.IntN(5)]
+	p.Room = []chan int{nil, make(chan int), make(chan int, 1)}[m.IntN(3)]
 }
 
 func (m maker) fillPointer(v reflect.Value, deep int) {

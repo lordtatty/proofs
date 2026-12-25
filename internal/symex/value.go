@@ -21,6 +21,8 @@ import (
 //   - *funcVal
 //   - *mapVal, which a map points at
 //   - *deferVal, the calls that a function has deferred
+//   - *unseenVal, for part of an input that can't be known
+//   - unseenThing, which only an unseenHeld points at
 //   - *errorVal, which only a modelledError or inputError points at
 //   - zoneVal, which only a time.Location holds
 //   - *threadsVal, which only threadsAt holds
@@ -178,9 +180,10 @@ func (w whens) at(tg target) (*term.Term, bool) {
 // inputs makes the unknown values a function is called with.
 type inputs struct {
 	fn        *ssa.Function
-	maxLength int   // how many elements each slice or map has room for
-	maxNested int   // likewise, in types that contain themselves by way of one; see limitOn
-	texts     bound // how many bytes each string has room for
+	pkg       string // the path of the package whose test this is for; see hides
+	maxLength int    // how many elements each slice or map has room for
+	maxNested int    // likewise, in types that contain themselves by way of one; see limitOn
+	texts     bound  // how many bytes each string has room for
 
 	exists *term.Term   // when the value being made is part of the input, not past a slice's end
 	vars   []*term.Term // every variable made so far
@@ -194,7 +197,7 @@ type inputs struct {
 	regions  []region       // what they and the slices made so far lead to
 	links    *links         // which of the pointers may point inside something else
 
-	elsewhere []Site       // when a pointer points at something that isn't in the inputs
+	elsewhere []Site       // when the inputs are something that a test can't make
 	errors    []*errorVal  // every error made so far
 	leading   []types.Type // what each pointer, slice or map that leads to the value being made is of
 
@@ -240,7 +243,13 @@ type inputPointer struct {
 // under the given name.
 func (in *inputs) params(names []string) (params []Input, args []value) {
 	for i, p := range in.fn.Params {
+		if m, ok := p.Type().Underlying().(*types.Map); ok {
+			refuseFloatKeys(in.fn, m.Key(), p.Pos())
+		}
 		arg, param := in.value(names[i], p.Type(), p.Pos())
+		if _, ok := arg.(*unseenVal); ok {
+			unsupported(in.fn, p.Pos(), "type "+p.Type().String())
+		}
 		args, params = append(args, arg), append(params, param)
 	}
 	return params, args
@@ -262,14 +271,20 @@ func paramNames(fn *ssa.Function) []string {
 // value returns a value of type typ in which every integer and bool is an
 // unknown, and the description of those unknowns.
 func (in *inputs) value(name string, typ types.Type, pos token.Pos) (value, Input) {
-	if isTime(typ) {
+	switch {
+	case isTime(typ):
 		return in.time(name)
+	case isZonePointer(typ):
+		return in.zone(name)
+	case in.isUnseenKind(typ):
+		return in.unseen(name, typ, kindWhy)
 	}
+	refuseZone(typ)
 	switch u := typ.Underlying().(type) {
 	case *types.Struct:
 		v, desc := &compositeVal{}, Input{Name: name}
 		for f := range u.Fields() {
-			part, partDesc := in.value(name+"."+f.Name(), f.Type(), pos)
+			part, partDesc := in.field(name+"."+f.Name(), f, pos)
 			v.parts, desc.Parts = append(v.parts, part), append(desc.Parts, partDesc)
 		}
 		return v, desc
@@ -286,15 +301,27 @@ func (in *inputs) value(name string, typ types.Type, pos token.Pos) (value, Inpu
 			v.parts, desc.Parts = append(v.parts, part), append(desc.Parts, partDesc)
 		}
 		return v, desc
+	case *types.Interface:
+		if types.Identical(typ, errorType) {
+			return in.err(name, pos)
+		}
+		return in.held(name, typ)
+	case *types.Signature:
+		return in.function(name)
 	}
 	if isString(typ) {
 		return in.text(name, pos)
 	}
-	if types.Identical(typ, errorType) {
-		return in.err(name, pos)
-	}
 	v := in.variable(name, sortOf(in.fn, typ, pos))
 	return v, Input{Name: name, Var: v}
+}
+
+// field is value for the field f of a struct.
+func (in *inputs) field(name string, f *types.Var, pos token.Pos) (value, Input) {
+	if in.hides(f) {
+		return in.unseen(name, f.Type(), hiddenWhy)
+	}
+	return in.value(name, f.Type(), pos)
 }
 
 // pointer returns an unknown pointer of type typ. It is nil, equal to an
@@ -356,6 +383,9 @@ func (in *inputs) pointee(obj *object, name string, elem types.Type, pos token.P
 			Reason: in.tooDeep(elem),
 			Remedy: longInputRemedy,
 		})
+		if !hasZero(elem) {
+			return unseenPart(unseenVal{name: name, typ: elem, why: ", which is further than is covered", remedy: longInputRemedy}), nil
+		}
 		return zeroValue(in.fn, elem, pos), nil
 	}
 	var held value
@@ -543,7 +573,7 @@ func zeroValue(fn *ssa.Function, typ types.Type, pos token.Pos) value {
 	case *types.Struct:
 		v := &compositeVal{}
 		for f := range u.Fields() {
-			v.parts = append(v.parts, zeroValue(fn, f.Type(), pos))
+			v.parts = append(v.parts, zeroPart(fn, f.Type(), pos))
 		}
 		return v
 	case *types.Array:
@@ -557,7 +587,7 @@ func zeroValue(fn *ssa.Function, typ types.Type, pos token.Pos) value {
 }
 
 func zeroArray(fn *ssa.Function, elem types.Type, n int, pos token.Pos) *compositeVal {
-	return &compositeVal{parts: slices.Repeat([]value{zeroValue(fn, elem, pos)}, n)}
+	return &compositeVal{parts: slices.Repeat([]value{zeroPart(fn, elem, pos)}, n)}
 }
 
 // maxArrayLen is the longest array symex takes on; each element is a value of
@@ -575,6 +605,9 @@ func arrayLen(fn *ssa.Function, typ *types.Array, pos token.Pos) int {
 func ite(cond *term.Term, a, b value) value {
 	if a == b {
 		return a
+	}
+	if eitherUnseen(a, b) {
+		return iteUnseen(cond, a, b)
 	}
 	switch a := a.(type) {
 	case *term.Term:
@@ -625,11 +658,13 @@ func firstWhere(conds []*term.Term, vals []value) value {
 
 // equal is a == b for two values of Go type typ, compared at pos in n.
 func (ex *exec) equal(n *node, pos token.Pos, typ types.Type, a, b value) *term.Term {
+	a, b = ex.seen(n, a, typ, pos), ex.seen(n, b, typ, pos)
 	switch u := typ.Underlying().(type) {
 	case *types.Pointer:
 		if isZeroSize(u.Elem()) {
 			unsupported(ex.fn, pos, "comparing pointers to zero-size variables")
 		}
+		ex.comparesZones(n, a.(*pointerVal), b.(*pointerVal), pos)
 		return samePointer(a.(*pointerVal), b.(*pointerVal))
 	case *types.Interface:
 		return ex.sameHeld(n, pos, a.(*interfaceVal), b.(*interfaceVal))

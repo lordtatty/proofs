@@ -73,6 +73,8 @@ func inside(v value) []value {
 		return v.parts
 	case *sliceVal:
 		return []value{v.array}
+	case *unseenVal:
+		return []value{v.since}
 	case *interfaceVal:
 		var held []value
 		for _, h := range v.held {

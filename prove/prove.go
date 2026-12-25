@@ -73,10 +73,15 @@ import (
 //
 // prop must be a function literal or a named function. It returns nothing and
 // calls Check, or returns a bool that must be true. It can take any number of
-// parameters, each an integer, a float, a bool, a string, an error, a
-// time.Time, or a struct, array, slice, map or pointer of these. A type can
-// contain itself, as linked lists and trees do. Any unexported struct fields must
-// be of the test's own package.
+// parameters, of nearly any type. A type can contain itself, as linked lists and
+// trees do.
+//
+// Some parts of a parameter can't be covered: what an interface other than error
+// holds, functions, channels, complex numbers, and struct fields that another
+// package doesn't export, other than those of a time.Time. The code may copy them,
+// and compare interfaces and functions with nil. If it does anything else with one,
+// such as calling the function, the property can't be proved; set that part in the
+// property first.
 //
 // Slices, strings, maps, linked lists and trees are covered up to a maximum
 // length (see MaxLength). No two slices or maps share memory, in one parameter or
@@ -120,11 +125,11 @@ func ForAll(t testing.TB, prop any, opts ...Option) {
 		t.Fatalf("prove.ForAll: cannot find the calling test")
 		return
 	}
-	if err := checkSignature(fv, packageOf(pc)); err != nil {
+	if err := checkSignature(fv); err != nil {
 		t.Fatalf("prove.ForAll: %v", err)
 		return
 	}
-	report(t, file, verdictOn(fv, configured(t, opts), func(f *locate.Finder) (verdict.Translator, error) {
+	report(t, file, verdictOn(fv, configured(t, packageOf(pc), opts), func(f *locate.Finder) (verdict.Translator, error) {
 		fn, err := f.Property(file, line)
 		if err == nil {
 			err = locate.Confirm(fn, fv)
@@ -174,8 +179,8 @@ func verdictUsing(prop reflect.Value, cfg config, finder *locate.Finder, find fu
 	return verdict.Within(cfg.limits(), prop, translate)
 }
 
-func configured(t testing.TB, opts []Option) config {
-	cfg := config{}
+func configured(t testing.TB, pkg string, opts []Option) config {
+	cfg := config{pkg: pkg}
 	if t, ok := t.(*testing.T); ok { // others may not say the name that Go gave the test
 		cfg.test = t.Name()
 	}
@@ -203,6 +208,7 @@ func (c config) limits() verdict.Limits {
 			MaxIterations: c.maxIterations,
 			MaxLength:     c.maxLength,
 			MaxTextLength: c.maxTextLength,
+			Package:       c.pkg,
 			Test:          c.test,
 			MayFuse:       mayFuse,
 			Arrivals:      testing.CoverMode() != "",
@@ -248,6 +254,7 @@ type config struct {
 	recheckAtLeast time.Duration
 	recheckAtMost  time.Duration
 	skipRecheck    bool
+	pkg            string // the path of the package that the proof is in
 	test           string // the name of the test, if t is Go's own
 }
 

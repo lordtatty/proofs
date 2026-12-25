@@ -80,7 +80,7 @@ func (in *inputs) within(typ types.Type, pos token.Pos, build func()) {
 func (in *inputs) branches(typ types.Type) bool {
 	known, ok := in.branching[typ]
 	if !ok {
-		known = branches(typ)
+		known = in.leadsToSeveral(typ)
 		in.branching[typ] = known
 	}
 	return known
@@ -88,9 +88,9 @@ func (in *inputs) branches(typ types.Type) bool {
 
 func nameOf(typ types.Type) string { return types.TypeString(typ, (*types.Package).Name) }
 
-// branches reports whether typ contains itself by way of a slice or map, so that
+// leadsToSeveral reports whether typ contains itself by way of a slice or map, so that
 // each one may lead to several more.
-func branches(typ types.Type) bool {
+func (in *inputs) leadsToSeveral(typ types.Type) bool {
 	type step struct {
 		typ    types.Type
 		spread bool // whether a slice or map led here from typ
@@ -102,7 +102,7 @@ func branches(typ types.Type) bool {
 			return false
 		}
 		seen = append(seen, step{from, spread})
-		return slices.ContainsFunc(partTypes(from), func(part types.Type) bool {
+		return slices.ContainsFunc(in.seenPartTypes(from), func(part types.Type) bool {
 			spread := spread || isSliceOrMap(from)
 			return spread && types.Identical(part, typ) || leadsBack(part, spread)
 		})
@@ -116,6 +116,24 @@ func isSliceOrMap(typ types.Type) bool {
 		return true
 	}
 	return false
+}
+
+// seenPartTypes is partTypes without those that no variables are made for.
+func (in *inputs) seenPartTypes(typ types.Type) []types.Type {
+	if in.isUnseenKind(typ) || isZonePointer(typ) {
+		return nil
+	}
+	s, ok := typ.Underlying().(*types.Struct)
+	if !ok {
+		return partTypes(typ)
+	}
+	var parts []types.Type
+	for f := range s.Fields() {
+		if !in.hides(f) {
+			parts = append(parts, f.Type())
+		}
+	}
+	return parts
 }
 
 // partTypes returns the types that typ is made up of or leads to. It leaves out

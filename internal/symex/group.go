@@ -62,6 +62,11 @@ func (ex *exec) group(c modelledCall) target {
 	if len(p.targets) != 1 || !p.targets[0].when.IsTrue() || !p.isNil.IsFalse() || p.targets[0].obj.fixed != nil {
 		unsupported(ex.fn, c.pos(), "a group of goroutines that may be one of several, or nil")
 	}
+	reachableFrom(memory{}, func(v value) {
+		if isUnseenVal(v) {
+			unsupported(ex.fn, c.pos(), "a group of goroutines that is in an input")
+		}
+	}, c.n.mem.peek(p.targets[0]))
 	return p.targets[0]
 }
 
@@ -261,6 +266,9 @@ func (ex *exec) groupWithContext(c modelledCall) value {
 // parent may be a context that can end for a reason that symex doesn't know of.
 func (ex *exec) contextType(parent *interfaceVal, pos token.Pos) types.Type {
 	for _, h := range parent.held {
+		if h.typ == unseenHeld {
+			unsupported(ex.fn, pos, "errgroup.WithContext with a context that is an input")
+		}
 		switch h.typ.String() {
 		case "context.backgroundCtx", "context.todoCtx", "*context.cancelCtx":
 		default:

@@ -278,11 +278,10 @@ func (m memory) peekIfThere(tg target) value {
 	}
 	v := m.peek(target{obj: tg.obj})
 	for _, i := range tg.path {
-		parts := v.(*compositeVal).parts
-		if i >= len(parts) {
+		if whole, ok := v.(*compositeVal); ok && i >= len(whole.parts) {
 			return nil
 		}
-		v = parts[i]
+		v = partOf(v, i)
 	}
 	return v
 }

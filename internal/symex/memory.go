@@ -123,7 +123,7 @@ func (m memory) peek(tg target) value {
 		v = tg.obj.fixed
 	}
 	for _, i := range tg.path {
-		v = v.(*compositeVal).parts[i]
+		v = partOf(v, i)
 	}
 	return v
 }
@@ -133,7 +133,7 @@ func replaced(whole value, path []int, v value) value {
 	if len(path) == 0 {
 		return v
 	}
-	parts := append([]value{}, whole.(*compositeVal).parts...)
+	parts := append([]value{}, inParts(whole).parts...)
 	parts[path[0]] = replaced(parts[path[0]], path[1:], v)
 	return &compositeVal{parts: parts}
 }

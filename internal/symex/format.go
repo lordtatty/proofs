@@ -228,17 +228,23 @@ func (p *printer) argText(arg *interfaceVal, part formatPart) *sliceVal {
 	if part.verb == 'v' || part.verb == 'T' {
 		text = p.padded(p.constant("<nil>"), part)
 	}
-	for _, h := range arg.held {
+	for _, h := range p.seen(arg) {
 		text = iteSlice(h.when, p.heldText(h, part, false), text)
 	}
 	return text
+}
+
+// seen returns what arg holds that can be printed.
+func (p *printer) seen(arg *interfaceVal) []held {
+	p.ex.looksInside(p.n, arg, term.True(), p.in.Pos())
+	return slices.DeleteFunc(slices.Clone(arg.held), func(h held) bool { return h.typ == unseenHeld })
 }
 
 // typedValue is arg as fmt writes it after a format that doesn't use it, such
 // as int=1. Unlike after a mistake, fmt uses methods such as String.
 func (p *printer) typedValue(arg *interfaceVal) *sliceVal {
 	text := p.constant("<nil>")
-	for _, h := range arg.held {
+	for _, h := range p.seen(arg) {
 		text = iteSlice(h.when, p.heldTypedValue(h, formatPart{precision: -1}, false), text)
 	}
 	return text
@@ -261,6 +267,9 @@ func typeName(typ types.Type) string {
 func writtenName(typ types.Type) (string, bool) {
 	switch t := types.Unalias(typ).(type) {
 	case *types.Basic:
+		if t.Kind() == types.UnsafePointer {
+			return "unsafe.Pointer", true // which package types calls just Pointer
+		}
 		return types.Typ[t.Kind()].Name(), true // uint8 for byte, and int32 for rune
 	case *types.Named:
 		isGo := t.Obj().Pkg() != nil || types.Identical(t, errorType) // and not one of symex's own, such as modelledError

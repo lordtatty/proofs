@@ -149,6 +149,7 @@ func (ex *exec) mockExpects(c modelledCall) value {
 	isFunc := term.False()
 	given := c.args[2].(*sliceVal)
 	for i, arg := range ex.elements(n, given, anyType, c.pos()) {
+		ex.looksInside(n, arg.(*interfaceVal), term.True(), c.pos())
 		for _, h := range arg.(*interfaceVal).held {
 			_, ok := h.typ.Underlying().(*types.Signature)
 			if ok && h.typ != mockFailure && h.typ != runtimeError { // which aren't what they seem

@@ -140,5 +140,5 @@ func (ex *exec) loaded(n *node, p *pointerVal, elem types.Type, pos token.Pos) v
 		return zeroValue(ex.fn, elem, pos)
 	}
 	ex.follow(n, p, pos)
-	return n.mem.load(p)
+	return ex.seen(n, n.mem.load(p), elem, pos)
 }

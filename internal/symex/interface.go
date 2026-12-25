@@ -62,6 +62,8 @@ func iteInterface(cond *term.Term, a, b *interfaceVal) *interfaceVal {
 func (ex *exec) sameHeld(n *node, pos token.Pos, a, b *interfaceVal) *term.Term {
 	same := term.And(a.isNil, b.isNil)
 	ex.refuseMockFailure(a, b, pos)
+	ex.looksInside(n, a, term.Not(b.isNil), pos)
+	ex.looksInside(n, b, term.Not(a.isNil), pos)
 	for _, pair := range [][2]*interfaceVal{{a, b}, {b, a}} {
 		input, _ := pair[0].of(inputError)
 		for _, h := range pair[1].held {
@@ -72,7 +74,7 @@ func (ex *exec) sameHeld(n *node, pos token.Pos, a, b *interfaceVal) *term.Term 
 	}
 	for _, h := range a.held {
 		other, ok := b.of(h.typ)
-		if !ok {
+		if !ok || h.typ == unseenHeld {
 			continue
 		}
 		if h.typ == runtimeError {
@@ -113,6 +115,7 @@ func (ex *exec) asserted(n *node, in *ssa.TypeAssert) value {
 // askedFor records that code asks whether x holds a typ, or something with the
 // methods of the interface typ. An error that is an input might.
 func (ex *exec) askedFor(n *node, x *interfaceVal, typ types.Type, pos token.Pos) {
+	ex.looksInside(n, x, term.True(), pos)
 	input, _ := x.of(inputError)
 	might := isError(typ)
 	if types.IsInterface(typ) {
@@ -178,6 +181,9 @@ func (ex *exec) invoked(n *node, in ssa.CallInstruction, x *interfaceVal, method
 }
 
 func (ex *exec) methodOf(n *node, in ssa.CallInstruction, h held, method *types.Func, args []value) value {
+	if h.typ == unseenHeld {
+		return ex.callsUnseen(n, in, "a method of what "+unseenName(h)+" holds")
+	}
 	if h.typ == runtimeError {
 		unsupported(ex.fn, in.Pos(), "the text of a runtime error")
 	}

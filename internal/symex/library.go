@@ -79,11 +79,11 @@ func (ex *exec) builderCall(c modelledCall) (value, bool) {
 	case "(*strings.Builder).Cap":
 		b := c.args[0].(*pointerVal)
 		ex.panicAt(n, b.isNil, pos, "nil pointer dereference")
-		return ex.builderCap(n, n.mem.load(b.field(builderBuf)).(*sliceVal), pos), true
+		return ex.builderCap(n, ex.builderBuf(n, b, pos), pos), true
 	case "(*strings.Builder).String":
 		b := c.args[0].(*pointerVal)
 		ex.panicAt(n, b.isNil, pos, "nil pointer dereference")
-		built := n.mem.load(b.field(builderBuf)).(*sliceVal)
+		built := ex.builderBuf(n, b, pos)
 		return newString(ex.elements(n, built, byteType, pos), built.len), true
 	}
 	return nil, false
@@ -202,12 +202,17 @@ func (ex *exec) repeated(n *node, s *sliceVal, count *term.Term, pos token.Pos) 
 // The fields of a strings.Builder.
 const builderAddr, builderBuf = 0, 1
 
+// builderBuf returns what the strings.Builder b holds.
+func (ex *exec) builderBuf(n *node, b *pointerVal, pos token.Pos) *sliceVal {
+	return ex.seen(n, n.mem.load(b.field(builderBuf)), types.NewSlice(byteType), pos).(*sliceVal)
+}
+
 // builderInUse handles writing to the strings.Builder b, which panics if it is
 // a copy of one that was written to before.
 func (ex *exec) builderInUse(n *node, b *pointerVal, pos token.Pos) {
 	ex.panicAt(n, b.isNil, pos, "nil pointer dereference")
 	addr := b.field(builderAddr)
-	was := n.mem.load(addr).(*pointerVal)
+	was := ex.seen(n, n.mem.load(addr), types.NewPointer(types.Typ[types.Int]), pos).(*pointerVal)
 	ex.panicSaying(n, term.Not(term.Or(was.isNil, samePointer(was, b))), pos, "strings: illegal use of non-zero Builder copied by value")
 	n.mem.store(addr, b)
 }
@@ -220,7 +225,7 @@ func (ex *exec) growBuilder(n *node, b *pointerVal, size *term.Term, pos token.P
 		Reason: "strings.Builder grows by more than 1 GB",
 		Remedy: "limit the inputs with prove.Given",
 	})
-	grown := *n.mem.load(b.field(builderBuf)).(*sliceVal)
+	grown := *ex.builderBuf(n, b, pos)
 	short := term.Slt(term.Sub(grown.cap, grown.len), size)
 	room := &object{name: "Builder", grows: true}
 	n.mem[room] = &compositeVal{}

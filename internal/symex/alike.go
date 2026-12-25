@@ -224,6 +224,9 @@ func (al *alike) sameValue(a, b value) bool {
 	if a == b {
 		return true
 	}
+	if eitherUnseen(a, b) {
+		return false
+	}
 	switch a := a.(type) {
 	case *term.Term:
 		return al.of(a) == al.of(b.(*term.Term))

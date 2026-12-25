@@ -28,7 +28,7 @@ var forms = map[string][]string{
 		"sum(stable({[]int}))", "order({[]item})", "len([]rune({string}))", "len(fmt.Sprintf(\"%5d|%-4d|%03d\", {int8}, {int8}, {int8}))", "len(fmt.Sprint({int8}, {string}, {int8}))",
 		"flag({bool})", "flag({bool})*2 + flag({bool})", "recovered(func() { {do} })", "called(func() { {do} })", "int({float64})", "half({float64} * {float64})", "follow({=pointers}[0])", "follow({=pointers}[1])",
 		"held({*holder})", "held({*holder})",
-		"strings.Compare({string}, {string})", "[2]int(append({[]int}, {int}, {int}))[1]", "sum(append([]int(nil), {[]int}...))", "len(packaged)", "packaged[1]", "fixed", "packagedM[{string}]", "{=array}[1]", "{=array}[{int}&1]",
+		"strings.Compare({string}, {string})", "[2]int(append({[]int}, {int}, {int}))[1]", "sum(append([]int(nil), {[]int}...))", "len(packaged)", "packaged[1]", "fixed", "packagedM[{string}]", "weigh(&{=parcel})", "weigh({*parcel})", "weigh(&{=parcel})", "{parcel}.ID", "use(&{=parcel}, {int})", "use({*parcel}, {int})", "numberIn({=parcel}.Any)", "numberIn({=parcel}.ID)", "{=parcel}.Addr.BitLen()", "{=array}[1]", "{=array}[{int}&1]",
 	},
 	"bool": {
 		"true", "{int} < {int}", "{int} == {int}", "{int} >= {int}", "{int} <= {int}", "{=int} != {int}",
@@ -39,6 +39,7 @@ var forms = map[string][]string{
 		"strings.EqualFold({string}, {string})", "append([]int(nil), {[]int}...) == nil", "strings.HasPrefix({string}, {string})", "strings.HasSuffix({string}, {string})", "strings.Contains({string}, {string})",
 		"{*int} == {*int}", "{=*int} == {=*int}", "{=*int} == {=*int}", "{*int} == nil", "{*chain} == {*chain}", "{[]int} == nil", "{map} == nil", "{error} == nil", "errors.Is({error}, errKnown)", "{error} == errKnown",
 		"{time}.Before({time})", "{time}.Equal({time})", "{time}.IsZero()", "{time} == {time}", "{float64} < {float64}", "{float64} == {float64}",
+		"{=parcel}.Any == nil", "{=parcel}.Fn == nil", "{parcel}.Any == any({int})", "{=parcel}.Any == {=parcel}.Any", "{=parcel}.Says == nil", "{=parcel}.Addr == {=parcel}.Addr", "{=parcel}.Addr == homeAddr", "{=parcel}.Loc == time.UTC", "{=parcel}.Loc == home", "{=parcel}.Loc == nil", "{=parcel}.Loc == {=parcel}.Loc", "{=parcel}.Room == nil", "reflect.DeepEqual({=parcel}, {=parcel})", "{=*parcel} == {=*parcel}",
 		"{=row}.over({int})", "{=row}.name == {string}", "{=pointers}[0] == {=pointers}[1]", "{=row}.at == {*int}", "{=row}.at == {=row}.at", "{*int} == {=base}", "{*holder} == {*holder}", "{int8} < {int8}", "{uint8} <= {uint8}", "{int8} == {int8}", "{time}.After({time})", "{=rows}[0].at == {=row}.at",
 	},
 	"string": {
@@ -62,6 +63,8 @@ var forms = map[string][]string{
 	"tree":     {"(tree{})", "(tree{Size: {int}})", "(tree{{int}, []tree{{tree}, {tree}}})", "grown({tree}, {int})"},
 	"*chain":   {"(*chain)(nil)", "(&chain{Cost: {int}})", "(&chain{{int}, {*chain}})"},
 	"*holder":  {"(*holder)(nil)", "(&holder{N: {int}})", "(&holder{{int}, {*int}})"},
+	"parcel":   {"(parcel{})", "(parcel{ID: {int}})", "(parcel{ID: {int}, Any: {int}, Fn: {func}, Loc: home})", "(parcel{ID: {int}, Next: {*parcel}, Says: time.Duration({int})})", "readdressed({parcel}, {int})", "or({bool}, {parcel}, {parcel})"},
+	"*parcel":  {"(*parcel)(nil)", "(&parcel{ID: {int}})", "&{=parcel}", "{=parcel}.Next"},
 	"error":    {"error(nil)", "errKnown", "errors.New({string})", `fmt.Errorf("wrapped: %w", {error})`},
 	"time":     {"noon", "(time.Time{})", "{time}.Add(time.Hour)", "{time}.Add(time.Duration({int8}) * time.Second)", "{time}.UTC()", "time.Now()"},
 	"int8":     {"int8({=int})", "{int8} + {int8}"},
@@ -89,6 +92,8 @@ var themes = [][]string{
 	{"*chain", "*int"},
 	{"*holder", "*int", "[]int", "base"},
 	{"time", "int8"},
+	{"parcel", "*parcel", "func"},
+	{"parcel", "*parcel"},
 	{"float64", "int8"},
 	{"int8", "uint8"},
 	{"[]int", "*int", "map", "item", "string"},
@@ -110,6 +115,7 @@ var outsideThemes = [][]string{
 var actions = []string{
 	"{=int} = {int}", "{=int} += {int}", "{=int} -= {int}", "{=int}, {=int} = {int}, {int}",
 	"{=[]int}[0] = {int}", "{=[]int}[1]++", "{=[]int} = {[]int}", "{=[]int} = append({=[]int}, {int})", "copy({=[]int}, {[]int})", "slices.Reverse({=[]int})", "slices.Sort({=[]int})",
+	"{=parcel}.Fn = {func}", "{=parcel}.Any = {int}", "{=parcel}.Any = {=parcel}.Any", "{=parcel} = {parcel}", "{=parcel}.ID = {int}", "{=parcel}.Big, {=parcel}.Addr = {=parcel}.Big, homeAddr", "if {=*parcel} != nil {\n*{=*parcel} = {parcel}\n}",
 	"{=item}.ID = {int}", "{=item}.Sizes = {[]int}", "{=item}.Sizes[0] = {int}", "{=item}.Name = {string}",
 	"{=string} = {string}", "{=string} += {string}", "{=map}[{string}] = {int}", "delete({=map}, {string})", "clear({=map})",
 	"*{=*int} = {int}", "{=*int} = {*int}", "put({=*holder}, {int}, {int})", "put({=*holder}, {int}, {int})", "if {=*chain} != nil {\n{=*chain}.Cost = {int}\n}", "{=tree}.Below = append(slices.Clone({=tree}.Below), {tree})", "{=tree}.Below[0].Size = {int}",

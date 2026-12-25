@@ -34,7 +34,7 @@ type Limits struct {
 // Go's coverage what the proof reaches.
 func Within(limits Limits, prop reflect.Value, translate Translator) (Verdict, error) {
 	v, gaveUp, err := limits.attempt(prop, translate)
-	if gaveUp && takesLength(prop.Type(), true) {
+	if gaveUp && takesLength(prop.Type(), limits.Translation.Package, true) {
 		return limits.shorter(prop, translate, v)
 	}
 	return v, err
@@ -77,7 +77,7 @@ func (l Limits) attempt(prop reflect.Value, translate Translator) (v Verdict, ga
 // prop, or no input is any longer, the verdict is that instead.
 func (l Limits) shorter(prop reflect.Value, translate Translator, gaveUp Verdict) (Verdict, error) {
 	limit, option := &l.Translation.MaxLength, "MaxLength"
-	if l.Translation.MaxTextLength > 0 && !takesLength(prop.Type(), false) {
+	if l.Translation.MaxTextLength > 0 && !takesLength(prop.Type(), l.Translation.Package, false) {
 		limit, option = &l.Translation.MaxTextLength, "MaxTextLength"
 	}
 	longest, proved := *limit, 0
@@ -85,7 +85,7 @@ func (l Limits) shorter(prop reflect.Value, translate Translator, gaveUp Verdict
 		longest = symex.DefaultMaxLength
 	}
 	last, of := longest-1, fmt.Sprintf(" of %d", longest)
-	if l.Translation.MaxLength <= 0 && limit == &l.Translation.MaxLength && takesNested(prop.Type()) {
+	if l.Translation.MaxLength <= 0 && limit == &l.Translation.MaxLength && takesNested(prop.Type(), l.Translation.Package) {
 		last, of = symex.DefaultMaxNested, "" // more would make those types bigger than they were
 	}
 	l.isRetry = true

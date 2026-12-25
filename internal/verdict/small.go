@@ -44,9 +44,10 @@ type smallInputs struct {
 	numbers map[int][]uint64 // those the code uses, by their width in bits
 	choices choices
 
-	env  term.Env
-	like term.Env        // an input to stay close to, or nil
-	made map[string]bool // the pointers in env that point at something
+	env      term.Env
+	hidesAny bool            // whether part of the inputs is unseen
+	like     term.Env        // an input to stay close to, or nil
+	made     map[string]bool // the pointers in env that point at something
 
 	// For pointers that point inside something else. room is how many parts there
 	// are of what each pointer or slice leads to, or a lot for a pointer. Those that
@@ -140,13 +141,23 @@ func (s *smallInputs) make() {
 		s.fill(s.prop.Type().In(i), p)
 	}
 	s.pointInside()
+	if s.hidesAny {
+		s.env[junkVar] = uint64(s.choices.of(2))
+	}
 }
 
 // fill chooses the variables of in, a value of type typ. It goes through them in
 // the same order as builder.
 func (s *smallInputs) fill(typ reflect.Type, in symex.Input) {
-	if typ == timeType {
+	switch {
+	case in.Unseen:
+		s.fillUnseen(typ, in)
+		return
+	case typ == timeType:
 		s.fillTime(in)
+		return
+	case isZonePointer(typ):
+		s.fillZone(in)
 		return
 	}
 	switch typ.Kind() {
@@ -285,7 +296,7 @@ func (s *smallInputs) oneOf(flags []*term.Term, orNone bool) bool {
 
 // fillTime makes in the zero time, or one close to now, in any time zone.
 func (s *smallInputs) fillTime(in symex.Input) {
-	wall, ext, loc := in.Parts[timeWall].Var, in.Parts[timeExt].Var, in.Parts[timeLoc]
+	wall, ext := in.Parts[timeWall].Var, in.Parts[timeExt].Var
 	if s.like != nil && s.stays() {
 		s.env[wall.Name()], s.env[ext.Name()] = s.like[wall.Name()], s.like[ext.Name()]
 	} else {
@@ -294,15 +305,21 @@ func (s *smallInputs) fillTime(in symex.Input) {
 		chosen := times[s.choices.of(len(times))]
 		s.env[wall.Name()], s.env[ext.Name()] = chosen[0], chosen[1]
 	}
-	if !s.isNil(loc) {
-		var zones []*term.Term
-		for _, same := range loc.SameAs {
-			if s.made[same.Name] || same.Name == symex.UTCZone || same.Name == symex.LocalZone {
-				zones = append(zones, same.When)
-			}
-		}
-		s.made[loc.Name] = !s.oneOf(zones, true)
+	s.fillZone(in.Parts[timeLoc])
+}
+
+// fillZone makes in, a pointer to a time zone, nil or any that there is.
+func (s *smallInputs) fillZone(in symex.Input) {
+	if s.isNil(in) {
+		return
 	}
+	var zones []*term.Term
+	for _, same := range in.SameAs {
+		if s.made[same.Name] || same.Name == symex.UTCZone || same.Name == symex.LocalZone {
+			zones = append(zones, same.When)
+		}
+	}
+	s.made[in.Name] = !s.oneOf(zones, true)
 }
 
 func (s *smallInputs) isNil(in symex.Input) bool {

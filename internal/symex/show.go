@@ -96,6 +96,12 @@ func (s *shower) shown(v value, typ types.Type) Shown {
 	if s.room--; s.room < 0 {
 		return leftOut()
 	}
+	if u, ok := v.(*unseenVal); ok {
+		if u.since == nil || s.is(u.when) {
+			return leftOut()
+		}
+		v = u.since
+	}
 	if isTime(typ) {
 		return s.time(v.(*compositeVal))
 	}
@@ -306,6 +312,9 @@ func (s *shower) held(v *interfaceVal) Shown {
 		}
 		if h.typ == modelledError || h.typ == inputError || h.typ == runtimeError {
 			return s.err(h.val)
+		}
+		if h.typ == unseenHeld {
+			return whole("what " + unseenName(h) + " holds")
 		}
 		part := s.shown(h.val, h.typ)
 		name := types.TypeString(h.typ, (*types.Package).Name)

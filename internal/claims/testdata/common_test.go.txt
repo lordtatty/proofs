@@ -3,6 +3,8 @@ package claims
 import (
 	"errors"
 	"fmt"
+	"math/big"
+	"net/netip"
 	"slices"
 	"sort"
 	"time"
@@ -35,6 +37,62 @@ type box struct {
 type chain struct {
 	Cost int
 	Next *chain
+}
+
+// parcel has parts that a proof can't see into when it is an input.
+type parcel struct {
+	ID   int
+	Any  any
+	Fn   func(int) int
+	Says fmt.Stringer
+	Big  big.Int
+	Addr netip.Addr
+	Loc  *time.Location
+	Room chan int
+	Next *parcel
+}
+
+// weigh reads only what a proof can see.
+func weigh(p *parcel) int {
+	if p == nil {
+		return -1
+	}
+	n := p.ID*8 + flag(p.Any == nil)*4 + flag(p.Fn == nil)*2 + flag(p.Says == nil)
+	if p.Next != nil {
+		n += p.Next.ID
+	}
+	return n
+}
+
+// use calls what p holds, if anything.
+func use(p *parcel, n int) int {
+	switch {
+	case p == nil:
+		return -1
+	case p.Fn != nil:
+		return p.Fn(n)
+	case p.Says != nil:
+		return len(p.Says.String())
+	}
+	return p.Big.Sign()
+}
+
+func numberIn(x any) int {
+	switch x := x.(type) {
+	case nil:
+		return 0
+	case int:
+		return x
+	case string:
+		return len(x)
+	}
+	return -9
+}
+
+func readdressed(p parcel, to int) parcel {
+	p.ID, p.Any, p.Fn = to, p.Fn == nil, double
+	p.Big = big.Int{}
+	return p
 }
 
 type row struct {
@@ -236,4 +294,6 @@ var (
 	noon      = time.Unix(1577880000, 0).UTC()
 	packaged  = []int{4, 5}
 	packagedM = map[string]int{"a": 3}
+	home      = time.FixedZone("home", 3600)
+	homeAddr  = netip.Addr{}
 )

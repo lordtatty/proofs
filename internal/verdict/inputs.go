@@ -22,9 +22,10 @@ func goArgs(tr *symex.Translation, prop reflect.Value, model term.Env) (args []r
 	return args, inside
 }
 
-// builtArgs is goArgs, and also says whether every map has as many entries as
-// model says. One may not if model gives it the same key twice, which only a model
-// from the solver never does.
+// builtArgs is goArgs, and also says whether args are all that model says. They
+// aren't if an interface that is nil in args should hold something, but only its own
+// package can make that. Nor are they if a map has fewer entries, as model gives it
+// the same key twice, which a model from the solver never does.
 func builtArgs(tr *symex.Translation, prop reflect.Value, model term.Env) (args []reflect.Value, inside map[variable]string, isWhole bool) {
 	args = make([]reflect.Value, len(tr.Params))
 	b := newBuilder(model)
@@ -93,9 +94,9 @@ func (s shower) shown(name string, v reflect.Value) string {
 		return "[" + strings.Join(elems, " ") + "]"
 	case reflect.Pointer:
 		return s.shownPointer(name, v)
-	case reflect.Interface:
-		if v.IsNil() {
-			return "nil"
+	case reflect.Interface, reflect.Func:
+		if v.IsNil() || v.Type() != errorType {
+			return shownUnseen(v)
 		}
 		return "errors.New(" + strconv.Quote(v.Elem().Elem().Field(0).String()) + ")"
 	case reflect.Map:
@@ -130,8 +131,11 @@ func isZero(v reflect.Value) bool {
 // shownPointer is shown for a pointer: by the name of an earlier one equal
 // to it, if there is one.
 func (s shower) shownPointer(name string, v reflect.Value) string {
-	if v.IsNil() {
+	switch {
+	case v.IsNil():
 		return "nil"
+	case isZonePointer(v.Type()):
+		return shownZone((*time.Location)(v.UnsafePointer()))
 	}
 	if text, ok := s.inside[variableAt(v)]; ok {
 		return text
@@ -177,7 +181,7 @@ type builder struct {
 	room   map[string]reflect.Value
 	inside map[variable]string // see described
 
-	isMissing *bool // whether some map has fewer entries than model says
+	isMissing *bool // whether part of what model says is missing; see builtArgs
 }
 
 // variable is a variable in memory. A struct and its first field have the same
@@ -207,7 +211,7 @@ func (b builder) is(cond *term.Term) bool { return cond != nil && term.Eval(cond
 // makeRoom makes every variable that the value of type typ that in describes
 // leads to, for b.room.
 func (b builder) makeRoom(typ reflect.Type, in symex.Input) {
-	if typ == timeType || b.is(in.IsNil) {
+	if in.Unseen || isMadeWhole(typ) || b.is(in.IsNil) {
 		return
 	}
 	switch typ.Kind() {
@@ -216,7 +220,7 @@ func (b builder) makeRoom(typ reflect.Type, in symex.Input) {
 			b.makeRoom(typ.Field(i).Type, p)
 		}
 	case reflect.Pointer:
-		if b.isEqual(in) || b.spot(in) > 0 {
+		if !b.hasOwn(in) {
 			return
 		}
 		b.room[in.Name] = reflect.New(typ.Elem())
@@ -241,9 +245,11 @@ func (b builder) makeRoom(typ reflect.Type, in symex.Input) {
 	}
 }
 
-// isEqual reports whether in is a pointer equal to an earlier one.
-func (b builder) isEqual(in symex.Input) bool {
-	return slices.ContainsFunc(in.SameAs, func(same symex.SameAs) bool { return b.is(same.When) })
+// hasOwn reports whether in, a pointer, points at a variable of its own: not the
+// same one as an earlier pointer, or part of something else.
+func (b builder) hasOwn(in symex.Input) bool {
+	isEqual := slices.ContainsFunc(in.SameAs, func(same symex.SameAs) bool { return b.is(same.When) })
+	return !isEqual && b.spot(in) == 0
 }
 
 // spot returns which of in.Inside.Parts the pointer in points at, counting from
@@ -281,11 +287,14 @@ func (b builder) pointInside(elem reflect.Type, part symex.Inside) reflect.Value
 // value builds the Go value of type typ that in describes.
 func (b builder) value(typ reflect.Type, in symex.Input) reflect.Value {
 	v := reflect.New(typ).Elem()
-	if typ == timeType {
+	switch {
+	case in.Unseen:
+		b.setUnseen(v, in)
+	case typ == timeType:
 		b.setTime(v, in)
-		return v
-	}
-	if !b.setComposite(v, in) {
+	case isZonePointer(typ):
+		v.Set(reflect.ValueOf(b.zone(in)).Convert(typ))
+	case !b.setComposite(v, in):
 		b.setScalar(v, in)
 	}
 	return v

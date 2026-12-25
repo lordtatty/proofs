@@ -70,6 +70,7 @@ func (u mutexUse) method(name string) string {
 type mutexState struct {
 	mutex    *pointerVal // 1 while it is locked
 	readers  *pointerVal // how many have locked it with RLock, or nil if it can't be
+	count    *term.Term  // what readers points at
 	isLocked *term.Term
 	isRead   *term.Term
 }
@@ -82,7 +83,7 @@ func (ex *exec) mutexOf(u mutexUse) mutexState {
 	for _, tg := range m.targets {
 		n.mem.used(tg, locks)
 	}
-	field := func(path ...string) (*pointerVal, *term.Term) {
+	field := func(path ...string) (at *pointerVal, holds *term.Term) {
 		p, typ := m, u.typ
 		for _, name := range path {
 			i := fieldCalled(typ, name)
@@ -92,18 +93,22 @@ func (ex *exec) mutexOf(u mutexUse) mutexState {
 			p, typ = p.field(i), typ.Underlying().(*types.Struct).Field(i).Type()
 		}
 		if len(p.targets) == 0 { // it is always nil
-			return p, term.False()
+			return p, term.Int(32, 0)
 		}
 		ex.follow(n, p, u.pos)
-		return p, term.Not(term.Eq(n.mem.look(p).(*term.Term), term.Int(32, 0)))
+		return p, ex.seen(n, n.mem.look(p), typ, u.pos).(*term.Term)
 	}
+	isSet := func(v *term.Term) *term.Term { return term.Not(term.Eq(v, term.Int(32, 0))) }
 	h := mutexState{isRead: term.False()}
+	var state *term.Term
 	if u.typ.String() == "sync.Mutex" {
-		h.mutex, h.isLocked = field("mu", "state")
+		h.mutex, state = field("mu", "state")
+		h.isLocked = isSet(state)
 		return h
 	}
-	h.mutex, h.isLocked = field("w", "mu", "state")
-	h.readers, h.isRead = field("readerCount", "v")
+	h.mutex, state = field("w", "mu", "state")
+	h.readers, h.count = field("readerCount", "v")
+	h.isLocked, h.isRead = isSet(state), isSet(h.count)
 	return h
 }
 
@@ -161,7 +166,7 @@ func (ex *exec) lock(u mutexUse) {
 		now.locked = append(now.locked, locking{u.m.targets[0], u.isShared, len(now.uses), ex.since(now, n)})
 	}
 	if u.isShared {
-		n.mem.put(h.readers, term.Add(n.mem.look(h.readers).(*term.Term), term.Int(32, 1)))
+		n.mem.put(h.readers, term.Add(h.count, term.Int(32, 1)))
 		return
 	}
 	n.mem.put(h.mutex, term.Int(32, 1))
@@ -218,7 +223,7 @@ func (ex *exec) unlock(u mutexUse) {
 		now.unlocked = append(now.unlocked, done)
 	}
 	if u.isShared {
-		n.mem.put(h.readers, term.Sub(n.mem.look(h.readers).(*term.Term), term.Int(32, 1)))
+		n.mem.put(h.readers, term.Sub(h.count, term.Int(32, 1)))
 		return
 	}
 	n.mem.put(h.mutex, term.Int(32, 0))
@@ -249,7 +254,7 @@ func (ex *exec) atomicCall(c modelledCall) (value, bool) {
 		for _, tg := range p.targets {
 			tg.obj.touched.reads(tg)
 		}
-		was = n.mem.look(p).(*term.Term)
+		was = ex.seen(n, n.mem.look(p), elem, c.pos()).(*term.Term)
 	}
 	did, ok := atomicOp(strings.TrimRight(name, "0123456789"), was, c.args)
 	if !ok {
