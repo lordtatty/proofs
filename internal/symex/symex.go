@@ -101,6 +101,9 @@ type Translation struct {
 	Assumptions *term.Term
 	// Meanings says what those of Choices that stand for something do.
 	Meanings Meanings
+	// Asked is what the translation asked the solver. It left out code that this says can't
+	// be reached, so no proof can be relied on before Asked.Check.
+	Asked *solve.Questions
 	// Panics lists every place the code can panic, each with the formula
 	// for when it does.
 	Panics []Site
@@ -311,6 +314,7 @@ func newTranslator(opts Options) *translator {
 		seen: map[*ssa.Alloc]*object{}, seenMem: memory{}, links: newLinks(),
 		readings: map[ast.Node]readings{}, beforeCalls: map[*ssa.Function]map[token.Pos]bool{}, earlyReads: map[*ssa.Call][]earlyRead{},
 	}
+	t.asked = solve.NewQuestions(opts.Deadline)
 	t.dates = newCalendar(t.giveUpIfLate)
 	if opts.Arrivals {
 		t.arrivals = newArrivals()
@@ -355,6 +359,7 @@ func (t *translator) translation(params []Input, in *inputs, out outcome, result
 		Result:        result,
 		Assumptions:   term.And(in.assume, out.assume),
 		Meanings:      t.dates.means,
+		Asked:         t.asked,
 		Panics:        out.panics,
 		Checks:        out.checks,
 		Limits:        out.limits,
@@ -394,6 +399,7 @@ type translator struct {
 	readings  map[ast.Node]readings   // see readingsAround
 	arrivals  *arrivals               // nil unless Options.Arrivals is set
 	began     time.Time               // when this started
+	asked     *solve.Questions        // what canHappen asks; see checkAnswers
 	props     []closure               // what is being proved
 	outsiders []region                // what a pointer in the inputs may point at that isn't in them
 	links     *links                  // which pointers in the inputs may point inside something else
@@ -576,6 +582,7 @@ func (ex *exec) run(n *node, entryEnv env, entryMem memory) {
 		n.mem = maps.Clone(entryMem)
 	} else {
 		ex.merge(n)
+		ex.stopLoop(n)
 	}
 	if n.reach.IsFalse() {
 		return

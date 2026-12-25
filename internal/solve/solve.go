@@ -127,11 +127,14 @@ func (b *blaster) model(assertions []*term.Term) term.Env {
 	return model
 }
 
-// isChecked checks the solver's answer that nothing satisfies what it was given. It
-// reports false if there is no time left for that.
-func (b *blaster) isChecked() bool {
+// isChecked checks the solver's answer that nothing satisfies what it was given, with
+// one of oneOf true if there are any. It reports false if there is no time left for that.
+func (b *blaster) isChecked(oneOf ...sat.Lit) bool {
 	given, learnt := b.s.Steps()
-	err := refute.FlawUnless(b.s.Late, given, learnt)
+	if len(oneOf) > 0 {
+		given = append(given, oneOf)
+	}
+	err := refute.FlawGiven(b.s.Hints(), b.s.Late, given, learnt)
 	if err != nil && !errors.Is(err, refute.ErrLate) {
 		panic(fmt.Sprintf("solve: internal error: the SAT solver's answer doesn't check: %v", err))
 	}

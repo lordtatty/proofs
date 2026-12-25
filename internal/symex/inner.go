@@ -137,6 +137,7 @@ func linked(opts Options, translate func(*translator) (*Translation, []*inputs),
 		case !t.learn(ins):
 			return tr
 		}
+		t.checkAnswers() // as next uses what t worked out
 		next := newTranslator(opts)
 		next.links, next.shared, next.zones, next.began = t.links, t.shared, t.zones, t.began
 		t = next

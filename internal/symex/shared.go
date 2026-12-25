@@ -341,6 +341,7 @@ func (t *translator) carryOut(steps []ssa.Instruction, n *node, setting []*ssa.G
 	if len(ex.out.panics)+len(ex.out.limits)+len(ex.out.guesses)+len(first.vars) > 0 {
 		unsupported(ex.fn, instrPos(steps[0]), what+", whose first value isn't certain")
 	}
+	first.checkAnswers()
 }
 
 // settled marks every variable in mem as one that never changes. It returns

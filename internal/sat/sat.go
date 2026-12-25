@@ -128,7 +128,7 @@ type watch struct {
 // Solver holds clauses and searches for a satisfying assignment.
 // The zero value is not usable; call New.
 type Solver struct {
-	clauses clauses   // those with two or more literals, given and learnt
+	clauses clauses   // those with two or more literals, given and learnt, each after its step
 	watches [][]watch // watches[l] lists clauses watching l; visited when l becomes false
 
 	assign []int8     // per literal: lUndef, lTrue or lFalse
@@ -153,16 +153,60 @@ type Solver struct {
 	prefer   []Lit // literals to decide on before any others, in order
 	settled  int   // how many of prefer, from the first, are known to have a value
 	settleds []int // settled at the start of each decision level
+	needed   []Lit // see solve
 
-	seen []bool // scratch space for analyze
+	seen  []bool // scratch space for analyze
+	fixed []Var  // see isFixed
+	from  []step // what the last clause that analyze returned follows from
 
 	conflicts int // how many there have been
 
 	unsat bool   // a conflict at level 0 was found; no further search needed
 	model []bool // assignment from the last Satisfiable result
 
-	given  clauses // every clause as added
-	learnt clauses // every clause learnt, in order
+	given   clauses // every clause as added
+	learnt  clauses // every clause learnt, in order
+	hints   clauses // for each clause learnt, see Hints
+	givens  int     // how many clauses given has
+	learnts int     // and how many learnt has
+
+	fixedBy []step // per variable: the clause learnt that says its value, if it depends on any
+}
+
+// step is the number of a clause that was given, or a negative one for a clause learnt:
+// -1 is the first, then -2 and so on.
+type step int32
+
+const noStep step = math.MaxInt32
+
+// maxHints limits the memory that hints take, to a quarter of a gigabyte. Clauses learnt
+// after that have none.
+const maxHints = 1 << 26
+
+// learn records a clause learnt, and the steps that it follows from by unit propagation.
+func (s *Solver) learn(c []Lit, from []step) step {
+	s.learnt.add(c)
+	s.learnts++
+	if len(s.hints)+len(from) > maxHints {
+		from = nil
+	}
+	s.hints = append(s.hints, int32(len(from)))
+	for _, id := range from {
+		s.hints = append(s.hints, int32(id))
+	}
+	return step(-s.learnts)
+}
+
+// Hints returns, for each clause learnt, what it follows from by unit propagation, in
+// an order in which each step says one more value. The clauses given are 0, 1 and so on,
+// and those learnt are -1, -2 and so on. There are none for a clause that it doesn't know
+// that of.
+func (s *Solver) Hints() [][]int32 {
+	var all [][]int32
+	for id := 0; id < len(s.hints); id += 1 + int(s.hints[id]) {
+		all = append(all, s.hints.of(clauseID(id)))
+	}
+	return all
 }
 
 // Steps returns the clauses as given and those learnt from them, in order.
@@ -194,6 +238,7 @@ func (s *Solver) NewVar() Var {
 	v := Var(s.NumVars())
 	s.assign = append(s.assign, lUndef, lUndef)
 	s.level = append(s.level, 0)
+	s.fixedBy = append(s.fixedBy, noStep)
 	s.reason = append(s.reason, noReason)
 	s.phase = append(s.phase, false)
 	s.activity = append(s.activity, 0)
@@ -212,12 +257,14 @@ func (s *Solver) NumVars() int { return len(s.level) }
 // Solve. It panics if a literal refers to a variable that does not exist.
 func (s *Solver) AddClause(lits ...Lit) {
 	s.given.add(lits)
+	s.givens++
 	if s.unsat {
 		return
 	}
 	s.backtrack(0)
 
 	clause := make([]Lit, 0, len(lits))
+	var fixed []Lit // those that are false because of what was learnt
 	for _, l := range lits {
 		if int(l) >= len(s.assign) || l < 0 {
 			panic(fmt.Sprintf("sat: literal %v refers to unknown variable", l))
@@ -225,8 +272,11 @@ func (s *Solver) AddClause(lits ...Lit) {
 		switch s.value(l) {
 		case lTrue:
 			return // already satisfied at level 0
-		case lFalse:
-			continue // can never help
+		case lFalse: // can never help
+			if s.fixedBy[l.Var()] != noStep {
+				fixed = append(fixed, l)
+			}
+			continue
 		}
 		dup, taut := false, false
 		for _, m := range clause {
@@ -245,16 +295,37 @@ func (s *Solver) AddClause(lits ...Lit) {
 		}
 	}
 
+	s.store(clause, fixed)
+}
+
+// store stores the last clause given, without the literals known to be false. Those in
+// fixed are false because of what was learnt.
+func (s *Solver) store(clause, fixed []Lit) {
 	switch len(clause) {
 	case 0:
 		s.unsat = true
 	case 1:
 		s.enqueue(clause[0], noReason)
+		s.fix(clause[0], step(s.givens-1), fixed)
 		if s.propagate() != noReason {
 			s.unsat = true
 		}
 	default:
-		s.attach(clause)
+		s.attach(append(clause, fixed...), step(s.givens-1))
+	}
+}
+
+// fix records why l is true whatever is decided: by says so, as others are all false. It
+// needs no record if that follows from the clauses given alone.
+func (s *Solver) fix(l Lit, by step, others []Lit) {
+	var from []step
+	for _, other := range others {
+		if id := s.fixedBy[other.Var()]; other != l && id != noStep {
+			from = append(from, id)
+		}
+	}
+	if by < 0 || len(from) > 0 {
+		s.fixedBy[l.Var()] = s.learn([]Lit{l}, append(from, by))
 	}
 }
 
@@ -264,8 +335,18 @@ func (s *Solver) Solve() Result { return s.SolveWithin(math.MaxInt) }
 
 // SolveWithin is Solve, but also returns Unknown once about maxConflicts guesses
 // have turned out wrong. Unlike a deadline, that is after the same work each time.
-func (s *Solver) SolveWithin(maxConflicts int) Result {
+func (s *Solver) SolveWithin(maxConflicts int) Result { return s.solve(maxConflicts, nil) }
+
+// SolveIf is Solve, but only for assignments that make l true. After Unsatisfiable, the
+// clauses given and learnt lead to l being false, and other questions can still be asked.
+func (s *Solver) SolveIf(l Lit) Result { return s.solve(math.MaxInt, []Lit{l}) }
+
+// solve is SolveWithin for assignments that make each of needed true.
+func (s *Solver) solve(maxConflicts int, needed []Lit) Result {
 	s.model = nil
+	s.backtrack(0)
+	s.needed, s.prefer, s.settled = needed, needed, 0
+	defer func() { s.needed, s.prefer, s.settled = nil, nil, 0 }()
 	if s.unsat {
 		return Unsatisfiable
 	}
@@ -282,7 +363,7 @@ func (s *Solver) SolveWithin(maxConflicts int) Result {
 			s.keepModel()
 			return Satisfiable
 		case Unsatisfiable:
-			s.unsat = true
+			s.backtrack(0)
 			return Unsatisfiable
 		}
 		s.backtrack(0) // restart
@@ -385,22 +466,27 @@ func (s *Solver) search(maxConflicts int) Result {
 		if confl != noReason {
 			conflicts++
 			if s.decisionLevel() == 0 {
+				s.unsat = true
 				return Unsatisfiable
 			}
 			learnt, btLevel := s.analyze(confl)
-			s.learnt.add(learnt)
+			by := s.learn(learnt, s.from)
 			s.conflicts++
 			s.backtrack(btLevel)
 			if len(learnt) == 1 {
 				s.enqueue(learnt[0], noReason)
+				s.fixedBy[learnt[0].Var()] = by
 			} else {
-				id := s.attach(learnt)
+				id := s.attach(learnt, by)
 				s.enqueue(learnt[0], id)
 			}
 			s.decayActivity()
 			continue
 		}
 
+		if slices.ContainsFunc(s.needed, func(l Lit) bool { return s.value(l) == lFalse }) { // decided on first, so nothing but the clauses can make one false
+			return Unsatisfiable
+		}
 		if conflicts >= maxConflicts {
 			return Unknown
 		}
@@ -432,13 +518,17 @@ func (s *Solver) IsFull() bool { return s.full }
 // Passed reports whether deadline has. A zero deadline never does.
 func Passed(deadline time.Time) bool { return !deadline.IsZero() && time.Now().After(deadline) }
 
-// attach stores a clause of two or more literals and watches its first two.
-func (s *Solver) attach(c []Lit) clauseID {
+// attach stores a clause of two or more literals, which by is, and watches its first two.
+func (s *Solver) attach(c []Lit, by step) clauseID {
+	s.clauses = append(s.clauses, int32(by))
 	id, isPair := s.clauses.add(c), len(c) == 2
 	s.watches[c[0]] = append(s.watches[c[0]], watch{int32(c[1]), id, isPair})
 	s.watches[c[1]] = append(s.watches[c[1]], watch{int32(c[0]), id, isPair})
 	return id
 }
+
+// stepOf returns which step the clause id is.
+func (s *Solver) stepOf(id clauseID) step { return step(s.clauses[id-1]) }
 
 func (s *Solver) value(l Lit) int8 { return s.assign[l] }
 
@@ -496,10 +586,22 @@ func (s *Solver) nowFalse(falseLit Lit) clauseID {
 			return w.clause
 		case lUndef:
 			s.enqueue(Lit(w.other), w.clause)
+			if s.decisionLevel() == 0 {
+				s.fixFrom(Lit(w.other), w.clause)
+			}
 		}
 	}
 	s.watches[falseLit] = ws[:kept]
 	return noReason
+}
+
+// fixFrom is fix for a literal that the clause id says is true.
+func (s *Solver) fixFrom(l Lit, id clauseID) {
+	var others []Lit
+	for _, other := range s.clauses.of(id) {
+		others = append(others, Lit(other))
+	}
+	s.fix(l, s.stepOf(id), others)
 }
 
 // rewatch finds another literal for the clause id to watch in place of falseLit, and
@@ -527,19 +629,21 @@ func (s *Solver) rewatch(id clauseID, falseLit int32) (other int32, moved bool) 
 // analyze derives a learnt clause from a conflict using the first unique
 // implication point. learnt[0] is the literal that becomes true after
 // backtracking to the returned level; learnt[1], if any, is a literal from
-// that level, so it can be watched.
+// that level, so it can be watched. It leaves what the clause follows from in s.from.
 func (s *Solver) analyze(confl clauseID) ([]Lit, int) {
 	learnt := []Lit{0} // placeholder for the asserting literal
 	pathCount := 0
 	var p Lit
 	havePivot := false
 	idx := len(s.trail) - 1
+	s.from, s.fixed = s.from[:0], s.fixed[:0]
 
 	for {
+		s.from = append(s.from, s.stepOf(confl))
 		for _, l := range s.clauses.of(confl) {
 			q := Lit(l)
 			v := q.Var()
-			if s.seen[v] || s.level[v] == 0 || havePivot && q == p {
+			if s.seen[v] || havePivot && q == p || s.isFixed(v) {
 				continue
 			}
 			s.seen[v] = true
@@ -564,6 +668,11 @@ func (s *Solver) analyze(confl clauseID) ([]Lit, int) {
 		confl = s.reason[p.Var()]
 	}
 	learnt[0] = p.Not()
+	for _, v := range s.fixed {
+		s.seen[v] = false
+		s.from = append(s.from, s.fixedBy[v])
+	}
+	slices.Reverse(s.from) // so that each says something given those before it
 
 	for _, l := range learnt[1:] {
 		s.seen[l.Var()] = false
@@ -581,6 +690,19 @@ func (s *Solver) analyze(confl clauseID) ([]Lit, int) {
 		btLevel = int(s.level[learnt[1].Var()])
 	}
 	return learnt, btLevel
+}
+
+// isFixed reports whether v has its value whatever is decided. If that depends on a clause
+// learnt, it adds v to s.fixed.
+func (s *Solver) isFixed(v Var) bool {
+	if s.level[v] > 0 {
+		return false
+	}
+	if s.fixedBy[v] != noStep {
+		s.seen[v] = true
+		s.fixed = append(s.fixed, v)
+	}
+	return true
 }
 
 // backtrack undoes every assignment above level.

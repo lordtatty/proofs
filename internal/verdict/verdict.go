@@ -133,6 +133,9 @@ func Of(prop reflect.Value, tr *symex.Translation, deadline time.Time) (Verdict,
 	if err != nil || proved.Outcome != Proved {
 		return proved, err
 	}
+	if err := tr.Asked.Check(); err != nil { // what the translation went by, and what canHappen said
+		return Verdict{}, err
+	}
 	if tr.ReturnsNothing && len(tr.Checks) == 0 {
 		proved.Remedy = "it calls no prove.Check, so this only says that it never panics"
 	}
@@ -143,9 +146,8 @@ func Of(prop reflect.Value, tr *symex.Translation, deadline time.Time) (Verdict,
 // past a limit, and whether one does.
 func (q question) notProved(prop reflect.Value, prefer []*term.Term, pastLimit, tooLong, isBroken *term.Term) (v Verdict, decided bool, err error) {
 	// Asking both at once takes half the time if the answer to both is no.
-	if !pastLimit.IsFalse() {
-		_, found, err := q.solution(nil, term.Not(tooLong), term.Or(pastLimit, isBroken))
-		if err != nil || !found {
+	if !pastLimit.IsFalse() || q.tr.Asked.AreAny() {
+		if can, err := q.canHappen(term.Not(tooLong), term.Or(pastLimit, isBroken)); err != nil || !can {
 			return Verdict{}, false, err
 		}
 	}
@@ -441,6 +443,16 @@ func (q question) solution(prefer []*term.Term, conds ...*term.Term) (term.Env, 
 		}
 	}
 	return model, true, nil
+}
+
+// canHappen reports whether any inputs within the assumptions make every one of conds
+// true. It uses what the solver worked out while the code was translated, if anything.
+func (q question) canHappen(conds ...*term.Term) (bool, error) {
+	if !q.tr.Asked.AreAny() || len(q.tr.Meanings) > 0 { // which solution has a quicker way with
+		_, found, err := q.solution(nil, conds...)
+		return found, err
+	}
+	return q.tr.Asked.CanHold(append(conds, q.tr.Assumptions)...)
 }
 
 // anyOf is true when any of the sites happens.

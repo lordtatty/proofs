@@ -137,6 +137,7 @@ func (c *captures) namesOf(run *ssa.Call) (by ssa.Value, names []string) {
 	apart := &captures{ex: &exec{t: t, fn: c.ex.fn}, mem: memory{}, seen: map[*ssa.Alloc]*object{}, made: c.made}
 
 	name := apart.value(run.Call.Args[1], run, "the subtest's name").(*sliceVal)
+	t.checkAnswers()
 	switch len(t.rows) {
 	case 0:
 		return nil, []string{apart.text(name, term.Env{})}

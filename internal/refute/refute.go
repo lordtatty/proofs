@@ -26,6 +26,12 @@ func Flaw(clauses, lemmas [][]sat.Lit) error {
 
 // FlawUnless is Flaw, but returns ErrLate if late says to give up first.
 func FlawUnless(late func() bool, clauses, lemmas [][]sat.Lit) error {
+	return FlawGiven(nil, late, clauses, lemmas)
+}
+
+// FlawGiven is FlawUnless, but quicker if hints says what each lemma follows from, as
+// sat.Solver.Hints does. It doesn't rely on that being right.
+func FlawGiven(hints [][]int32, late func() bool, clauses, lemmas [][]sat.Lit) error {
 	k := newKnown(late, clauses, lemmas)
 	if k == nil {
 		return ErrLate
@@ -41,7 +47,10 @@ func FlawUnless(late func() bool, clauses, lemmas [][]sat.Lit) error {
 			return ErrLate
 		}
 		id := len(clauses) + i
-		if k.needed[id] && !k.follows(lemma, id) {
+		if !k.needed[id] || i < len(hints) && k.followsFrom(hints[i], lemma, id) {
+			continue
+		}
+		if !k.follows(lemma, id) {
 			return fmt.Errorf("refute: lemma %d (%s) doesn't follow", i+1, text(lemma))
 		}
 	}
@@ -75,20 +84,28 @@ type known struct {
 // watch is a clause that watches a literal, and another of its literals. If that is
 // true then so is the clause, and there is no need to look at the rest of it.
 type watch struct {
-	id    int
-	other sat.Lit
+	id    int32
+	other int32 // a sat.Lit, in half the room
 }
 
 // newKnown returns nil if late says to give up.
 func newKnown(late func() bool, clauses, lemmas [][]sat.Lit) *known {
 	k := &known{given: len(clauses)}
-	for _, c := range append(slices.Clone(clauses), lemmas...) {
+	all, size := append(slices.Clone(clauses), lemmas...), 0
+	for _, c := range all {
+		size += len(c)
+	}
+	lits := make([]sat.Lit, 0, size) // of all the clauses, as it is quicker to have them close together
+	for _, c := range all {
 		if late() {
 			return nil
 		}
-		c = slices.Clone(c)
+		start := len(lits)
+		lits = append(lits, c...)
+		c = lits[start:]
 		slices.Sort(c)
-		k.clauses = append(k.clauses, slices.Compact(c))
+		c = slices.Compact(c)
+		k.clauses = append(k.clauses, c)
 		for _, l := range c {
 			for int(l.Var()) >= len(k.reason) {
 				k.values = append(k.values, 0, 0)
@@ -128,8 +145,8 @@ func newKnown(late func() bool, clauses, lemmas [][]sat.Lit) *known {
 
 func (k *known) watch(id int) {
 	c := k.clauses[id]
-	k.watches[c[0]] = append(k.watches[c[0]], watch{id, c[1]})
-	k.watches[c[1]] = append(k.watches[c[1]], watch{id, c[0]})
+	k.watches[c[0]] = append(k.watches[c[0]], watch{int32(id), int32(c[1])})
+	k.watches[c[1]] = append(k.watches[c[1]], watch{int32(id), int32(c[0])})
 }
 
 // follows reports whether making every literal of c false leads, by unit
@@ -142,6 +159,54 @@ func (k *known) follows(c []sat.Lit, limit int) bool {
 	}
 	before, _ := slices.BinarySearch(k.units, limit) // as they are in order
 	set, conflict := k.propagate(assumed, k.units[:before], limit)
+	return k.ended(set, conflict)
+}
+
+// followsFrom is follows, but looks only at the clauses that hints lists, once each and in
+// that order. So it may miss that c follows.
+func (k *known) followsFrom(hints []int32, c []sat.Lit, limit int) bool {
+	var set []sat.Lit
+	conflict := none
+	for _, l := range c {
+		if conflict == none && !k.makeTrue(l.Not(), -1, &set) {
+			conflict = clash
+		}
+	}
+	for _, hint := range hints {
+		id := int(hint)
+		if id < 0 {
+			id = k.given - id - 1
+		}
+		if conflict != none || id >= limit {
+			break
+		}
+		switch last, count := k.left(k.clauses[id]); count {
+		case 0:
+			conflict = id
+		case 1:
+			k.makeTrue(last, id, &set)
+		}
+	}
+	return k.ended(set, conflict)
+}
+
+// left returns how many literals of c aren't false, though it stops at the second, and
+// the last that it found.
+func (k *known) left(c []sat.Lit) (last sat.Lit, count int) {
+	for _, l := range c {
+		if k.value(l) != -1 {
+			last = l
+			if count++; count == 2 {
+				break
+			}
+		}
+	}
+	return last, count
+}
+
+// ended reports whether propagation found conflict, once it has undone what that made
+// true, which is set. If so, it marks the lemmas that conflict depends on as needed.
+func (k *known) ended(set []sat.Lit, conflict int) bool {
 	if conflict >= 0 {
 		k.markFrom(conflict)
 	}
@@ -208,19 +273,19 @@ func (k *known) propagate(assumed []sat.Lit, units []int, limit int) (set []sat.
 		falseLit := set[next].Not()
 		ws := k.watches[falseLit]
 		for i := 0; i < len(ws); i++ {
-			id := ws[i].id
+			id := int(ws[i].id)
 			if id >= limit { // no later call has a higher limit, so it's not needed again
 				ws[i] = ws[len(ws)-1]
 				ws = ws[:len(ws)-1]
 				i--
 				continue
 			}
-			if k.value(ws[i].other) == 1 {
+			if k.value(sat.Lit(ws[i].other)) == 1 {
 				continue
 			}
 			switch k.rewatch(id, falseLit) {
 			case kept:
-				ws[i].other = k.clauses[id][0]
+				ws[i].other = int32(k.clauses[id][0])
 			case moved:
 				ws[i] = ws[len(ws)-1]
 				ws = ws[:len(ws)-1]
@@ -273,7 +338,7 @@ func (k *known) rewatch(id int, falseLit sat.Lit) watchChange {
 	for j := 2; j < len(c); j++ {
 		if k.value(c[j]) != -1 {
 			c[1], c[j] = c[j], c[1]
-			k.watches[c[1]] = append(k.watches[c[1]], watch{id, c[0]})
+			k.watches[c[1]] = append(k.watches[c[1]], watch{int32(id), int32(c[0])})
 			return moved
 		}
 	}

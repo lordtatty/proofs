@@ -1,6 +1,9 @@
 package solve
 
-import "github.com/lordtatty/proofs/internal/sat"
+import (
+	"github.com/lordtatty/proofs/internal/sat"
+	"github.com/lordtatty/proofs/internal/term"
+)
 
 // Gates builds logic gates for tests, over three unknowns: the variables 1, 2
 // and 3. Variable 0 is always true.
@@ -33,3 +36,6 @@ func (g Gates) Clauses() [][]sat.Lit {
 	given, _ := g.b.s.Steps()
 	return given
 }
+
+// RuleOut makes q say that t can't be true, whether or not that is right.
+func (q *Questions) RuleOut(t *term.Term) { q.ruledOut = append(q.ruledOut, q.b.blast(t)[0]) }

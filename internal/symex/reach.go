@@ -42,14 +42,33 @@ func (ex *exec) canHappen(n *node) bool {
 	for _, f := range append(slices.Clone(ex.t.callers), frame{ex: ex, n: n}) {
 		conds = append(conds, f.ex.arrivesAt(f.n), f.ex.out.assume)
 	}
-	_, found, err := solve.Check(ex.t.opts.Deadline, append(conds, ex.t.dates.means.For(conds...))...)
+	found, err := ex.t.asked.CanHold(append(conds, ex.t.dates.means.For(conds...))...)
+	ex.t.giveUpIfTooHard(err)
+	return found
+}
+
+// stopLoop makes n unreachable if it starts a round of a loop that can't happen. It asks
+// only once a loop has gone round more often than one over an input would, and then
+// again after as many rounds, as most loops are seen to end without asking.
+func (ex *exec) stopLoop(n *node) {
+	most := max(ex.t.opts.MaxLength, ex.t.opts.MaxTextLength) + 1
+	if round := n.iters[n.block]; round > 0 && round%most == 0 && n.reach.Kind() != term.KindConst && !ex.canHappen(n) {
+		n.reach = term.False()
+	}
+}
+
+// checkAnswers checks what canHappen went by. Nothing that t worked out can be relied on
+// before that.
+func (t *translator) checkAnswers() { t.giveUpIfTooHard(t.asked.Check()) }
+
+// giveUpIfTooHard unwinds, for returnGivingUp, if err says that a question was too hard.
+func (t *translator) giveUpIfTooHard(err error) {
 	switch {
 	case errors.Is(err, solve.ErrOutOfMemory):
-		ex.t.giveUp(solve.ErrOutOfMemory)
+		t.giveUp(solve.ErrOutOfMemory)
 	case err != nil: // only for being late
-		ex.t.giveUp(solve.ErrOutOfTime)
+		t.giveUp(solve.ErrOutOfTime)
 	}
-	return found
 }
 
 // depth returns how many calls to fn, or to closures of it, are being
