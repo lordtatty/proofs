@@ -378,6 +378,15 @@ say, rule it out with a `prove.Given` before the code runs, and prove the rest.
   `strconv.AppendInt` and the like. A rule about how much spare capacity a
   `bytes.Buffer` has, or what is in it, isn't proved, as Go doesn't promise
   either.
+- **`log.Print`, `log.Printf` and `log.Println`** work with any arguments, but for one
+  whose `String` or `Error` method might change something, which gives "cannot prove".
+  What they write isn't part of the proof. They aren't supported if any code in the
+  program, tests included, gives `log.SetOutput` something other than an `*os.File` or
+  `io.Discard`, or calls `log.Default` or `slog.SetDefault`, as other code could then read
+  the log. `log.Panic` counts as a panic. `log.Fatal` stops the whole program, so a proof
+  can't pass if any input gets to it. While such a proof is rechecked, the log goes
+  nowhere, so what tests that run in parallel log at that moment is lost too. A
+  `*log.Logger` of your own and `log/slog` don't work yet.
 - **Regular expressions** work when the expression is a constant, as in
   `regexp.MustCompile("^[a-z]+$")`. That covers `MatchString`, `Match`,
   `FindString`, `FindStringSubmatch`, the `Index` forms of those two, and

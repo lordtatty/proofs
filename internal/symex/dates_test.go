@@ -75,13 +75,22 @@ func datesPackage(t *testing.T, more string) *ssa.Package {
 // buildWithSource is build, along with the source of all that src imports.
 func buildWithSource(t *testing.T, src string) *ssa.Package {
 	t.Helper()
+	pkg := loadWithSource(t, src)
+	pkg.Prog.Build()
+	return pkg
+}
+
+// loadWithSource is buildWithSource, but leaves the packages that src imports to be built
+// once they are needed, as in a proof.
+func loadWithSource(t *testing.T, src string) *ssa.Package {
+	t.Helper()
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "p.go"), []byte(src), 0o600))
 	pkgs, err := packages.Load(&packages.Config{Mode: packages.LoadAllSyntax, Dir: dir}, "p.go")
 	require.NoError(t, err)
 	require.Zero(t, packages.PrintErrors(pkgs))
-	prog, made := ssautil.AllPackages(pkgs, ssa.InstantiateGenerics)
-	prog.Build()
+	_, made := ssautil.AllPackages(pkgs, ssa.InstantiateGenerics)
+	made[0].Build()
 	return made[0]
 }
 

@@ -63,6 +63,9 @@ func (l Limits) attempt(prop reflect.Value, translate Translator) (v Verdict, ga
 	if errors.Is(err, solve.ErrOutOfTime) {
 		return l.gaveUp(tr, err), true, nil
 	}
+	if err == nil && tr.Logs {
+		defer hush()()
+	}
 	if err == nil && v.Outcome == Proved && !l.SkipRecheck {
 		v = rechecked(prop, tr, l.recheckDeadline(time.Since(start), opts.Deadline), v)
 	}

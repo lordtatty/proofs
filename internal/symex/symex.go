@@ -138,6 +138,9 @@ type Translation struct {
 	// Arrivals says when each piece of code is reached, if Options.Arrivals is set.
 	Arrivals []*Arrival
 
+	// Logs is whether the code may write to the standard logger of package log.
+	Logs bool
+
 	// Calls lists the calls that the code makes, in the order it starts them.
 	Calls []*Call
 	made  []made // see MadeBy
@@ -378,6 +381,7 @@ func (t *translator) translation(params []Input, in *inputs, out outcome, result
 		Elsewhere:     in.elsewhere,
 		Arrivals:      t.arrivals.all(),
 		Calls:         t.calls,
+		Logs:          t.logs,
 		made:          t.made,
 	}
 }
@@ -414,6 +418,7 @@ type translator struct {
 	calling   *Call                   // the last of them that hasn't ended, if any
 	made      []made                  // the values worked out so far, in order
 	pastText  string                  // see Translation.PastText
+	logs      bool                    // whether the code may write to the log
 	guessing  string                  // what calls code that Go may never run, which mustn't narrow the inputs or check anything; see applied
 
 	rowsLeft    map[ssa.Value][]int                  // which rows each of these may pick, where the test's name rules some out
