@@ -197,11 +197,6 @@ func (f Format) Max(a, b *term.Term) *term.Term { return f.Neg(f.Min(f.Neg(a), f
 // Abs is math.Abs(a).
 func (f Format) Abs(a *term.Term) *term.Term { return f.size(a) }
 
-// AsNaN returns the bits a, changed where need be to make a NaN.
-func (f Format) AsNaN(a *term.Term) *term.Term {
-	return term.BvOr(a, f.bits(uint64(f.infinite())<<f.fraction()|1<<(f.fraction()-1)))
-}
-
 // Neg is -a.
 func (f Format) Neg(a *term.Term) *term.Term { return term.BvXor(a, f.signBit()) }
 

@@ -160,7 +160,8 @@ func (ex *exec) floatBits(n *node, f float.Format, x *term.Term, pos token.Pos) 
 		Reason: "the result depends on the bits of a NaN, which Go doesn't promise",
 		Remedy: "use math.IsNaN first",
 	})
-	return term.Ite(f.IsNaN(x), f.AsNaN(bits), bits)
+	// It is still a NaN, of any kind: Go keeps one that isn't quiet as it is.
+	return term.Ite(f.IsNaN(bits), bits, x)
 }
 
 // extremeOf is math.Max(x, y), or math.Min(x, y) if least holds. Unlike the

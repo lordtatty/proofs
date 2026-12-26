@@ -214,6 +214,12 @@ func TestMathFunctionsAreAsInGo(t *testing.T) {
 				return math.Float64frombits(math.Float64bits(x)) == x || x != x && math.Float64bits(x) != 0
 			})
 		},
+		"the bits of a NaN are those of a NaN": func(t testing.TB) {
+			prove.ForAll(t, func(x float64, y float32) bool {
+				return (x == x || math.Float64bits(x)<<1 > math.Float64bits(math.Inf(1))<<1) &&
+					(y == y || math.Float32bits(y)<<1 > math.Float32bits(float32(math.Inf(1)))<<1)
+			})
+		},
 		"bits of a float32": func(t testing.TB) {
 			prove.ForAll(t, func(b uint32) bool {
 				x := math.Float32frombits(b)
@@ -231,7 +237,35 @@ func TestMathFunctionsAreAsInGo(t *testing.T) {
 			prove.ForAll(t, func(x float64) bool { return x == x || math.Float64bits(x-x) == math.Float64bits(x) })
 		},
 	})
+	// A NaN need not be a quiet one: these bits come back as they went in.
+	const quiet64, quiet32 = 1 << 51, 1 << 22
+	assert.Zero(t, math.Float64bits(unchanged(math.Float64frombits(0x7ff0000000000001)))&quiet64)
+	assert.Zero(t, math.Float32bits(unchanged(math.Float32frombits(0x7f800001)))&quiet32)
+	const unpromised = "the result depends on the bits of a NaN, which Go doesn't promise"
+	t.Run("the bits of a NaN that isn't quiet", func(t *testing.T) {
+		t.Parallel()
+		finds(t, unpromised, func(t testing.TB) {
+			prove.ForAll(t, func(b uint64) bool {
+				x := unchanged(math.Float64frombits(b))
+				return x == x || math.Float64bits(x)&quiet64 != 0
+			})
+		})
+	})
+	t.Run("the bits of a float32 NaN that isn't quiet", func(t *testing.T) {
+		t.Parallel()
+		finds(t, unpromised, func(t testing.TB) {
+			prove.ForAll(t, func(b uint32) bool {
+				x := unchanged(math.Float32frombits(b))
+				return x == x || math.Float32bits(x)&quiet32 != 0
+			})
+		})
+	})
 }
+
+// unchanged returns x, by way of a call that the compiler keeps.
+//
+//go:noinline
+func unchanged[T float32 | float64](x T) T { return x }
 
 func twice(x float32) float32 { return x + x }
 
