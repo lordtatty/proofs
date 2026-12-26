@@ -327,6 +327,7 @@ func (ex *exec) placeUses(n *node, pos token.Pos) {
 			Pos:    position(ex.fn, pos),
 			Reason: fmt.Sprintf("this uses a variable that the goroutine started at %s may be using at the same time", shortPosition(with.pos)),
 			Remedy: "wait for the goroutine first, or give each goroutine a variable of its own",
+			IsRace: true,
 		})
 	}
 }

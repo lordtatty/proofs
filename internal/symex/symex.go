@@ -211,6 +211,7 @@ type Site struct {
 	By *Call // the call that was being followed, or nil if it is in the property itself
 
 	BeforeACall bool // for a panic, whether Go may make a call in the same statement first
+	IsRace      bool // for a limit, whether it is that goroutines may use a variable at the same time
 
 	// For a panic that a deferred call may follow: its value, and what each
 	// variable held.
@@ -240,6 +241,10 @@ type UnsupportedError struct {
 	NoSource bool // a function is called whose source wasn't loaded
 
 	By *Call // the call that was being followed, or nil if it is in the property itself
+
+	// Race is a data race that the code may have before it gets this far, or nil. It is
+	// more likely to be a mistake in the code than this is.
+	Race *Site
 
 	mayHappen bool // some input may get as far as this, as far as instructionIfReached can tell
 }

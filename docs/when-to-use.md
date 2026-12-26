@@ -303,10 +303,11 @@ say, rule it out with a `prove.Given` before the code runs, and prove the rest.
   (see below). Two goroutines can't
   write to one map, as Go doesn't allow that either. If the
   proof can't rule out a data race, it fails with "cannot prove" and says which
-  goroutine is in the way. The same goes for one that panics, that may never end,
-  or that is still running when the property ends. `errgroup`'s `Wait` returns the
-  error of whichever goroutine fails first, so a rule may say that there is an
-  error, but not which of several it is. Inside a goroutine, use `ctx.Err()`, as
+  goroutine is in the way, even if code that isn't supported comes later. The same goes
+  for one that panics, that may never end, or that is still running when the property
+  ends. `errgroup`'s `Wait` returns the error of whichever goroutine fails first, so a
+  rule may say that there is an error, but not which of several it is. Inside a
+  goroutine, use `ctx.Err()`, as
   `ctx.Done()` is a channel, and check results with `prove.Check` after waiting.
   For a group with `SetLimit`, call `Go` only in the goroutine that set the
   limit, as others could wait for each other for ever.

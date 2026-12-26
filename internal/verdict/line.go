@@ -12,8 +12,11 @@ import (
 )
 
 // Unsupported is the verdict when a property needs code that symex can't
-// translate.
+// translate, or when it may have a data race before that.
 func Unsupported(e *symex.UnsupportedError) Verdict {
+	if e.Race != nil {
+		return cannotProve(e.Race)
+	}
 	pos, through := inModule(e.Pos, e.By)
 	if through == "" {
 		return Verdict{Outcome: CannotProve, Pos: pos, Reason: "unsupported: " + e.What}

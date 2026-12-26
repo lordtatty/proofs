@@ -63,12 +63,15 @@ func (ex *exec) instructionIfReached(n *node, instr ssa.Instruction) {
 			return
 		}
 		e, ok := r.(*UnsupportedError)
-		if !ok || e.mayHappen {
+		if !ok {
 			panic(r)
 		}
 		goBack()
-		if !solve.IsImpossible(ex.t.opts.Deadline, ex.arriving(n)...) {
+		if e.mayHappen || !solve.IsImpossible(ex.t.opts.Deadline, ex.arriving(n)...) {
 			e.mayHappen = true
+			if e.Race == nil {
+				e.Race = ex.raceSoFar()
+			}
 			panic(r)
 		}
 		ex.limitAt(n, term.True(), Site{ // inputs that are too long may still get here
@@ -79,6 +82,28 @@ func (ex *exec) instructionIfReached(n *node, instr ssa.Instruction) {
 		n.reach = term.False()
 	}()
 	ex.instruction(n, instr)
+}
+
+// raceSoFar returns the first data race that the code may have had by now, or nil if there
+// is none.
+func (ex *exec) raceSoFar() *Site {
+	for _, s := range ex.out.limits {
+		if !s.IsRace {
+			continue
+		}
+		conds := []*term.Term{ex.t.covered, s.When, ex.out.assume}
+		for _, f := range ex.t.callers {
+			conds = append(conds, f.ex.arrivesAt(f.n), f.ex.out.assume)
+		}
+		if solve.IsImpossible(ex.t.opts.Deadline, append(conds, ex.t.dates.means.For(conds...))...) {
+			continue
+		}
+		if s.By == nil { // not in a call that has ended
+			s.By = ex.t.calling
+		}
+		return &s
+	}
+	return nil
 }
 
 // markPlace returns what to call if translating the next instruction at n gives up halfway.
