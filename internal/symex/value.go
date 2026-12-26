@@ -417,6 +417,7 @@ func (in *inputs) slice(name string, elem types.Type, pos token.Pos) (*sliceVal,
 		isElement := term.And(in.exists, term.Slt(term.Int(64, int64(i)), desc.Len))
 		in.regions = append(in.regions, region{
 			at: target{when: isElement, obj: array, path: []int{i}}, typ: elem, name: fmt.Sprintf("%s[%d]", name, i),
+			isElement: true,
 		})
 	}
 

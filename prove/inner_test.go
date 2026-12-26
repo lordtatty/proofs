@@ -403,3 +403,74 @@ func TestSameKeepsPointersInsideWhatTheyPointInto(t *testing.T) {
 		},
 	})
 }
+
+func TestAPointerToAnArrayMayPointAtElementsInARow(t *testing.T) {
+	t.Parallel()
+	const refused = "which may point at 2 elements in a row of a slice or a longer array, as (*[2]int)(s) does"
+	findsAll(t, map[string]func(testing.TB){
+		"unsupported: p, " + refused: func(t testing.TB) {
+			prove.ForAll(t, func(p *[2]int, s []int) bool { // p = (*[2]int)(s)
+				prove.Given(p != nil && len(s) == 2)
+				s[0] = 1
+				p[0] = 2
+				return s[0] == 1
+			})
+		},
+		"unsupported: run, " + refused: func(t testing.TB) {
+			prove.ForAll(t, func(run *[2]int, q *[3]int) bool { // run = (*[2]int)(q[1:])
+				prove.Given(run != nil && q != nil)
+				q[1] = 1
+				run[0] = 2
+				return q[1] == 1
+			})
+		},
+		"unsupported: g.Pick, " + refused: func(t testing.TB) {
+			prove.ForAll(t, func(g *runGrid) bool { // g.Pick = (*[2]int)(g.Cells[1:])
+				prove.Given(g != nil && g.Pick != nil)
+				g.Cells[2] = 1
+				g.Pick[1] = 2
+				return g.Cells[2] == 1
+			})
+		},
+		"unsupported: p, which may point at 2 elements in a row of a slice or a longer array, as (*[2]byte)(s) does": func(t testing.TB) {
+			prove.ForAll(t, func(p *[2]byte) bool { // p = (*[2]byte)(hexDigits[:])
+				prove.Given(p != nil)
+				p[0] = 'x'
+				return hexDigits[0] == '0'
+			})
+		},
+	})
+	finds(t, "unsupported: pair, "+refused, func(t testing.TB) {
+		prove.ForAll(t, func(pair *[2]int) bool { // pair = (*[2]int)(smallPrimes)
+			prove.Given(pair != nil)
+			pair[0] = 4
+			return smallPrimes[0] == 2
+		})
+	})
+	provesAll(t, map[string]func(testing.TB){
+		"the code can't tell": func(t testing.TB) {
+			prove.ForAll(t, func(p *[2]int, s []int) bool {
+				prove.Given(p != nil && len(s) == 2)
+				return p[0]+s[0] == s[0]+p[0]
+			})
+		},
+		"an array of the same length is a spot": func(t testing.TB) {
+			prove.ForAll(t, func(p, q *[2]int) bool {
+				prove.Given(p != nil && q != nil && p != q)
+				q[1] = 1
+				p[1] = 2
+				return q[1] == 1
+			})
+		},
+	})
+}
+
+type runGrid struct {
+	Cells [3]int
+	Pick  *[2]int
+}
+
+var (
+	hexDigits   = [4]byte{'0', '1', '2', '3'}
+	smallPrimes = []int{2, 3, 5}
+)

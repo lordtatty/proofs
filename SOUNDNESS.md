@@ -25,6 +25,8 @@ every input that:
 It is about `int` being 64 bits, so where it has 32 the test fails with "cannot
 prove". It assumes that package-level variables the property reads don't change
 once the program has started, other than through a pointer the property is given.
+A slice or map that the property is given never shares memory with one that a
+package-level variable or a variable of the test holds, so changing it changes neither.
 If the proof takes longer than its timeout (a minute, or `prove.Timeout`), or the tests use more than about 4 GB
 of memory (or `GOMEMLIMIT`), the test fails with "cannot
 prove", even if the message says that shorter inputs are proved. Code that isn't supported also fails with "cannot prove", never
@@ -54,7 +56,7 @@ are the checks against each.
 | **The solver is tested against brute force.** Small random problems are solved and the answers compared with trying every value. Each logic gate is tried on every choice of inputs. | Mistakes in the SAT solver and the circuits. |
 | **The function proved is the one being run.** The source found for a proof must be where the running program says the property's code is. If not, the test fails with "cannot prove". | A proof of some other property, when the call isn't written plainly, as with `defer prove.ForAll(...)`. |
 | **The source read is what the test was built from.** The version of Go, the versions of modules and the build tags must be the same, and no file may have changed since. Flags that swap source or change what code means, such as `-overlay` and `-gcflags=-lang=go1.21`, fail with "cannot prove". | A proof about other code than the test runs. |
-| **Planted bugs must be caught.** `go test -tags mutants ./internal/mutants` puts 268 known bugs into the translation, pointers inside other inputs, parts of inputs that a proof can't see, goroutines, mutexes, mocks, text, formatted text, regular expressions, sorting, times, dates, types that contain themselves, variables from outside the property, `reflect.DeepEqual`, `prove.Check`, circuits, SAT solver, checker, recheck, giving up, the limit on memory, coverage and the check of how the test was built, one at a time, and fails if the tests miss any. CI runs it on every push. | Tests that have quietly stopped checking what they should. |
+| **Planted bugs must be caught.** `go test -tags mutants ./internal/mutants` puts 272 known bugs into the translation, pointers inside other inputs, parts of inputs that a proof can't see, goroutines, mutexes, mocks, text, formatted text, regular expressions, sorting, times, dates, types that contain themselves, variables from outside the property, `reflect.DeepEqual`, `prove.Check`, circuits, SAT solver, checker, recheck, giving up, the limit on memory, coverage and the check of how the test was built, one at a time, and fails if the tests miss any. CI runs it on every push. | Tests that have quietly stopped checking what they should. |
 | **The prover proves parts of itself.** Some of its own functions (literals, signed values, bit masks and division in the formulas, adding, subtracting, shifting and resizing constants of every width, what `term.Eval` gives for 64-bit sums, shifts and comparisons, simplifying conditions, the span of numbers that sums, conversions and comparisons can be in, the restart sequence of the SAT solver, its queue of variables and the clauses it is given, and the checker, for small sets of unit clauses) are proved with `prove.ForAll`, each beside a broken twin that must fail. | Bugs in that code, checked a second way. |
 
 ## What is still trusted
@@ -98,9 +100,18 @@ These have tests but no independent check on every answer:
   a proof says nothing about one. A tree read from JSON is never like that.
   Nor does a slice share memory with an array in the inputs, or a pointer point
   into the spare room past the end of a slice, where `append` may write.
+  No slice or map in the inputs is one that a package-level variable or a variable
+  of the test holds either, so a proof says nothing about `Sort(defaults)` if
+  `Sort` also reads `defaults`.
   Pointers are covered when they are equal, go round in a circle, or point at a
   field, an array element or a slice element of another input, or at a
-  package-level variable that the property uses.
+  package-level variable that the property uses. A pointer to an array may also
+  point at several elements in a row of a slice or of a longer array, as
+  `(*[2]int)(s)` does. That isn't covered: where the code could tell, the test
+  fails with "cannot prove".
+  Two pointers to arrays of the same length are covered when they are equal, but not
+  when they overlap in part, as `(*[2]int)(s)` and `(*[2]int)(s[1:])` do. A proof says
+  nothing about those, as it says nothing about slices that share memory.
 - A file saved while `go test` is compiling may be proved as it is after the
   save, though the test was built from what it was before.
 - Only inputs with at most 16 bits in all are rechecked in full. A property over

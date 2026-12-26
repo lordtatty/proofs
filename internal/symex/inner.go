@@ -104,6 +104,7 @@ type region struct {
 	name string // how to write it, or enough of it to write a part of it
 
 	isPointee bool   // whether it is what a pointer in the inputs points at
+	isElement bool   // whether it is an element of a slice
 	pointer   string // how to write a pointer to all of it, if that isn't & and name
 }
 
@@ -252,6 +253,7 @@ func (in *inputs) spotsOf(p inputPointer, outside []region) []spot {
 	}
 	var spots []spot
 	for _, r := range in.regions {
+		in.refuseRun(p, r, l.tells(p, r.at.obj.name, r.at.path))
 		for _, path := range l.partsOfType(r.typ, elem) {
 			if r.isPointee && len(path) == 0 {
 				continue // equal pointers
@@ -263,6 +265,9 @@ func (in *inputs) spotsOf(p inputPointer, outside []region) []spot {
 	}
 	if !l.tellsOutside(p) {
 		return spots
+	}
+	for _, r := range outside {
+		in.refuseRun(p, r, true)
 	}
 	found := map[*object]map[string]bool{} // one variable may be in several regions
 	for _, r := range outside {
@@ -278,6 +283,40 @@ func (in *inputs) spotsOf(p inputPointer, outside []region) []spot {
 		}
 	}
 	return spots
+}
+
+// refuseRun gives up if p, a pointer to an array, may point at several elements
+// in a row of r, as (*[2]int)(s) does, and tells says that the code could tell.
+// Such a place is no spot, so a proof would leave those inputs out without
+// saying so.
+func (in *inputs) refuseRun(p inputPointer, r region, tells bool) {
+	array, ok := p.typ.Underlying().(*types.Pointer).Elem().Underlying().(*types.Array)
+	if !ok || !tells || isZeroSize(array) {
+		return
+	}
+	if r.isElement && sameVariables(r.typ, array.Elem()) || hasLongerArray(r.typ, array) {
+		unsupported(in.fn, token.NoPos, fmt.Sprintf("%s, which may point at %d elements in a row of a slice or a longer array, as (*[%d]%s)(s) does",
+			p.name, array.Len(), array.Len(), nameOf(array.Elem())))
+	}
+}
+
+// hasLongerArray reports whether a variable of type typ has in it an array that
+// is longer than run, with elements like its own.
+func hasLongerArray(typ types.Type, run *types.Array) bool {
+	if isTime(typ) {
+		return false
+	}
+	switch u := typ.Underlying().(type) {
+	case *types.Struct:
+		for f := range u.Fields() {
+			if hasLongerArray(f.Type(), run) {
+				return true
+			}
+		}
+	case *types.Array:
+		return u.Len() > run.Len() && sameVariables(u.Elem(), run.Elem()) || hasLongerArray(u.Elem(), run)
+	}
+	return false
 }
 
 func (r region) spot(path []int, isInput bool) spot {
@@ -435,7 +474,11 @@ func (s *surroundings) leads(v value, typ types.Type, name string) {
 func (s *surroundings) elements(v *sliceVal, typ *types.Slice, name string) {
 	for _, tg := range v.array.targets {
 		for i := range s.mem.at(tg).(*compositeVal).parts {
+			before := len(s.found)
 			s.variable(tg.part(i, term.True()), typ.Elem(), fmt.Sprintf("%s[%d]", name, i), "")
+			if len(s.found) > before { // it is new
+				s.found[before].isElement = true
+			}
 		}
 	}
 }

@@ -85,8 +85,9 @@ import (
 //
 // Slices, strings, maps, linked lists and trees are covered up to a maximum
 // length (see MaxLength). No two slices or maps share memory, in one parameter or
-// in two, but two pointers may be equal. An error is nil or has any text; a
-// property that depends on more than that can't be proved.
+// in two, or with a package-level variable or a variable of the test. Two pointers
+// may be equal, but two that point at arrays never overlap in part. An error is nil
+// or has any text; a property that depends on more than that can't be proved.
 //
 // Go visits the entries of a map in any order. A proof covers every order.
 //
