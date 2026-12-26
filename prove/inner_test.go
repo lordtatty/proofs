@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	"github.com/lordtatty/proofs/prove"
 )
 
@@ -474,3 +476,82 @@ var (
 	hexDigits   = [4]byte{'0', '1', '2', '3'}
 	smallPrimes = []int{2, 3, 5}
 )
+
+type (
+	ownerTree struct {
+		Root ownedNode
+		Size int
+	}
+	ownedNode struct {
+		Tree *ownerTree
+		V    int
+	}
+	leftHalf struct{ Part leftPart }
+	leftPart struct {
+		Other *rightHalf
+		V     int
+	}
+	rightHalf struct{ Part rightPart }
+	rightPart struct {
+		Other *leftHalf
+		V     int
+	}
+)
+
+func TestAPointerMayPointInsideWhatOnlyItLeadsTo(t *testing.T) {
+	t.Parallel()
+	findsAll(t, map[string]func(testing.TB){
+		"unsupported: n, which may point inside n.Tree, which only it leads to": func(t testing.TB) {
+			prove.ForAll(t, func(n *ownedNode) bool { // n = &tree.Root, and n.Tree = tree
+				prove.Given(n != nil && n.Tree != nil)
+				n.Tree.Root.V = 1
+				n.V = 2
+				return n.Tree.Root.V == 1
+			}, prove.MaxLength(3))
+		},
+		"unsupported: node, which may point inside node.Tree, which only it leads to": func(t testing.TB) {
+			prove.ForAll(t, func(node *ownedNode) bool {
+				prove.Given(node != nil && node.Tree != nil)
+				return node != &node.Tree.Root
+			}, prove.MaxLength(3))
+		},
+		"unsupported: nodes[0], which may point inside nodes[0].Tree, which only it leads to": func(t testing.TB) {
+			prove.ForAll(t, func(nodes []*ownedNode) bool {
+				prove.Given(len(nodes) == 1 && nodes[0] != nil && nodes[0].Tree != nil)
+				return nodes[0] != &nodes[0].Tree.Root
+			}, prove.MaxLength(2))
+		},
+		// p = &left.Part and q = &right.Part, where each half's part points at the other half.
+		"which only it leads to": func(t testing.TB) {
+			prove.ForAll(t, func(p *leftPart, q *rightPart) bool {
+				prove.Given(p != nil && q != nil && p.Other != nil && q.Other != nil)
+				p.Other.Part.V = 1
+				q.V = 2
+				q.Other.Part.V = 3
+				p.V = 4
+				return p.Other.Part.V == 1 || q.Other.Part.V == 3
+			}, prove.MaxLength(2))
+		},
+		"counterexample: tree = &{Root:{Tree:tree}}": func(t testing.TB) {
+			prove.ForAll(t, func(tree *ownerTree) bool { // the parent is the input, which is covered
+				prove.Given(tree != nil && tree.Root.Tree != nil)
+				tree.Root.Tree.Size = 1
+				tree.Size = 2
+				return tree.Root.Tree.Size == 1
+			}, prove.MaxLength(3))
+		},
+	})
+	r := newRecorder(t)
+	prove.ForAll(r, func(n *ownedNode) bool { // the code can't tell
+		prove.Given(n != nil && n.Tree != nil)
+		return n.V+n.Tree.Root.V == n.Tree.Root.V+n.V
+	}, prove.MaxLength(3))
+	prove.ForAll(r, func(q *question) bool { // a chain is still covered
+		prove.Given(q != nil && q.Previous != nil && q.Previous != q)
+		q.Previous.Score = 1
+		q.Score = 2
+		return q.Previous.Score == 1
+	}, prove.MaxLength(3))
+	assert.Empty(t, r.errors)
+	assert.Equal(t, []string{"proved for all inputs up to length 3", "proved for all inputs up to length 3"}, r.logs)
+}

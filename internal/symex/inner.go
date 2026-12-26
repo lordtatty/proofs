@@ -7,6 +7,7 @@ import (
 	"go/types"
 	"maps"
 	"slices"
+	"strings"
 
 	"golang.org/x/tools/go/ssa"
 
@@ -106,6 +107,9 @@ type region struct {
 	isPointee bool   // whether it is what a pointer in the inputs points at
 	isElement bool   // whether it is an element of a slice
 	pointer   string // how to write a pointer to all of it, if that isn't & and name
+	// under has the pointers in the inputs that lead to it, outermost first. It is
+	// there only when each of them points at a variable of its own.
+	under []string
 }
 
 // spot is one place that a pointer may point at.
@@ -259,6 +263,7 @@ func (in *inputs) spotsOf(p inputPointer, outside []region) []spot {
 				continue // equal pointers
 			}
 			if l.tells(p, r.at.obj.name, slices.Concat(r.at.path, path)) {
+				in.refuseOwn(p, r)
 				spots = append(spots, r.spot(path, true))
 			}
 		}
@@ -317,6 +322,23 @@ func hasLongerArray(typ types.Type, run *types.Array) bool {
 		return u.Len() > run.Len() && sameVariables(u.Elem(), run.Elem()) || hasLongerArray(u.Elem(), run)
 	}
 	return false
+}
+
+// refuseOwn gives up if r, which p may point inside, is there only when p points
+// at a variable of its own, which another pointer then leads on from. Go can make
+// that: a child kept inside its parent, which it points back at, as in
+//
+//	type Tree struct{ Root Node }
+//	type Node struct{ Tree *Tree }
+//
+// with n = &tree.Root and n.Tree = tree. Here p can't point inside r and have a
+// variable of its own that leads to r, so a proof would leave those inputs out
+// without saying so. If p is the last pointer on the way, r is in a slice that
+// holds itself, which the known gaps leave out.
+func (in *inputs) refuseOwn(p inputPointer, r region) {
+	if i := slices.Index(r.under, p.name); i >= 0 && i < len(r.under)-1 {
+		unsupported(in.fn, token.NoPos, fmt.Sprintf("%s, which may point inside %s, which only it leads to", p.name, strings.TrimPrefix(r.name, "*")))
+	}
 }
 
 func (r region) spot(path []int, isInput bool) spot {

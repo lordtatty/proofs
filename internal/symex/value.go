@@ -194,6 +194,7 @@ type inputs struct {
 	spans  *spans       // where to say how long each slice, string or map can be
 
 	pointers []inputPointer // every pointer made so far
+	making   []string       // those whose own variable is being made, outermost first
 	regions  []region       // what they and the slices made so far lead to
 	links    *links         // which of the pointers may point inside something else
 
@@ -359,8 +360,10 @@ func (in *inputs) pointer(name string, typ, elem types.Type, pos token.Pos) (*po
 	p.val = p.pointsAt(nilWhen(desc.IsNil, obj))
 	// This comes before what it points at, which may lead back to it.
 	in.pointers = append(in.pointers, p)
-	in.regions = append(in.regions, region{at: target{when: in.exists, obj: obj}, typ: elem, name: inner, isPointee: true})
+	in.making = append(in.making, name)
+	in.regions = append(in.regions, region{at: target{when: in.exists, obj: obj}, typ: elem, name: inner, isPointee: true, under: slices.Clone(in.making)})
 	in.mem[obj], desc.Parts = in.pointee(obj, inner, elem, pos)
+	in.making = in.making[:len(in.making)-1]
 	in.exists = exists
 	return p.val, desc
 }
@@ -417,7 +420,7 @@ func (in *inputs) slice(name string, elem types.Type, pos token.Pos) (*sliceVal,
 		isElement := term.And(in.exists, term.Slt(term.Int(64, int64(i)), desc.Len))
 		in.regions = append(in.regions, region{
 			at: target{when: isElement, obj: array, path: []int{i}}, typ: elem, name: fmt.Sprintf("%s[%d]", name, i),
-			isElement: true,
+			isElement: true, under: slices.Clone(in.making),
 		})
 	}
 
