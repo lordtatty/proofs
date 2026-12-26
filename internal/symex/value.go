@@ -95,7 +95,12 @@ func (p *pointerVal) field(i int) *pointerVal {
 // It points nowhere when i is out of range.
 func (p *pointerVal) element(i *term.Term, n int) *pointerVal {
 	e := &pointerVal{isNil: term.False()}
-	for k := range n {
+	first, end := 0, n
+	if i.Kind() == term.KindConst { // it is quicker not to look at the others, in long text
+		first = int(min(i.Value(), uint64(n)))
+		end = min(first+1, n)
+	}
+	for k := first; k < end; k++ {
 		here := term.Eq(i, term.Const(i.Sort(), uint64(k)))
 		if here.IsFalse() {
 			continue
@@ -600,6 +605,10 @@ func zeroArray(fn *ssa.Function, elem types.Type, n int, pos token.Pos) *composi
 // maxArrayLen is the longest array symex takes on; each element is a value of
 // its own, so longer ones would take too much time and memory.
 const maxArrayLen = 1024
+
+// maxTextLen is the longest constant text symex takes on. It is more than maxArrayLen, as
+// code often passes long text on without looking at it, which costs little.
+const maxTextLen = 1 << 16
 
 func arrayLen(fn *ssa.Function, typ *types.Array, pos token.Pos) int {
 	if typ.Len() > maxArrayLen {

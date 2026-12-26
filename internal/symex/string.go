@@ -27,12 +27,12 @@ func newString(bytes []value, length *term.Term) *sliceVal {
 }
 
 func constantString(fn *ssa.Function, s string, pos token.Pos) *sliceVal {
-	if len(s) > maxArrayLen {
-		unsupported(fn, pos, fmt.Sprintf("string of more than %d bytes", maxArrayLen))
+	if len(s) > maxTextLen {
+		unsupported(fn, pos, fmt.Sprintf("string of more than %d bytes", maxTextLen))
 	}
-	var bytes []value
-	for i := range len(s) {
-		bytes = append(bytes, term.Const(term.BV(8), uint64(s[i])))
+	bytes := make([]value, len(s))
+	for i := range bytes {
+		bytes[i] = term.Const(term.BV(8), uint64(s[i]))
 	}
 	return newString(bytes, term.Int(64, int64(len(s))))
 }
@@ -135,6 +135,9 @@ func (ex *exec) order(n *node, x, y *sliceVal, pos token.Pos) *term.Term {
 // joined is x + y.
 func (ex *exec) joined(n *node, x, y *sliceVal, pos token.Pos) *sliceVal {
 	xs, ys := ex.elements(n, x, byteType, pos), ex.elements(n, y, byteType, pos)
+	if x.len.Kind() == term.KindConst {
+		return newString(slices.Concat(xs, ys), term.Add(x.len, y.len))
+	}
 	bytes := slices.Concat(xs, zeroArray(ex.fn, byteType, len(ys), pos).parts)
 	for i := range bytes {
 		for j := range ys {

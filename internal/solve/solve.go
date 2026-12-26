@@ -475,6 +475,9 @@ func (b *blaster) compared(k term.Kind, x, y *term.Term, done map[[2]*term.Term]
 	if l, ok := done[key]; ok {
 		return l
 	}
+	if b.s.Late() {
+		return b.unknown(1)[0]
+	}
 	var l sat.Lit
 	switch {
 	case x.Kind() == term.KindIte:

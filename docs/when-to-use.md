@@ -231,6 +231,9 @@ module, the message names the line of your code that calls it:
   every order.
   Turning a slice into an array, as in `[4]byte(b)`, works, but not using it
   through a pointer, as in `(*[4]byte)(b)[0] = 1`.
+- **Constant text**, such as a long message or a prompt, can be up to 65,536 bytes.
+  Passing it on, joining it to other text and comparing it are quick. Searching text
+  that long for an input can take too long.
 - **Floats** round exactly as in Go. They include NaN and the infinities, so
   most rules need `prove.Given(x >= 0 && x <= 1e6)` or similar to leave those
   out. Floats can't be in the keys of a map. On processors that can work out

@@ -173,7 +173,13 @@ func (ex *exec) elementsWhere(n *node, cond *term.Term, s *sliceVal, elem types.
 
 // write stores the first count of vals into s, starting at element start.
 func (ex *exec) write(n *node, s *sliceVal, start *term.Term, vals []value, count *term.Term) {
+	first := term.Add(s.off, start)
+	if to := s.array.targets; len(to) == 1 && to[0].when.IsTrue() && first.Kind() == term.KindConst {
+		n.mem.fill(to[0], first.Value(), vals, count)
+		return
+	}
 	for i, v := range vals {
+		ex.t.giveUpIfLate()
 		at := term.Int(64, int64(i))
 		n.mem.store(n.mem.slot(s, term.Add(start, at)).when(term.Ult(at, count)), v)
 	}

@@ -86,6 +86,29 @@ func (m memory) put(p *pointerVal, v value) {
 	}
 }
 
+// fill stores the first count of vals in the array at tg, from element first on. It
+// copies the array once, where storing them one at a time would for each.
+func (m memory) fill(tg target, first uint64, vals []value, count *term.Term) {
+	parts := slices.Clone(m.peek(tg).(*compositeVal).parts)
+	for i, v := range vals {
+		at := first + uint64(i)
+		if at >= uint64(len(parts)) {
+			continue
+		}
+		element := tg.part(int(at), term.Ult(term.Int(64, int64(i)), count))
+		if element.when.IsFalse() {
+			continue
+		}
+		m.used(element, writes)
+		element.obj.touched.writes(element)
+		if !element.when.IsTrue() {
+			v = ite(element.when, v, parts[at])
+		}
+		parts[at] = v
+	}
+	m[tg.obj] = replaced(m.peek(target{obj: tg.obj}), tg.path, &compositeVal{parts: parts})
+}
+
 // slot returns a pointer to element i of s.
 func (m memory) slot(s *sliceVal, i *term.Term) *pointerVal {
 	p := &pointerVal{isNil: term.False()}
