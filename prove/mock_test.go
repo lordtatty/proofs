@@ -420,11 +420,18 @@ func TestUsesOfMocksThatAreNotSupported(t *testing.T) {
 				prove.Check(all.Save(ctx, colleague{}) == nil && seen == 1)
 			})
 		}},
-		{"an argument that changes something", "a mock with a github.com/lordtatty/proofs/prove_test.printCounter, whose GoString method may change something or never return", func(r testing.TB) {
+		{"an argument that changes something", "a mock with a github.com/lordtatty/proofs/prove_test.printCounter, whose GoString method may change something, panic or never return", func(r testing.TB) {
 			prove.ForAll(r, func(x uint8) {
 				m, printed := &tills{}, 0
 				_ = recovered(func() { m.Take(x, printCounter{&printed}) }) // it is in what m panics with
 				prove.Check(printed == 0)
+			})
+		}},
+		{"an argument that panics when printed", "a mock with a github.com/lordtatty/proofs/prove_test.namePanics, whose String method may change something, panic or never return", func(r testing.TB) {
+			prove.ForAll(r, func(x int) {
+				m := &tills{}
+				m.On("Take", uint8(1), namePanics(x)).Return(uint8(2))
+				prove.Check(m.Take(1, namePanics(x)) == 2) // testify prints both to compare them
 			})
 		}},
 		{"a matcher that panics", "a mock with a mock.MatchedBy function that can panic", func(r testing.TB) {

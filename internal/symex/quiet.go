@@ -12,8 +12,8 @@ import (
 	"github.com/lordtatty/proofs/internal/term"
 )
 
-// printsQuietly gives up if by, which prints v with package fmt, may change something
-// or never return, as that can call methods of what v holds and of whatever is inside it.
+// printsQuietly gives up if by, which prints v with package fmt, may change something,
+// panic or never return, as that can call methods of what v holds and of whatever is inside it.
 func (ex *exec) printsQuietly(n *node, by string, v *interfaceVal, pos token.Pos) {
 	if holdsItself(n.mem, v) {
 		unsupported(ex.fn, pos, by+" with a value that holds itself, which may never finish printing")
@@ -59,7 +59,7 @@ func (ex *exec) typePrintsQuietly(typ types.Type, what string, pos token.Pos) {
 			inside += ", which may hold a " + t.String()
 		}
 		if name := loudMethod(ex.fn.Prog, t, nil); name != "" {
-			unsupported(ex.fn, pos, inside+", whose "+name+" method may change something or never return")
+			unsupported(ex.fn, pos, inside+", whose "+name+" method may change something, panic or never return")
 		}
 		switch u := t.Underlying().(type) {
 		case *types.Struct:
@@ -81,7 +81,7 @@ func (ex *exec) typePrintsQuietly(typ types.Type, what string, pos token.Pos) {
 }
 
 // loudMethod returns the name of a method that package fmt may call to print
-// a typ and that may change something or never return, or "" if there is none.
+// a typ and that may change something, panic or never return, or "" if there is none.
 func loudMethod(prog *ssa.Program, typ types.Type, callers []*ssa.Function) string {
 	return loudMethodOf(prog, typ, []string{"Error", "Format", "GoString", "String"}, callers)
 }
@@ -103,8 +103,9 @@ func loudMethodOf(prog *ssa.Program, typ types.Type, names []string, callers []*
 // quietPackages are those whose functions only change what they are given.
 var quietPackages = []string{"errors", "fmt", "strconv", "strings", "unicode/utf8"}
 
-// isQuiet reports whether fn, called by those in callers, is sure to return and to
-// change nothing but variables of its own.
+// isQuiet reports whether fn, called by those in callers, is sure to return or to
+// panic with a value that package fmt can print, and to change nothing but
+// variables of its own.
 func isQuiet(fn *ssa.Function, callers []*ssa.Function) bool {
 	if printsTime(fn) {
 		return true
@@ -118,25 +119,44 @@ func isQuiet(fn *ssa.Function, callers []*ssa.Function) bool {
 	callers = append(slices.Clone(callers), fn)
 	for _, b := range fn.Blocks {
 		for _, instr := range b.Instrs {
-			switch in := instr.(type) {
-			case *ssa.Store:
-				if !isOwn(in.Addr) || !isQuietToPrint(in, callers) {
-					return false
-				}
-			case *ssa.MapUpdate, *ssa.Send, *ssa.Select, *ssa.Go, *ssa.Defer:
+			if !isQuietStep(instr, callers) {
 				return false
-			case *ssa.UnOp:
-				if in.Op == token.ARROW {
-					return false
-				}
-			case *ssa.Call:
-				if !callsQuietly(in, callers) {
-					return false
-				}
 			}
 		}
 	}
 	return true
+}
+
+// isQuietStep is isQuiet for one instruction of a function, the last of callers.
+func isQuietStep(instr ssa.Instruction, callers []*ssa.Function) bool {
+	switch in := instr.(type) {
+	case *ssa.Store:
+		return isOwn(in.Addr) && isQuietToPrint(in, callers)
+	case *ssa.MapUpdate, *ssa.Send, *ssa.Select, *ssa.Go, *ssa.Defer:
+		return false
+	case *ssa.Panic:
+		return panicsPrintably(in)
+	case *ssa.UnOp:
+		return in.Op != token.ARROW
+	case *ssa.Call:
+		return callsQuietly(in, callers)
+	}
+	return true
+}
+
+// panicsPrintably reports whether in panics with a value that package fmt is sure
+// to be able to print: a number, text or the like, of a type with no methods that
+// fmt would call. fmt recovers from a panic in a method that it calls and prints
+// the value instead, so if printing that panics too, so does fmt.
+func panicsPrintably(in *ssa.Panic) bool {
+	made, ok := in.X.(*ssa.MakeInterface)
+	if !ok || !isPlain(made.X.Type()) {
+		return false
+	}
+	methods := in.Parent().Prog.MethodSets.MethodSet(made.X.Type())
+	return !slices.ContainsFunc([]string{"Error", "Format", "GoString", "String"}, func(name string) bool {
+		return methods.Lookup(nil, name) != nil
+	})
 }
 
 // printsTime reports whether fn is a method of package time's own types, such as
@@ -168,7 +188,7 @@ func callsQuietly(in *ssa.Call, callers []*ssa.Function) bool {
 }
 
 // isQuietToPrint reports whether what in stores is sure not to be an interface
-// holding something with a method that changes things or never returns. Values are
+// holding something with a method that changes things, panics or never returns. Values are
 // put in interfaces, and those in an array, to pass them to a function such as
 // fmt.Sprint.
 func isQuietToPrint(in *ssa.Store, callers []*ssa.Function) bool {

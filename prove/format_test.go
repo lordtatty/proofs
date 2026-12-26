@@ -187,6 +187,42 @@ type errPlain int
 
 func (c errPlain) Error() string { return fmt.Sprintf("code %d", c) }
 
+// errPanics panics with itself for one code, so package fmt, which recovers from
+// a panic in Error and prints its value instead, panics again and for good.
+type errPanics int
+
+func (c errPanics) Error() string {
+	if c == 12345 {
+		panic(c)
+	}
+	return "code"
+}
+
+// errRefuses panics with text, which fmt prints in place of the error's own.
+type errRefuses int
+
+func (c errRefuses) Error() string {
+	if c == 12345 {
+		panic(fmt.Sprintf("no code %d", int(c)))
+	}
+	return "code"
+}
+
+// errBoxed panics with a value that holds an error, which fmt prints with Error.
+type errBoxed int
+
+func (c errBoxed) Error() string { panic(struct{ cause errPanics }{errPanics(c)}) }
+
+// namePanics is errPanics with a String method.
+type namePanics int
+
+func (n namePanics) String() string {
+	if n == 12345 {
+		panic(n)
+	}
+	return "name"
+}
+
 type errWaits struct{ left int }
 
 func (e errWaits) Error() string {
@@ -213,7 +249,7 @@ type errCause struct{ cause error }
 func (e *errCause) Error() string { return e.cause.Error() }
 
 func TestErrorsThatNeverFinishPrintingAreNotProved(t *testing.T) {
-	const mayNotReturn = "whose Error method may change something or never return"
+	const mayNotReturn = "whose Error method may change something, panic or never return"
 	noRecheck := prove.Recheck(false) // or a mistake here would never end
 	cases := map[string]struct {
 		attempt func(r testing.TB)
@@ -225,6 +261,19 @@ func TestErrorsThatNeverFinishPrintingAreNotProved(t *testing.T) {
 		"Error loops": {func(r testing.TB) {
 			prove.ForAll(r, func(left int) bool { return fmt.Errorf("failed: %w", errWaits{left}) != nil }, noRecheck)
 		}, mayNotReturn},
+		"Error panics with its own value": {func(r testing.TB) {
+			prove.ForAll(r, func(code int) bool { return fmt.Errorf("failed: %w", errPanics(code)) != nil }, noRecheck)
+		}, mayNotReturn},
+		"Error panics with a value that holds one that panics": {func(r testing.TB) {
+			prove.ForAll(r, func(code int) bool { return fmt.Errorf("failed: %w", errBoxed(code)) != nil }, noRecheck)
+		}, mayNotReturn},
+		"String panics with its own value": {func(r testing.TB) {
+			prove.ForAll(r, func(code int) bool { return fmt.Errorf("failed: %v", namePanics(code)) != nil }, noRecheck)
+		}, "whose String method may change something, panic or never return"},
+		"String of a field panics with its own value": {func(r testing.TB) {
+			type named struct{ name namePanics }
+			prove.ForAll(r, func(code int) bool { return fmt.Errorf("failed: %v", named{namePanics(code)}) != nil }, noRecheck)
+		}, "whose String method may change something, panic or never return"},
 		"an error is its own cause": {func(r testing.TB) {
 			prove.ForAll(r, func(x int) bool {
 				e := &errCause{}
@@ -260,6 +309,8 @@ func TestErrorsThatFinishPrintingAreProved(t *testing.T) {
 	prove.ForAll(t, func(code int) bool {
 		return fmt.Errorf("failed: %w", &errCause{&errCause{errPlain(code)}}) != nil
 	})
+	// given a panic that fmt recovers from and prints
+	prove.ForAll(t, func(code int) bool { return fmt.Errorf("failed: %w", errRefuses(code)) != nil })
 	// given nodes in a circle, whose pointers fmt prints but doesn't follow
 	prove.ForAll(t, func(x int) bool {
 		type node struct{ next []*node }
