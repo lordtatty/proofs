@@ -353,12 +353,12 @@ func (ex *exec) takeTurns(n *node, th *thread) {
 	n.mem = end
 	if isChoice {
 		// First, as this says more than what an append in one of them depends on.
-		ex.out.guesses = slices.Insert(ex.out.guesses, 0, Site{
+		ex.out.guesses = slices.Concat([]Site{{
 			When:   n.reach,
 			Pos:    th.pos,
 			Reason: "the result depends on which goroutine goes first, which Go doesn't promise",
 			Remedy: "make the rule the same for any order",
-		})
+		}}, ex.out.guesses) // rather than slices.Insert, which could move those that markPlace keeps
 	}
 }
 

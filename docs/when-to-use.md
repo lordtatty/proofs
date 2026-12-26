@@ -225,6 +225,9 @@ It never passes without a proof. If the reason is inside Go's library or another
 module, the message names the line of your code that calls it:
 `unsupported in the call to os.Getenv (os/env.go:101)`.
 
+Code that no input reaches needn't be supported. So if just one branch uses a channel,
+say, rule it out with a `prove.Given` before the code runs, and prove the rest.
+
 - **Supported:** integers, floats, bools, strings, structs, pointers, arrays,
   slices, maps, methods, generic functions, closures, functions as values,
   `defer` and `recover`. Go loops over a map in any order, and a proof covers

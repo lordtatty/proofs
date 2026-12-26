@@ -38,13 +38,67 @@ func calledBy(fn *ssa.Function) []*ssa.Function {
 // canHappen asks the solver whether any input that a proof has to cover gets
 // as far as n.
 func (ex *exec) canHappen(n *node) bool {
+	found, err := ex.t.asked.CanHold(ex.arriving(n)...)
+	ex.t.giveUpIfTooHard(err)
+	return found
+}
+
+// arriving returns what holds for the inputs that a proof has to cover and that get as far
+// as n.
+func (ex *exec) arriving(n *node) []*term.Term {
 	conds := []*term.Term{ex.t.covered}
 	for _, f := range append(slices.Clone(ex.t.callers), frame{ex: ex, n: n}) {
 		conds = append(conds, f.ex.arrivesAt(f.n), f.ex.out.assume)
 	}
-	found, err := ex.t.asked.CanHold(append(conds, ex.t.dates.means.For(conds...))...)
-	ex.t.giveUpIfTooHard(err)
-	return found
+	return append(conds, ex.t.dates.means.For(conds...))
+}
+
+// instructionIfReached translates instr. If it can't, but no input gets as far as n, then
+// it makes n unreachable instead of giving up.
+func (ex *exec) instructionIfReached(n *node, instr ssa.Instruction) {
+	goBack := ex.markPlace(n)
+	defer func() {
+		r := recover()
+		if r == nil {
+			return
+		}
+		e, ok := r.(*UnsupportedError)
+		if !ok || e.mayHappen {
+			panic(r)
+		}
+		goBack()
+		if !solve.IsImpossible(ex.t.opts.Deadline, ex.arriving(n)...) {
+			e.mayHappen = true
+			panic(r)
+		}
+		ex.limitAt(n, term.True(), Site{ // inputs that are too long may still get here
+			Pos:    e.Pos,
+			Reason: "longer inputs than are covered reach code that is unsupported: " + e.What,
+			Remedy: maxLengthRemedy,
+		})
+		n.reach = term.False()
+	}()
+	ex.instruction(n, instr)
+}
+
+// markPlace returns what to call if translating the next instruction at n gives up halfway.
+// It undoes what that may have been in the middle of, so that the rest of the code can still
+// be translated.
+func (ex *exec) markPlace(n *node) (goBack func()) {
+	out := ex.out
+	callers, guessing := len(ex.t.callers), ex.t.guessing
+	threads := n.mem.threads()
+	var among watch
+	if threads != nil {
+		among = *threads.watch
+	}
+	return func() {
+		ex.out = out
+		ex.t.callers, ex.t.guessing = ex.t.callers[:callers], guessing
+		if threads != nil {
+			*threads.watch = among
+		}
+	}
 }
 
 // stopLoop makes n unreachable if it starts a round of a loop that can't happen. It asks

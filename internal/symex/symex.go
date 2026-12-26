@@ -240,6 +240,8 @@ type UnsupportedError struct {
 	NoSource bool // a function is called whose source wasn't loaded
 
 	By *Call // the call that was being followed, or nil if it is in the property itself
+
+	mayHappen bool // some input may get as far as this, as far as instructionIfReached can tell
 }
 
 func (e *UnsupportedError) Error() string {
@@ -594,7 +596,7 @@ func (ex *exec) run(n *node, entryEnv env, entryMem memory) {
 			continue // handled by merge
 		}
 		ex.t.giveUpIfLate()
-		ex.instruction(n, instr)
+		ex.instructionIfReached(n, instr)
 		ex.placeUses(n, instrPos(instr))
 		if n.reach.IsFalse() {
 			return

@@ -101,13 +101,13 @@ type question struct {
 func (ex *exec) asked(path *node, in ssa.CallInstruction, f *funcVal, args []value, q question) *term.Term {
 	before, saved := maps.Clone(path.mem), ex.out
 	outer := ex.t.guessing
-	ex.out = outcome{assume: term.True()}
+	ex.out = outcome{assume: saved.assume}
 	ex.t.guessing = q.by
 	result := ex.calledValue(path, in, f, args)
 	ex.t.guessing = outer
 	called := ex.out
 	ex.out = saved
-	ex.out.assume = term.And(ex.out.assume, called.assume)
+	ex.out.assume = called.assume
 	ex.out.limits = append(ex.out.limits, called.limits...)
 	ex.out.guesses = append(ex.out.guesses, called.guesses...)
 	for _, p := range called.panics {
